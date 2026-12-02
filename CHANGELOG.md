@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.10](https://github.com/Akurganow/use-persisted-state/compare/v1.4.9...v1.4.10) (2026-12-02)
+
+### Bug Fixes
+
+* keep the async hook on its current key and on what storage holds ([#989](https://github.com/Akurganow/use-persisted-state/issues/989)) ([fc00cd4](https://github.com/Akurganow/use-persisted-state/commit/fc00cd43651ff772faa5d727bae2875ae5ccc355)), references [#953](https://github.com/Akurganow/use-persisted-state/issues/953)
+
 ## [1.4.9](https://github.com/Akurganow/use-persisted-state/compare/v1.4.8...v1.4.9) (2026-12-02)
 
 ### Bug Fixes
