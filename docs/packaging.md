@@ -99,6 +99,20 @@ dual-package hazard because the wrapper is not a second copy.
 `smoke-consumer.mjs` locks this down: it asserts that a listener registered through `import` fires on a
 write made through `require`.
 
+### The wrappers do not rely on a default import of CommonJS
+
+What a default import of a CommonJS module yields is not portable. Node, and webpack for a module it
+parses as strict ESM (its default for `.mjs`), yield `module.exports`. The `__esModule` convention
+yields `exports.default` instead: webpack applies it once a rule retypes `.mjs` as `javascript/auto`
+(Storybook's webpack builder ships `{ test: /\.m?js$/, type: "javascript/auto" }`), and so do Babel
+and TypeScript's `esModuleInterop` emit. A wrapper written as `import cjs from '../lib/index.js'`
+then re-exported `undefined` (#967).
+
+Each wrapper therefore imports the namespace and takes whichever of it or its `default` carries the
+`__esModule` marker, which is `module.exports` under both conventions. The smoke matrix's `interop:`
+checks compile every wrapper with TypeScript's CommonJS emit and require the same values `require`
+returns, because Node alone can only exercise its own convention.
+
 ### `./lib/*` stays open, including the internal utilities
 
 `"./lib/*": "./lib/*.js"` exposes every module under `lib/`, `lib/utils/` included. That is the rule
@@ -166,7 +180,7 @@ public and compatibility paths from the packed package — never ran.
 
 | Check | Proves |
 | --- | --- |
-| `check:smoke` | Packs a tarball, installs it into a throwaway consumer, and exercises the maintained public and compatibility path matrix, including shared identity where applicable. |
+| `check:smoke` | Packs a tarball, installs it into a throwaway consumer, and exercises the maintained public and compatibility path matrix, including shared identity where applicable and the wrappers under the `__esModule` interop convention. |
 | `check:types` | Type-checks the hand-written declarations in `esm/` and `storages/` against the build output. |
 | `check:publint` | Common `package.json` publishing mistakes. |
 | `check:attw` | That the types a consumer gets match the JavaScript they get, per resolver. |
