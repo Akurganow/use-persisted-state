@@ -6,7 +6,8 @@ published tarball points at it.
 That is a deliberate constraint rather than an unfinished migration. The storage adapters keep their
 listener registries in module-level state, so a second compiled copy of the library would carry a
 second registry: a hook loaded through `import` would stop seeing writes made through `require` in the
-same tab. `esm/` therefore contains hand-written wrappers that re-export `lib/`, not a second build.
+same tab. `esm/` therefore contains hand-written wrappers that re-export `lib/` through small CommonJS
+bridges, not a second build.
 
 For the same reason the package must **not** gain `"type": "module"`, `sideEffects: false`, or a real
 dual build, and must keep `main` and `types` for resolvers that never read `exports`.
@@ -108,10 +109,27 @@ yields `exports.default` instead: webpack applies it once a rule retypes `.mjs` 
 and TypeScript's `esModuleInterop` emit. A wrapper written as `import cjs from '../lib/index.js'`
 then re-exported `undefined` (#967).
 
-Each wrapper therefore imports the namespace and takes whichever of it or its `default` carries the
-`__esModule` marker, which is `module.exports` under both conventions. The smoke matrix's `interop:`
-checks compile every wrapper with TypeScript's CommonJS emit and require the same values `require`
-returns, because Node alone can only exercise its own convention.
+The portable case is a default import of an **unflagged** CommonJS module, which yields
+`module.exports` under every convention. Each wrapper therefore default-imports a bridge beside it,
+`esm/index.cjs` or `esm/storages/<name>.cjs`, whose whole content is
+`module.exports = { exports: require('../lib/…') }`. The bridge never carries the marker itself, and
+the `require` cache keeps the build a single instance. webpack, for instance, types a
+`module.exports = { … }` object literal with static keys as `exportsType: "default"` with
+`defaultObject: "redirect"`, and `Module.getExportsType` answers `"default-with-named"` for it in strict
+and non-strict importers alike.
+
+Two simpler forms were measured and rejected:
+
+- **Re-exporting the build directly,** as in `module.exports = require(…)`, makes webpack follow the
+  re-export to the flagged build, so the bridge is flagged again.
+- **Probing the namespace,** by importing `* as namespace` and picking whichever of it or its `default`
+  carries the marker, gives correct values. But under `javascript/auto` it names a `default` export
+  the browser and chrome adapters lack. webpack reports that as `export 'default' … was not found`,
+  and with `exportsPresence: 'error'` or `experiments.futureDefaults` (webpack's next-major defaults)
+  the build fails.
+
+The smoke matrix's `interop:` checks compile every wrapper with TypeScript's CommonJS emit and require
+the same values `require` returns, because Node alone can only exercise its own convention.
 
 ### `./lib/*` stays open, including the internal utilities
 

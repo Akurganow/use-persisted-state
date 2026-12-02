@@ -4,16 +4,16 @@
 // other. Values are re-exported through property access because Node's named
 // export detection for CJS is heuristic.
 //
-// A default import of CJS is not portable: Node (and webpack for strict ESM)
-// give it `module.exports`, while the `__esModule` convention — webpack when
-// `.mjs` is typed `javascript/auto`, Babel, TypeScript's `esModuleInterop` —
-// gives it `exports.default`. The namespace is unambiguous: whichever of it or
-// its `default` carries the `__esModule` marker is `module.exports`. The
-// shorter `namespace.default ?? namespace` picks the factory itself under the
-// convention, since `default` is then defined.
-import * as namespace from '../lib/index.js'
+// The build is never imported from here directly. It carries the `__esModule`
+// marker, and what a default import of a flagged module yields differs by
+// toolchain: Node, and webpack for strict ESM, give `module.exports`, while the
+// `__esModule` convention — webpack when `.mjs` is typed `javascript/auto`,
+// Babel, TypeScript's `esModuleInterop` — gives `exports.default`. The bridge
+// beside this file is unflagged, so its default import is `module.exports`
+// everywhere, with no probe for exports the build may not have.
+import bridge from './index.cjs'
 
-const cjs = namespace.default?.__esModule ? namespace.default : namespace
+const cjs = bridge.exports
 
 export default cjs.default
 export const createPersistedState = cjs.createPersistedState

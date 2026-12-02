@@ -1,7 +1,7 @@
 // Interop rule explained in ../index.mjs.
-import * as namespace from '../../lib/storages/browser-storage.js'
+import bridge from './browser-storage.cjs'
 
-const cjs = namespace.default?.__esModule ? namespace.default : namespace
+const cjs = bridge.exports
 
 export const local = cjs.local
 export const sync = cjs.sync
