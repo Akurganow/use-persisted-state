@@ -77,7 +77,10 @@ change only if the entry still holds it — the same item, or for a removal no i
 and the hook has not set a newer value meanwhile. A report the entry has moved past is dropped. This
 needs no particular order between a write's promise and its report, nor that a backend report its own
 writes at all, but it does rely on every change that remains in storage being reported eventually. A
-`get` that rejects during this check is reported on `console.error`, and the change is not applied.
+`get` that rejects during this check is reported on `console.error`, and the change is not applied: the
+hook keeps its value until a later change is reported, because applying a change it could not check
+might step back past a newer write. An entry that will not parse when read back confirms no change;
+its own report is the one that logs it.
 
 A synchronous `Storage` is read once more as the library subscribes, immediately before
 `addListener`, because the first read happens during render and anything changed before the

@@ -191,7 +191,9 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     useStorageHandler<T>(record.key, safeStorageKey, applyReportedValue, storage, initialValue, record.valueSource)
 
     useEffect(() => {
-      // Separate from `appliedCount`: only this closure knows whether its own load is still current.
+      // Separate from `appliedCount`: a load from an earlier run of this effect, such as one started before
+      // `<Activity>` hid the hook, can settle first with an older snapshot. Applying it would also make the
+      // current load look superseded, and the older value would stay.
       let isCancelled = false
       const appliedBeforeLoad = record.appliedCount
 

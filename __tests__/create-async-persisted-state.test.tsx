@@ -23,7 +23,11 @@ type DeferredResolve = () => void
  * the order they happened, which is how an extension backend can deliver them
  * after the write has already settled. `'unreported'` never reports them, as a
  * backend that announces only other writers' changes does. `writeExternally`
- * stands for another tab writing the same backend.
+ * stands for another tab writing the same backend. `holdWrites` keeps every
+ * later `set` from landing until `releaseWrites`, so a case can act while one of
+ * the hook's own writes is still pending. `holdReads` holds back every later
+ * `get` as well, and `releaseReads(count)` lets the oldest held reads settle a
+ * few at a time; `releaseReads()` stops holding and lets all of them settle.
  */
 function createFakeAsyncStorage(
   entries: { [key: string]: string } = {},
@@ -34,6 +38,9 @@ function createFakeAsyncStorage(
   const listeners = new Set<StorageChangeListener>()
   const pendingReads: DeferredResolve[] = []
   const queuedChanges: { [key: string]: StorageChange }[] = []
+  const heldWrites: DeferredResolve[] = []
+  let isHoldingWrites = false
+  let isHoldingReads = false
   let readCount = 0
 
   const dispatch = (changes: { [key: string]: StorageChange }): void => {
@@ -77,7 +84,7 @@ function createFakeAsyncStorage(
 
     // A slow backend settles with what it read when the call was made, not with
     // whatever the storage holds by the time the promise resolves.
-    if (readCount <= deferredReads) {
+    if (readCount <= deferredReads || isHoldingReads) {
       await new Promise<void>(resolve => {
         pendingReads.push(resolve)
       })
@@ -86,6 +93,12 @@ function createFakeAsyncStorage(
     return result
   })
   const set = jest.fn(async (items: { [key: string]: string }) => {
+    if (isHoldingWrites) {
+      await new Promise<void>(resolve => {
+        heldWrites.push(resolve)
+      })
+    }
+
     fire(applyItems(items))
   })
   const remove = jest.fn(async (keys: string | string[]) => {
@@ -115,10 +128,10 @@ function createFakeAsyncStorage(
       hasListener: listener => listeners.has(listener),
     },
   }
-  const releaseReads = (): void => {
-    while (pendingReads.length > 0) {
-      pendingReads.shift()?.()
-    }
+  const releaseReads = (count?: number): void => {
+    if (count === undefined) isHoldingReads = false
+
+    for (const release of pendingReads.splice(0, count ?? pendingReads.length)) release()
   }
 
   const writeExternally = (items: { [key: string]: string }): void => {
@@ -139,6 +152,17 @@ function createFakeAsyncStorage(
     stored,
     writeExternally,
     deliverChanges,
+    holdReads: () => {
+      isHoldingReads = true
+    },
+    holdWrites: () => {
+      isHoldingWrites = true
+    },
+    releaseWrites: () => {
+      isHoldingWrites = false
+
+      for (const release of heldWrites.splice(0)) release()
+    },
     listenerCount: () => listeners.size,
   }
 }
@@ -1101,6 +1125,196 @@ describe('changes a backend reports after the write that caused them', () => {
     expect(result.current[0]).toBe('initial')
   })
 
+  test('keeps a checked report over the older snapshot of a mount load still in flight', async () => {
+    // The mount load's read is held; the check of the report below reads, and settles, first.
+    const { asyncStorage, get, releaseReads, writeExternally } = createFakeAsyncStorage({}, 1, 'unreported')
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<string>('c', 'initial'))
+
+    await act(async () => {})
+
+    expect(get).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ c: 'from a tab' }) })
+    })
+
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(result.current[0]).toBe('from a tab')
+
+    // The load read storage before the tab wrote, so applying it now would step back.
+    await act(async () => {
+      releaseReads()
+    })
+
+    expect(result.current[0]).toBe('from a tab')
+  })
+
+  test('checks a report only once its own pending write has landed', async () => {
+    const { asyncStorage, set, stored, deliverChanges, holdWrites, releaseWrites } = createFakeAsyncStorage(
+      {},
+      0,
+      'queued',
+    )
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<number>('c', 0))
+
+    await act(async () => {})
+
+    await act(async () => {
+      await result.current[1](1)
+    })
+
+    holdWrites()
+
+    let pendingWrite: void | Promise<void>
+
+    await act(async () => {
+      pendingWrite = result.current[1](2)
+    })
+
+    // The second write is in `set` and has not landed, so storage still holds 1.
+    expect(set).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(stored[entryKey])).toEqual({ c: 1 })
+
+    // Storage holds what the report of the first write describes, and no write follows it; only
+    // reading behind the pending write shows that the report is already superseded.
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      releaseWrites()
+      await pendingWrite
+    })
+
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(2)
+    expect(JSON.parse(stored[entryKey])).toEqual({ c: 2 })
+  })
+
+  test('keeps its value and reports the failure when checking a report cannot read', async () => {
+    const { asyncStorage, get, writeExternally } = createFakeAsyncStorage()
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<number>('c', 0))
+    const failure = new Error('storage unavailable')
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      await act(async () => {})
+
+      get.mockRejectedValueOnce(failure)
+
+      await act(async () => {
+        writeExternally({ [entryKey]: JSON.stringify({ c: 7 }) })
+      })
+
+      // Applying the change unchecked could step back past a newer write, so it waits for the next
+      // report instead; the failure is not swallowed.
+      expect(consoleError).toHaveBeenCalledWith("use-persisted-state: Can't read value from storage", failure)
+      expect(result.current[0]).toBe(0)
+
+      await act(async () => {
+        writeExternally({ [entryKey]: JSON.stringify({ c: 8 }) })
+      })
+
+      expect(result.current[0]).toBe(8)
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
+  test('decodes its item once when two reports that leave it unchanged are checked together', async () => {
+    const { asyncStorage, get, holdReads, releaseReads, writeExternally } = createFakeAsyncStorage({}, 0, 'unreported')
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const effectRuns = jest.fn()
+    const { result } = renderHook(() => {
+      const state = useEchoState<{ n: number }>('c', { n: 0 })
+
+      React.useEffect(() => {
+        effectRuns(state[0])
+      }, [state[0]])
+
+      return state
+    })
+
+    await act(async () => {})
+
+    // Unreported, so the hook keeps holding the value it set rather than one decoded from storage,
+    // and the listener lets every report through to the check.
+    await act(async () => {
+      await result.current[1]({ n: 1 })
+    })
+
+    const readsBefore = get.mock.calls.length
+
+    holdReads()
+
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ c: { n: 1 }, other: 'first' }) })
+      writeExternally({ [entryKey]: JSON.stringify({ c: { n: 1 }, other: 'second' }) })
+    })
+
+    // Both reports are being checked before either has applied.
+    expect(get).toHaveBeenCalledTimes(readsBefore + 2)
+
+    await act(async () => {
+      releaseReads(1)
+    })
+
+    const decoded = result.current[0]
+    const runsAfterFirst = effectRuns.mock.calls.length
+
+    expect(decoded).toEqual({ n: 1 })
+
+    await act(async () => {
+      releaseReads(1)
+    })
+
+    expect(result.current[0]).toBe(decoded)
+    expect(effectRuns).toHaveBeenCalledTimes(runsAfterFirst)
+  })
+
+  test('does not apply a report when the entry it reads back cannot be parsed', async () => {
+    const { asyncStorage, deliverChanges, writeExternally } = createFakeAsyncStorage({}, 0, 'queued')
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<number>('c', 0))
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      await act(async () => {})
+
+      writeExternally({ [entryKey]: JSON.stringify({ c: 5 }) })
+      writeExternally({ [entryKey]: '{"c":' })
+
+      await act(async () => {
+        deliverChanges(1)
+      })
+
+      expect(result.current[0]).toBe(0)
+
+      await act(async () => {
+        deliverChanges()
+      })
+
+      // The unparsable entry is reported when its own change arrives, and leaves the hook alone.
+      expect(consoleError).toHaveBeenCalledWith(
+        "use-persisted-state: Can't parse value from storage",
+        expect.any(SyntaxError),
+      )
+      expect(result.current[0]).toBe(0)
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
   test('applies the report of its latest write, as the backend stored it', async () => {
     const { asyncStorage, deliverChanges } = createFakeAsyncStorage({}, 0, 'queued')
     const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
@@ -1237,6 +1451,49 @@ describe('a hook hidden by Activity', () => {
     rerender(tree('visible'))
 
     await act(async () => {})
+
+    expect(screen.getByRole('status').textContent).toBe('while hidden')
+  })
+})
+
+describe('a hook shown again while its earlier load is still in flight', () => {
+  test('ignores the earlier load in favour of the one started when it was shown', async () => {
+    const entryKey = 'persisted_state_hook:activityLoads'
+    const { asyncStorage, get, releaseReads, writeExternally } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ k: 'before' }) },
+      2,
+    )
+    const [useActivityState] = createAsyncPersistedState('activityLoads', asyncStorage)
+    const Shown = () => {
+      const [value] = useActivityState('k', 'initial')
+
+      return <div role="status">{value}</div>
+    }
+    const tree = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <Shown />
+      </React.Activity>
+    )
+    const { rerender } = render(tree('visible'))
+
+    await act(async () => {})
+
+    rerender(tree('hidden'))
+
+    await act(async () => {})
+
+    writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
+
+    rerender(tree('visible'))
+
+    await act(async () => {})
+
+    // Both loads are held: the first read what storage held before it was hidden, and it settles first.
+    expect(get).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      releaseReads()
+    })
 
     expect(screen.getByRole('status').textContent).toBe('while hidden')
   })
