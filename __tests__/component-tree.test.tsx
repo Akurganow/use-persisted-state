@@ -174,11 +174,11 @@ describe('a tree holding the hook', () => {
 
       expect(screen.getByTestId('value')).toHaveTextContent('6')
 
-      // A key change is the one thing this hook settles during render, by setting
-      // state from the render pass itself. StrictMode runs that pass twice, and
-      // React 18 throws the first one away with its state update, so an adjustment
-      // that marks the change as handled anywhere but in that state shows the
-      // previous key's value here — and the next write saves it over the new key's.
+      // StrictMode renders the key change twice. On React 19, which CI runs, this
+      // shows that the doubled render reads and commits the new key once. React 18
+      // also throws the first pass away with its state updates, which is where a key
+      // change recorded during render used to show the previous key's value; that
+      // part is verified only on a React 18 run.
       fireEvent.click(screen.getByTestId('swap'))
 
       expect(screen.getByTestId('value')).toHaveTextContent('50')
@@ -217,7 +217,44 @@ describe('a tree holding the hook', () => {
  * A transition that suspends keeps the committed tree on screen and throws away
  * the render it was preparing. Whatever that render recorded outside React state
  * survives it, describing a key that never committed.
+ *
+ * Mounts `Consumer` on `alpha` and starts a transition to `beta` that `gate`
+ * holds back until it settles.
  */
+async function renderWithHeldBackKeyChange(
+  Consumer: (props: { itemKey: string }) => React.ReactNode,
+  gate: Promise<unknown>,
+): Promise<void> {
+  const Suspender = () => {
+    use(gate)
+
+    return null
+  }
+  let setItemKey: (itemKey: string) => void = () => undefined
+  const Parent = () => {
+    const [itemKey, setKey] = useState('alpha')
+
+    setItemKey = setKey
+
+    return (
+      <Suspense fallback={<span data-testid="fallback" />}>
+        <Consumer itemKey={itemKey} />
+        {itemKey === 'beta' && <Suspender />}
+      </Suspense>
+    )
+  }
+
+  render(<Parent />)
+
+  await act(async () => {
+    startTransition(() => setItemKey('beta'))
+  })
+
+  // The transition has to have rendered `beta` and been held back, or nothing
+  // after this is about a render React discarded.
+  expect(screen.queryByTestId('fallback')).toBeNull()
+}
+
 describe('a key change in a render React discards', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -226,40 +263,19 @@ describe('a key change in a render React discards', () => {
   test('leaves the committed key to derive and write from its own value', async () => {
     localStorage.setItem(entryKey, JSON.stringify({ alpha: 5, beta: 50 }))
 
-    const neverSettles = new Promise<never>(() => undefined)
-    const Suspender = () => use(neverSettles)
-    const Consumer = ({ itemKey }: { itemKey: string }) => {
-      const [count, setCount] = usePersistedState(itemKey, 0)
+    await renderWithHeldBackKeyChange(
+      ({ itemKey }) => {
+        const [count, setCount] = usePersistedState(itemKey, 0)
 
-      return (
-        <button type="button" data-testid="value" onClick={() => setCount(previous => previous + 1)}>
-          {count}
-        </button>
-      )
-    }
-    let setItemKey: (itemKey: string) => void = () => undefined
-    const Parent = () => {
-      const [itemKey, setKey] = useState('alpha')
+        return (
+          <button type="button" data-testid="value" onClick={() => setCount(previous => previous + 1)}>
+            {count}
+          </button>
+        )
+      },
+      new Promise<never>(() => undefined),
+    )
 
-      setItemKey = setKey
-
-      return (
-        <Suspense fallback={<span data-testid="fallback" />}>
-          <Consumer itemKey={itemKey} />
-          {itemKey === 'beta' && <Suspender />}
-        </Suspense>
-      )
-    }
-
-    render(<Parent />)
-
-    await act(async () => {
-      startTransition(() => setItemKey('beta'))
-    })
-
-    // The transition has to have rendered `beta` and been held back, or the
-    // write below proves nothing about a discarded render.
-    expect(screen.queryByTestId('fallback')).toBeNull()
     expect(screen.getByTestId('value')).toHaveTextContent('5')
 
     fireEvent.click(screen.getByTestId('value'))
@@ -275,37 +291,13 @@ describe('a key change in a render React discards', () => {
     const settles = new Promise<void>(resolve => {
       settle = resolve
     })
-    const Suspender = () => {
-      use(settles)
 
-      return null
-    }
-    const Consumer = ({ itemKey }: { itemKey: string }) => {
+    await renderWithHeldBackKeyChange(({ itemKey }) => {
       const [count] = usePersistedState(itemKey, 0)
 
       return <span data-testid="value">{count}</span>
-    }
-    let setItemKey: (itemKey: string) => void = () => undefined
-    const Parent = () => {
-      const [itemKey, setKey] = useState('alpha')
+    }, settles)
 
-      setItemKey = setKey
-
-      return (
-        <Suspense fallback={<span data-testid="fallback" />}>
-          <Consumer itemKey={itemKey} />
-          {itemKey === 'beta' && <Suspender />}
-        </Suspense>
-      )
-    }
-
-    render(<Parent />)
-
-    await act(async () => {
-      startTransition(() => setItemKey('beta'))
-    })
-
-    expect(screen.queryByTestId('fallback')).toBeNull()
     expect(screen.getByTestId('value')).toHaveTextContent('5')
 
     // The retry starts again from the committed tree, so it must find the key
