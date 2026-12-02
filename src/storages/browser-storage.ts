@@ -7,8 +7,9 @@ browser.storage.onChanged.addListener((changes, area) => {
   registry.fire(toStorageChanges(changes), area)
 })
 
-// browser.storage is promise-based, unlike its callback-based chrome counterpart.
-const createStorage = (storage: browser.storage.StorageArea, area: Area): AsyncStorage => ({
+// @types/chrome declares the `browser` global as `typeof chrome`, so its areas carry chrome's type name;
+// the promise-returning get/set/remove this adapter calls are the same surface Firefox provides.
+const createStorage = (storage: chrome.storage.StorageArea, area: Area): AsyncStorage => ({
   get: async keys => toStoredItems(await storage.get(keys)),
   set: storage.set,
   remove: storage.remove,

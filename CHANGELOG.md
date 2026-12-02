@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.6](https://github.com/Akurganow/use-persisted-state/compare/v1.4.5...v1.4.6) (2026-12-02)
+
+### Bug Fixes
+
+* make the esm wrappers independent of default-import interop ([#983](https://github.com/Akurganow/use-persisted-state/issues/983)) ([0b28de0](https://github.com/Akurganow/use-persisted-state/commit/0b28de057bb678339a7f90d9bd26a9cc6694da58)), closes [#967](https://github.com/Akurganow/use-persisted-state/issues/967)
+
 ## [1.4.5](https://github.com/Akurganow/use-persisted-state/compare/v1.4.4...v1.4.5) (2026-08-01)
 
 ### Bug Fixes
