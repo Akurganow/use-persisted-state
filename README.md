@@ -199,7 +199,7 @@ path does not.
 
 - Only for web extensions. Asynchronous.
 - Named exports for each storage area: `local`, `sync` and `managed` (note that the [managed area](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/storage/managed) is read-only for the extension).
-- Chrome provides the `browser` namespace itself from [Chrome 148](https://developer.chrome.com/docs/extensions/develop/concepts/browser-namespace), and the [polyfill](https://github.com/mozilla/webextension-polyfill) does nothing there. To support earlier Chrome versions, define `browser` before this adapter is imported, with the polyfill or with the guard from that guide, `if (!globalThis.browser) globalThis.browser = chrome`.
+- Chrome provides the `browser` namespace itself from [Chrome 148](https://developer.chrome.com/docs/extensions/develop/concepts/browser-namespace), or from Chrome 152 in an extension that declares a `devtools_page`, and the [polyfill](https://github.com/mozilla/webextension-polyfill) does nothing there. To support earlier Chrome versions, define `browser` with the polyfill or with the guard from that guide, `if (!globalThis.browser) globalThis.browser = chrome`. It has to run in a module imported before this adapter, because the adapter reads `browser.storage` as soon as it is imported.
 - You need to declare the "storage" [permission](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/manifest.json/permissions) in your `manifest.json` file.
 
 ### [chrome.storage](https://developer.chrome.com/docs/extensions/reference/api/storage) `@plq/use-persisted-state/storages/chrome-storage`
