@@ -626,10 +626,14 @@ describe('setter identity', () => {
 })
 
 describe('a read that fails as the hook subscribes', () => {
+  const caughtErrors: unknown[] = []
+
   class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
     state = { failed: false }
 
-    static getDerivedStateFromError(): { failed: boolean } {
+    static getDerivedStateFromError(error: unknown): { failed: boolean } {
+      caughtErrors.push(error)
+
       return { failed: true }
     }
 
@@ -683,6 +687,8 @@ describe('a read that fails as the hook subscribes', () => {
     }
 
     expect(reads).toBeGreaterThan(1)
+    // The failure surfaces to the component tree rather than being swallowed.
+    expect(caughtErrors).toEqual([new Error('backend unavailable')])
     // An effect that throws never hands React its cleanup, so a listener added
     // before the failing read would stay registered for good.
     expect(listeners.size).toBe(0)
