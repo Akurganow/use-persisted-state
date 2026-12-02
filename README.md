@@ -240,6 +240,18 @@ that entry resets to its latest initial value, whatever `oldValue` holds. On an 
 serializes its own writes and removals, so a failed operation rejects its caller without stopping
 the ones queued behind it. Separate factories and writers outside the library are not coordinated.
 
+Every write replaces the factory's whole entry, but a hook whose value came from storage, and whose
+stored item a change leaves as it was, keeps the value it holds, with the same identity, so an effect
+or memo keyed on it does not run again. A hook whose own key changed, including through its own
+write, takes the stored value, decoded from storage. A value you set is not one read from storage:
+until the backend reports that write back, the next change to the entry decodes the hook's item
+again, so with a backend that does not report its own writes, a sibling's write still gives that
+value a new identity once.
+
+A synchronous hook reads its value during the first render and subscribes after the commit, so it
+reads the entry again as it subscribes and catches up with any change made in between, such as a
+write from a sibling component's mount effect.
+
 ### An entry the library cannot read
 
 A write replaces the factory's whole entry, so there is nothing safe to store when the entry already

@@ -1,4 +1,4 @@
-import React, { Profiler, memo, useState } from 'react'
+import React, { Profiler, memo, useEffect, useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 
 import createPersistedState from '../src'
@@ -210,5 +210,145 @@ describe('a tree holding the hook', () => {
 
       expect(stillRegistered()).toHaveLength(0)
     })
+  })
+})
+
+/**
+ * A component's passive effects run before its later siblings subscribe, so a
+ * write made from one lands while those siblings have read the storage during
+ * render but are not listening yet. React's guidance for a subscription made in
+ * an effect is to check the store again as it subscribes; these cases fail when
+ * that check is missing.
+ */
+describe('a change landing between a render and its subscription', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  const Reader = () => {
+    const [count] = usePersistedState('gap', 0)
+
+    return <span data-testid="reader">{count}</span>
+  }
+
+  test.each([
+    ['without StrictMode', false],
+    ['under StrictMode', true],
+  ])('shows a value a sibling wrote from its mount effect (%s)', (_, reactStrictMode) => {
+    const Writer = () => {
+      const [, setCount] = usePersistedState('gap', 0)
+
+      useEffect(() => {
+        setCount(5)
+      }, [setCount])
+
+      return null
+    }
+
+    render(
+      <>
+        <Writer />
+        <Reader />
+      </>,
+      { reactStrictMode },
+    )
+
+    expect(JSON.parse(localStorage.__STORE__[entryKey])).toEqual({ gap: 5 })
+    expect(screen.getByTestId('reader')).toHaveTextContent('5')
+  })
+
+  test('shows a value another tab wrote before it subscribed', () => {
+    const OtherTab = () => {
+      useEffect(() => {
+        const newValue = JSON.stringify({ gap: 7 })
+
+        localStorage.setItem(entryKey, newValue)
+        globalThis.dispatchEvent(new StorageEvent('storage', { key: entryKey, oldValue: null, newValue }))
+      }, [])
+
+      return null
+    }
+
+    render(
+      <>
+        <OtherTab />
+        <Reader />
+      </>,
+    )
+
+    expect(screen.getByTestId('reader')).toHaveTextContent('7')
+  })
+
+  test('resets to the initial value when the entry was removed before it subscribed', () => {
+    localStorage.setItem(entryKey, JSON.stringify({ gap: 3 }))
+
+    const Remover = () => {
+      useEffect(() => {
+        storage.remove(entryKey)
+      }, [])
+
+      return null
+    }
+
+    render(
+      <>
+        <Remover />
+        <Reader />
+      </>,
+    )
+
+    expect(localStorage.__STORE__[entryKey]).toBeUndefined()
+    expect(screen.getByTestId('reader')).toHaveTextContent('0')
+  })
+
+  test.each([
+    ['without StrictMode', false],
+    ['under StrictMode', true],
+  ])('keeps its initial value when the entry was absent all along (%s)', (_, reactStrictMode) => {
+    // Functional, as the existing removal cases pass it: each call makes a new object.
+    const initialValue = jest.fn(() => ({ theme: 'light' }))
+    const seenByEffect: unknown[] = []
+    const Consumer = () => {
+      const [settings] = usePersistedState('settings', initialValue)
+
+      useEffect(() => {
+        seenByEffect.push(settings)
+      }, [settings])
+
+      return null
+    }
+
+    render(<Consumer />, { reactStrictMode })
+
+    expect(seenByEffect[0]).toEqual({ theme: 'light' })
+    // Absence at subscription proves nothing was removed. Resetting anyway
+    // would call the functional initial value again for a new, equal object.
+    expect(new Set(seenByEffect).size).toBe(1)
+  })
+
+  test.each([
+    ['without StrictMode', false],
+    ['under StrictMode', true],
+  ])('keeps the value it rendered when nothing changed before it subscribed (%s)', (_, reactStrictMode) => {
+    localStorage.setItem(entryKey, JSON.stringify({ settings: { theme: 'dark' } }))
+
+    const seenByEffect: { theme: string }[] = []
+    const Consumer = () => {
+      const [settings] = usePersistedState('settings', { theme: 'light' })
+
+      useEffect(() => {
+        seenByEffect.push(settings)
+      }, [settings])
+
+      return <span data-testid="theme">{settings.theme}</span>
+    }
+
+    render(<Consumer />, { reactStrictMode })
+
+    expect(screen.getByTestId('theme')).toHaveTextContent('dark')
+    // StrictMode runs the effect a second time on purpose, for the same value.
+    // Checking the storage as it subscribes must not hand back a new object
+    // decoded from an unchanged entry, which would run the effect again.
+    expect(new Set(seenByEffect).size).toBe(1)
   })
 })
