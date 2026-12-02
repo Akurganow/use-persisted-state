@@ -5,8 +5,8 @@ import sessionStorageAdapter from '../../src/storages/session-storage'
 // ('member storageArea is not of type Storage'), so the area is attached to the
 // finished event instead. Omitting it produces the unlabelled event a consumer
 // gets when synthesizing one by hand.
-function dispatchStorageEvent(key: string, area?: globalThis.Storage): void {
-  const event = new StorageEvent('storage', { key, newValue: 'value', oldValue: null })
+function dispatchStorageEvent(key: string | null, area?: globalThis.Storage): void {
+  const event = new StorageEvent('storage', key === null ? { key } : { key, newValue: 'value', oldValue: null })
 
   if (area) Object.defineProperty(event, 'storageArea', { value: area })
 
@@ -51,6 +51,35 @@ describe('web storage adapter isolation', () => {
 
       expect(localListener).toHaveBeenCalledTimes(1)
       expect(sessionListener).not.toHaveBeenCalled()
+    })
+
+    // Another document can clear one area and then remove a key from the other, and
+    // the area already reflects both when the clear's event arrives. Acting on the
+    // clear in the untouched adapter would report that removal twice.
+    test('a clear of one area reports nothing to the adapter of the other', () => {
+      const localListener = jest.fn()
+      const sessionListener = jest.fn()
+
+      localStorage.setItem('cross_tab_probe', 'value')
+      sessionStorage.setItem('cross_tab_probe', 'value')
+      localStorageAdapter.get('cross_tab_probe')
+      sessionStorageAdapter.get('cross_tab_probe')
+      localStorageAdapter.onChanged.addListener(localListener)
+      sessionStorageAdapter.onChanged.addListener(sessionListener)
+
+      sessionStorage.clear()
+      localStorage.removeItem('cross_tab_probe')
+      dispatchStorageEvent(null, sessionStorage)
+
+      localStorageAdapter.onChanged.removeListener(localListener)
+      sessionStorageAdapter.onChanged.removeListener(sessionListener)
+
+      expect(localListener).not.toHaveBeenCalled()
+      // Contained rather than exact: the adapters are module singletons, and an earlier
+      // case's key, cleared directly by beforeEach without an event, is reported too.
+      expect(sessionListener).toHaveBeenCalledWith(
+        expect.objectContaining({ cross_tab_probe: { oldValue: null, newValue: null } }),
+      )
     })
 
     // Consumers synthesize this event to test cross-tab sync under jsdom, and to

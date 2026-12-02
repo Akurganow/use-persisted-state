@@ -216,6 +216,57 @@ describe('clearing', () => {
   })
 })
 
+describe('a clear in another tab', () => {
+  const [usePersistedState] = createPersistedState('cross_tab', storage)
+
+  // The HTML Standard broadcasts `clear()` with a null key, oldValue and newValue.
+  // jsdom rejects the mock storage as a constructor argument, so the area is attached afterwards.
+  function dispatchClearFromAnotherTab(): void {
+    localStorage.clear()
+
+    const event = new StorageEvent('storage', { key: null, oldValue: null, newValue: null })
+
+    Object.defineProperty(event, 'storageArea', { value: localStorage })
+
+    globalThis.dispatchEvent(event)
+  }
+
+  beforeEach(() => {
+    cleanup()
+    localStorage.clear()
+  })
+
+  test('resets the hook to its initial value', () => {
+    const { result } = renderHook(() => usePersistedState('draft', 'initial'))
+
+    act(() => {
+      result.current[1]('edited')
+    })
+
+    act(() => {
+      dispatchClearFromAnotherTab()
+    })
+
+    expect(result.current[0]).toBe('initial')
+  })
+
+  test('leaves a hook alone when its entry held nothing', () => {
+    const initialValue = jest.fn(() => 'initial')
+
+    renderHook(() => usePersistedState('untouched', initialValue))
+
+    const callsBeforeClear = initialValue.mock.calls.length
+
+    localStorage.setItem('another_library', 'value')
+
+    act(() => {
+      dispatchClearFromAnotherTab()
+    })
+
+    expect(initialValue).toHaveBeenCalledTimes(callsBeforeClear)
+  })
+})
+
 describe('storage round-trips', () => {
   const entryKey = 'persisted_state_hook:echo'
   const [usePersistedState] = createPersistedState('echo', storage)

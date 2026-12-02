@@ -90,6 +90,16 @@ observe, because a removal always resets, whatever `oldValue` holds.
   adapters do with the non-string values their backend allows, so a foreign object under a
   `persisted_state_hook:` key in extension storage is overwritten rather than preserved. An adapter
   that wants a foreign value protected has to return it from `get` as the string it is.
+- **A clear names no key.** The browser reports `Storage.clear()` in another document as a
+  [`storage` event](https://html.spec.whatwg.org/multipage/webstorage.html#dom-storage-clear) whose
+  `key`, `oldValue` and `newValue` are all `null`, so it says nothing about what was removed. The
+  bundled web storage adapters remember which keys they last saw holding a value, from their own
+  calls and from keyed events, and report each one that the cleared area no longer holds as a
+  removal with a `null` `oldValue`. Every hook reads its entry through the adapter when it mounts,
+  so a mounted hook's entry is always known. A clear of the other area is ignored, and so is a key
+  written again before the event arrived, since its own event follows. An adapter of your own over
+  Web Storage has to translate a `null` key the same way; passing it through as a key named
+  `"null"` leaves every hook showing values that are gone.
 - **Detection reads, and never writes.** The default export tells `Storage` and `AsyncStorage` apart
   from the shape of your methods first: a `get` declared `async` settles it without any call. Only
   when that does not hold does it call `get('')` once, as a method of your storage, and check whether
