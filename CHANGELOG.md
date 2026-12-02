@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.9](https://github.com/Akurganow/use-persisted-state/compare/v1.4.8...v1.4.9) (2026-12-02)
+
+### Bug Fixes
+
+* catch writes made before a hook subscribes and keep untouched values stable ([#988](https://github.com/Akurganow/use-persisted-state/issues/988)) ([1a6116c](https://github.com/Akurganow/use-persisted-state/commit/1a6116c1f5b8cce9477572d598f61611dc620b4f)), references [#953](https://github.com/Akurganow/use-persisted-state/issues/953)
+
 ## [1.4.8](https://github.com/Akurganow/use-persisted-state/compare/v1.4.7...v1.4.8) (2026-12-02)
 
 ### Bug Fixes
