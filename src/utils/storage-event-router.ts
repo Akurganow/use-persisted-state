@@ -4,6 +4,8 @@ import type { StorageChange } from '../@types/storage'
 export interface StorageEventRoute {
   storage: globalThis.Storage
   fire(changes: { [key: string]: StorageChange }): void
+  /** The area was cleared. The event names none of the removed keys, so only the adapter can tell which they were. */
+  fireClear(): void
 }
 
 const routes = new Set<StorageEventRoute>()
@@ -11,19 +13,25 @@ const routes = new Set<StorageEventRoute>()
 let subscription: ((event: StorageEvent) => void) | null = null
 
 function routeStorageEvent(event: StorageEvent): void {
-  if (!event.key) return
+  const { key, storageArea } = event
 
-  const changes = {
-    [event.key]: {
-      newValue: event.newValue,
-      oldValue: event.oldValue,
-    },
+  // The HTML Standard gives a null key to the event of `clear()` alone, and always names its area. An
+  // unlabelled one, such as `new StorageEvent('storage')` with no init, cannot say which area was emptied.
+  if (key === null) {
+    for (const route of routes) {
+      if (storageArea === route.storage) route.fireClear()
+    }
+
+    return
   }
+
+  // Anything else without a string key is not a storage event, though it was dispatched under the type.
+  if (typeof key !== 'string') return
 
   for (const route of routes) {
     // An event a consumer synthesized often cannot name an area, so those still reach every route.
-    if (event.storageArea == null || event.storageArea === route.storage) {
-      route.fire(changes)
+    if (storageArea == null || storageArea === route.storage) {
+      route.fire({ [key]: { newValue: event.newValue, oldValue: event.oldValue } })
     }
   }
 }

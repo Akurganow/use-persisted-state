@@ -152,6 +152,246 @@ describe('create-web-storage', function () {
     }
   })
 
+  // Per the HTML Standard, `clear()` broadcasts a storage event whose key, oldValue
+  // and newValue are all null: the browser names nothing that was removed. The
+  // area is attached afterwards, as in web-storage-isolation.test.ts, because
+  // jsdom's constructor rejects a storage it did not create.
+  describe('a storage event from another document', function () {
+    function dispatchStorageEvent(area: globalThis.Storage, init: StorageEventInit): void {
+      const event = new StorageEvent('storage', init)
+
+      Object.defineProperty(event, 'storageArea', { value: area })
+
+      globalThis.dispatchEvent(event)
+    }
+
+    test('should report every key it knew held a value as removed by a clear', function () {
+      const area = createMemoryArea({ first: 'one', second: 'two', untouched: 'three' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get(['first', 'second'])
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        // `untouched` was never read through the adapter, so no listener of it can be showing it.
+        expect(listener).toHaveBeenCalledTimes(1)
+        expect(listener).toHaveBeenCalledWith({
+          first: { oldValue: null, newValue: null },
+          second: { oldValue: null, newValue: null },
+        })
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    // A reported removal resets every hook on the entry and calls a functional initial
+    // value to do it, so a clear must not report a key that held nothing beforehand.
+    test('should not report a clear for a key that held nothing', function () {
+      const area = createMemoryArea({ removed: 'value' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get(['absent', 'removed'])
+      clearedStorage.remove('removed')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.setItem('other', 'value')
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).not.toHaveBeenCalled()
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    // Events are queued tasks, so the area can already hold a write made after the
+    // clear. That write's own keyed event follows and reports the new value.
+    test('should not report a clear for a key written again since', function () {
+      const area = createMemoryArea({ rewritten: 'before' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get('rewritten')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.clear()
+        area.setItem('rewritten', 'after')
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).not.toHaveBeenCalled()
+
+        dispatchStorageEvent(area, { key: 'rewritten', oldValue: null, newValue: 'after' })
+
+        expect(listener).toHaveBeenCalledWith({ rewritten: { oldValue: null, newValue: 'after' } })
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    // What the adapter knows comes from its own calls and from keyed events alike:
+    // a key another document wrote is removed by a later clear all the same.
+    test('should report a clear for a key it learned of from a keyed event', function () {
+      const area = createMemoryArea({})
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.setItem('remote', 'value')
+        dispatchStorageEvent(area, { key: 'remote', oldValue: null, newValue: 'value' })
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).toHaveBeenLastCalledWith({ remote: { oldValue: null, newValue: null } })
+        expect(listener).toHaveBeenCalledTimes(2)
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    // Only a StorageEvent has a key. An Event a consumer dispatches under the same
+    // type names no key and no clear, so acting on it either way reports something
+    // that did not happen. The stale key makes a wrongly honoured clear observable.
+    test('should ignore a storage event that carries no key at all', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const keyedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      keyedStorage.get('known')
+      keyedStorage.onChanged.addListener(listener)
+
+      try {
+        area.removeItem('known')
+        globalThis.dispatchEvent(new Event('storage'))
+
+        // Naming the area does not make it a clear: only a null key does.
+        const addressed = new Event('storage')
+
+        Object.defineProperty(addressed, 'storageArea', { value: area })
+        globalThis.dispatchEvent(addressed)
+
+        expect(listener).not.toHaveBeenCalled()
+      } finally {
+        keyedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    // The HTML Standard always sets storageArea on the event of a real clear. One
+    // without it cannot say which area was emptied, and `new StorageEvent('storage')`
+    // with no init has a null key, so honouring it would empty every adapter's state.
+    test('should act on a clear only when it names the area', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get('known')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.clear()
+        globalThis.dispatchEvent(new StorageEvent('storage'))
+
+        expect(listener).not.toHaveBeenCalled()
+
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).toHaveBeenCalledWith({ known: { oldValue: null, newValue: null } })
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    test('should forget a key that get finds absent', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get('known')
+      area.removeItem('known')
+      clearedStorage.get('known')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.setItem('other', 'value')
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).not.toHaveBeenCalled()
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    test('should forget a key that remove finds absent', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get('known')
+      area.removeItem('known')
+      clearedStorage.remove('known')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.setItem('other', 'value')
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).not.toHaveBeenCalled()
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    test('should report a cleared key once, not again on a later clear', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get('known')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+        area.setItem('other', 'value')
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).toHaveBeenCalledTimes(1)
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    // Only a clear has a null key. The empty string is a key like any other, and a
+    // truthiness check on it drops a real change.
+    test('should report a change to the empty-string key', function () {
+      const area = createMemoryArea({})
+      const keyedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      keyedStorage.onChanged.addListener(listener)
+
+      try {
+        area.setItem('', 'value')
+        dispatchStorageEvent(area, { key: '', oldValue: null, newValue: 'value' })
+
+        expect(listener).toHaveBeenCalledWith({ '': { oldValue: null, newValue: 'value' } })
+      } finally {
+        keyedStorage.onChanged.removeListener(listener)
+      }
+    })
+  })
+
   // Without a storage global the adapter is inert, but it still has to satisfy
   // the Storage contract: a caller subscribing on the server must not crash.
   describe('without a storage global', function () {
