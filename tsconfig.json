@@ -9,7 +9,7 @@
     "module": "nodenext",
     "esModuleInterop": true,
     "moduleResolution": "nodenext",
-    "types": ["chrome", "firefox-webext-browser"],
+    "types": ["chrome"],
     "isolatedModules": true,
     "preserveConstEnums": true,
     "removeComments": false,
