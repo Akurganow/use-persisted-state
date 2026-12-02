@@ -90,6 +90,30 @@ observe, because a removal always resets, whatever `oldValue` holds.
   adapters do with the non-string values their backend allows, so a foreign object under a
   `persisted_state_hook:` key in extension storage is overwritten rather than preserved. An adapter
   that wants a foreign value protected has to return it from `get` as the string it is.
+- **A clear names no key.** The browser reports `Storage.clear()` in another document as a
+  [`storage` event](https://html.spec.whatwg.org/multipage/webstorage.html#dom-storage-clear) whose
+  `key`, `oldValue` and `newValue` are all `null`, so it says nothing about what was removed. The
+  bundled web storage adapters remember which keys they last saw holding a value, from their own
+  calls and from keyed events, and report each one that the cleared area no longer holds as a
+  removal with a `null` `oldValue`. Every hook reads its entry through the adapter when it mounts,
+  before it subscribes, so a mounted hook's entry is always known. That knowledge is kept while
+  nobody listens: React StrictMode and a changed hook key both unsubscribe the last listener for a
+  moment, and dropping it then would lose the entry of a hook that is still mounted.
+  - A clear is honoured only for the area its `storageArea` names, as a real one always does. An
+    unaddressed event with a `null` key, such as `new StorageEvent('storage')` with no init, cannot
+    say which area was emptied and is ignored; set `storageArea` on one you synthesize. Keyed events
+    without an area still reach every adapter, as before. An event with no string key at all, such
+    as a plain `new Event('storage')`, is ignored.
+  - A key written again before the event arrived is not reported: the area holds a value for it.
+  - The adapters learn only from what they observe. A key this document removes or clears directly
+    on `localStorage` or `sessionStorage`, bypassing the adapter, fires no event here, so a later
+    clear from another document still reports it as removed, though that clear removed nothing
+    there. A hook on the key was still showing the value removed behind its back, so the reset it
+    gets is the one the direct removal never caused. The same applies to a key another document
+    removes while this adapter has no listeners, until something reads that key through the adapter
+    again.
+  - An adapter of your own over Web Storage has to translate a `null` key the same way; passing it
+    through as a key named `"null"` leaves every hook showing values that are gone.
 - **Detection reads, and never writes.** The default export tells `Storage` and `AsyncStorage` apart
   from the shape of your methods first: a `get` declared `async` settles it without any call. Only
   when that does not hold does it call `get('')` once, as a method of your storage, and check whether
@@ -102,15 +126,16 @@ observe, because a removal always resets, whatever `oldValue` holds.
 
 ## Example
 
+The backend below reports every change with the key it touched. One that can report a change without
+naming a key, as Web Storage does for `clear()`, has to resolve the keys itself first; see
+[A clear names no key](#contract-notes).
+
 ```js
 const storageListeners = new Set()
 
-onChangeSomeStorage(event => {
+onChangeSomeStorage((key, oldValue, newValue) => {
   const changes = {
-    [event.key]: {
-      newValue: event.newValue,
-      oldValue: event.oldValue,
-    },
+    [key]: { oldValue, newValue },
   }
 
   for (const listener of storageListeners) {

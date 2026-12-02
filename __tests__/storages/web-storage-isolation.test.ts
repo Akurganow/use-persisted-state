@@ -1,12 +1,13 @@
 import localStorageAdapter from '../../src/storages/local-storage'
 import sessionStorageAdapter from '../../src/storages/session-storage'
+import createWebStorage from '../../src/utils/create-web-storage'
 
 // jsdom's StorageEvent constructor rejects the storage of jest-localstorage-mock
 // ('member storageArea is not of type Storage'), so the area is attached to the
 // finished event instead. Omitting it produces the unlabelled event a consumer
 // gets when synthesizing one by hand.
-function dispatchStorageEvent(key: string, area?: globalThis.Storage): void {
-  const event = new StorageEvent('storage', { key, newValue: 'value', oldValue: null })
+function dispatchStorageEvent(key: string | null, area?: globalThis.Storage): void {
+  const event = new StorageEvent('storage', key === null ? { key } : { key, newValue: 'value', oldValue: null })
 
   if (area) Object.defineProperty(event, 'storageArea', { value: area })
 
@@ -51,6 +52,35 @@ describe('web storage adapter isolation', () => {
 
       expect(localListener).toHaveBeenCalledTimes(1)
       expect(sessionListener).not.toHaveBeenCalled()
+    })
+
+    // Another document can clear one area and then remove a key from the other, and
+    // the area already reflects both when the clear's event arrives. Acting on the
+    // clear in the untouched adapter would report that removal twice.
+    // Adapters of their own: the shared ones remember keys from earlier cases that
+    // beforeEach removed behind their backs, and they would report those too.
+    test('a clear of one area reports nothing to the adapter of the other', () => {
+      const localAdapter = createWebStorage(localStorage)
+      const sessionAdapter = createWebStorage(sessionStorage)
+      const localListener = jest.fn()
+      const sessionListener = jest.fn()
+
+      localStorage.setItem('cross_tab_probe', 'value')
+      sessionStorage.setItem('cross_tab_probe', 'value')
+      localAdapter.get('cross_tab_probe')
+      sessionAdapter.get('cross_tab_probe')
+      localAdapter.onChanged.addListener(localListener)
+      sessionAdapter.onChanged.addListener(sessionListener)
+
+      sessionStorage.clear()
+      localStorage.removeItem('cross_tab_probe')
+      dispatchStorageEvent(null, sessionStorage)
+
+      localAdapter.onChanged.removeListener(localListener)
+      sessionAdapter.onChanged.removeListener(sessionListener)
+
+      expect(localListener).not.toHaveBeenCalled()
+      expect(sessionListener).toHaveBeenCalledWith({ cross_tab_probe: { oldValue: null, newValue: null } })
     })
 
     // Consumers synthesize this event to test cross-tab sync under jsdom, and to
