@@ -46,6 +46,8 @@ export default function createPersistedState(storageKey: string, storage: Storag
 
       const persisted = readPersisted(key, initialValue)
 
+      // The source is recorded during render as well, like `renderedKey` and `latestValue`: a discarded
+      // key-change render leaves all three describing a key that never committed.
       applyValue(persisted.value, persisted.source)
     }
 

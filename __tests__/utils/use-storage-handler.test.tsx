@@ -262,6 +262,26 @@ describe('use-storage-handler', () => {
     expect(applyValue).not.toHaveBeenCalled()
   })
 
+  // The module stays reachable at `lib/utils/use-storage-handler`, where a caller may still pass
+  // the five arguments it took before values were tracked by source.
+  test('applies every stored change when no value source is given', () => {
+    const { storage, fire } = createSpyStorage()
+    const applyValue = jest.fn()
+    const entry = JSON.stringify({ [itemKey]: 'stored' })
+
+    renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial'))
+
+    act(() => {
+      fire({ [storageKey]: { oldValue: null, newValue: entry } })
+    })
+    act(() => {
+      fire({ [storageKey]: { oldValue: entry, newValue: entry } })
+    })
+
+    expect(applyValue).toHaveBeenCalledTimes(2)
+    expect(applyValue).toHaveBeenLastCalledWith('stored', { from: 'storage', serialized: '"stored"' })
+  })
+
   test('removes its listener on unmount', () => {
     const { storage, removeListener } = createSpyStorage()
     const applyValue = jest.fn()

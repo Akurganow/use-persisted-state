@@ -41,17 +41,17 @@ function applyStoredEntry<T>(
   itemKey: string,
   entry: string,
   applyValue: ApplyValue<T>,
-  valueSource: React.RefObject<ValueSource>,
+  valueSource: React.RefObject<ValueSource> | undefined,
 ): void {
   const stored = readStoredValue<T>(itemKey, entry)
 
   if (stored.status !== 'stored') return
 
-  const source = valueSource.current
+  const source = valueSource?.current
 
   // Every write rewrites the whole entry, so most changes leave this item as it was. Decoding it
   // again would hand consumers a new identity for the same value and wake every effect keyed on it.
-  if (source.from === 'storage' && source.serialized === stored.serialized) return
+  if (source?.from === 'storage' && source.serialized === stored.serialized) return
 
   applyValue(stored.value, { from: 'storage', serialized: stored.serialized })
 }
@@ -61,7 +61,7 @@ function createStorageHandler<T>(
   storageKey: string,
   applyValue: ApplyValue<T>,
   latestInitialValue: React.RefObject<T | (() => T)>,
-  valueSource: React.RefObject<ValueSource>,
+  valueSource: React.RefObject<ValueSource> | undefined,
 ) {
   return (changes: { [key: string]: StorageChange }): void => {
     for (const [key, change] of Object.entries(changes)) {
@@ -103,8 +103,9 @@ function reconcileEntry<T>(
 
 /**
  * Keeps a hook in step with changes to its entry. `valueSource` must describe the value most recently
- * passed to `applyValue`. Pass `readEntry` when the hook read the entry during render: the subscription
- * starts later, so it reads again once subscribed.
+ * passed to `applyValue`; without it every stored change is applied, as before values were tracked
+ * by source, which keeps five-argument callers of the `lib/utils` path working. Pass `readEntry` when
+ * the hook read the entry during render: the subscription starts later, so it reads again.
  */
 export default function useStorageHandler<T>(
   key: string,
@@ -112,7 +113,7 @@ export default function useStorageHandler<T>(
   applyValue: ApplyValue<T>,
   storage: AsyncStorage | Storage,
   initialValue: T | (() => T),
-  valueSource: React.RefObject<ValueSource>,
+  valueSource?: React.RefObject<ValueSource>,
   readEntry?: () => string | undefined,
 ): void {
   const latestInitialValue = useRef(initialValue)
@@ -123,11 +124,16 @@ export default function useStorageHandler<T>(
   }, [initialValue])
 
   useEffect(() => {
+    // Before subscribing, as React's own external-store shim does: a read that throws ends the effect
+    // before it returns its cleanup, so a listener added first would never be removed. Nothing can run
+    // between this synchronous read and the subscription below.
+    if (readEntry && valueSource) {
+      reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource)
+    }
+
     const handleStorage = createStorageHandler<T>(key, storageKey, applyValue, latestInitialValue, valueSource)
 
     storage.onChanged.addListener(handleStorage)
-
-    if (readEntry) reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource)
 
     return () => {
       if (storage.onChanged.hasListener(handleStorage)) {

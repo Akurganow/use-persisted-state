@@ -217,7 +217,7 @@ describe('a tree holding the hook', () => {
  * A component's passive effects run before its later siblings subscribe, so a
  * write made from one lands while those siblings have read the storage during
  * render but are not listening yet. React's guidance for a subscription made in
- * an effect is to check the store again once subscribed; these cases fail when
+ * an effect is to check the store again as it subscribes; these cases fail when
  * that check is missing.
  */
 describe('a change landing between a render and its subscription', () => {
@@ -321,7 +321,7 @@ describe('a change landing between a render and its subscription', () => {
     render(<Consumer />, { reactStrictMode })
 
     expect(seenByEffect[0]).toEqual({ theme: 'light' })
-    // Absence after subscribing proves nothing was removed. Resetting anyway
+    // Absence at subscription proves nothing was removed. Resetting anyway
     // would call the functional initial value again for a new, equal object.
     expect(new Set(seenByEffect).size).toBe(1)
   })
@@ -347,7 +347,7 @@ describe('a change landing between a render and its subscription', () => {
 
     expect(screen.getByTestId('theme')).toHaveTextContent('dark')
     // StrictMode runs the effect a second time on purpose, for the same value.
-    // Checking the storage after subscribing must not hand back a new object
+    // Checking the storage as it subscribes must not hand back a new object
     // decoded from an unchanged entry, which would run the effect again.
     expect(new Set(seenByEffect).size).toBe(1)
   })

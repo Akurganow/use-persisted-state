@@ -71,8 +71,10 @@ the entry but left a hook's key as it was does not reach that hook. `oldValue` i
 this either; the comparison is against what the hook holds, which is the only thing the library can
 vouch for.
 
-A synchronous `Storage` is read once more right after the library subscribes, because the first
-read happens during render and anything changed before the subscription existed reached no listener.
+A synchronous `Storage` is read once more as the library subscribes, immediately before
+`addListener`, because the first read happens during render and anything changed before the
+subscription existed reached no listener. A `get` that throws there fails the mount without leaving a
+listener registered.
 
 ## Contract notes
 
