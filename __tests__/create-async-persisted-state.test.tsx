@@ -492,6 +492,64 @@ describe('storage round-trips', () => {
     expect(result.current[0]).not.toBe(applied)
   })
 
+  test.each([
+    ['without StrictMode', false],
+    ['under StrictMode', true],
+  ])('keeps the identity of a loaded value whose key a write left unchanged (%s)', async (_, reactStrictMode) => {
+    const { asyncStorage } = createFakeAsyncStorage({
+      'persisted_state_hook:siblings': JSON.stringify({ settings: { theme: 'dark' } }),
+    })
+    const [useSiblingState] = createAsyncPersistedState('siblings', asyncStorage)
+    const effectRuns = jest.fn()
+    const { result } = renderHook(
+      () => {
+        const [settings] = useSiblingState('settings', { theme: 'light' })
+        const [count, setCount] = useSiblingState('count', 0)
+
+        React.useEffect(() => {
+          effectRuns(settings)
+        }, [settings])
+
+        return { settings, count, setCount }
+      },
+      { reactStrictMode },
+    )
+
+    await waitFor(() => expect(result.current.settings).toEqual({ theme: 'dark' }))
+
+    const settingsBefore = result.current.settings
+    const runsBefore = effectRuns.mock.calls.length
+
+    await act(async () => {
+      await result.current.setCount(1)
+    })
+    await act(async () => {
+      await result.current.setCount(2)
+    })
+
+    expect(result.current.count).toBe(2)
+    expect(effectRuns).toHaveBeenCalledTimes(runsBefore)
+    expect(result.current.settings).toBe(settingsBefore)
+  })
+
+  test('applies the stored null again after the caller sets NaN a second time', async () => {
+    const { asyncStorage } = createFakeAsyncStorage()
+    const [useNaNState] = createAsyncPersistedState('nan', asyncStorage)
+    const { result } = renderHook(() => useNaNState<number | null>('nan', 0))
+
+    await act(async () => {
+      await result.current[1](Number.NaN)
+    })
+
+    expect(result.current[0]).toBeNull()
+
+    await act(async () => {
+      await result.current[1](Number.NaN)
+    })
+
+    expect(result.current[0]).toBeNull()
+  })
+
   test('rewrites the entry without the key when a setter receives undefined', async () => {
     const entryKey = 'persisted_state_hook:undefinedAsync'
     // Seeded with the target key, so a setter that never persists leaves

@@ -7,7 +7,7 @@ import type { PersistedState, UsePersistedState } from './@types/hook'
 import useStorageHandler from './utils/use-storage-handler'
 import getNewValue from './utils/get-new-value'
 import getNewItem from './utils/get-new-item'
-import getPersistedValue from './utils/get-persisted-value'
+import { CALLER_SOURCE, readPersistedValue, type PersistedValue, type ValueSource } from './utils/get-persisted-value'
 
 export default function createPersistedState(storageKey: string, storage: Storage): [PersistedState, () => void] {
   const safeStorageKey = `persisted_state_hook:${storageKey}`
@@ -15,18 +15,25 @@ export default function createPersistedState(storageKey: string, storage: Storag
     storage.remove(safeStorageKey)
   }
 
-  const readPersisted = <T>(key: string, initialValue: T): T =>
-    getPersistedValue<T>(key, initialValue, storage.get(safeStorageKey)[safeStorageKey])
+  // Per factory, so its identity stays fixed and the subscription that receives it is not renewed.
+  const readEntry = (): string | undefined => storage.get(safeStorageKey)[safeStorageKey]
+
+  const readPersisted = <T>(key: string, initialValue: T): PersistedValue<T> =>
+    readPersistedValue<T>(key, initialValue, readEntry())
 
   const usePersistedState = <T>(key: string, initialValue: T): UsePersistedState<T> => {
     // Read through the initializer: the hook runs on every render, so storage stays out of the render path.
-    const [state, setState] = useState<T>(() => readPersisted(key, initialValue))
+    // The source stays out of the value state, so setting an unchanged value still bails out of a render.
+    const [mounted] = useState(() => readPersisted(key, initialValue))
+    const [state, setState] = useState<T>(mounted.value)
 
     // Updater functions must resolve against the last applied value, not the render closure's.
     const latestValue = useRef(state)
+    const valueSource = useRef<ValueSource>(mounted.source)
 
-    const applyValue = useCallback((value: T): void => {
+    const applyValue = useCallback((value: T, source: ValueSource): void => {
       latestValue.current = value
+      valueSource.current = source
 
       setState(value)
     }, [])
@@ -37,14 +44,16 @@ export default function createPersistedState(storageKey: string, storage: Storag
     if (renderedKey.current !== key) {
       renderedKey.current = key
 
-      applyValue(readPersisted(key, initialValue))
+      const persisted = readPersisted(key, initialValue)
+
+      applyValue(persisted.value, persisted.source)
     }
 
     const setPersistedState = useCallback(
       (newState: React.SetStateAction<T>): void => {
         const newValue = getNewValue<T>(newState, latestValue.current)
 
-        applyValue(newValue)
+        applyValue(newValue, CALLER_SOURCE)
 
         const persistedItem = storage.get(safeStorageKey)[safeStorageKey]
         const newItem = getNewItem<T>(key, persistedItem, newValue)
@@ -54,7 +63,7 @@ export default function createPersistedState(storageKey: string, storage: Storag
       [key, applyValue],
     )
 
-    useStorageHandler<T>(key, safeStorageKey, applyValue, storage, initialValue)
+    useStorageHandler<T>(key, safeStorageKey, applyValue, storage, initialValue, valueSource, readEntry)
 
     return [state, setPersistedState]
   }

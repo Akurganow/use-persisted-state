@@ -65,6 +65,15 @@ the removal signal: the library resets every affected hook to its latest initial
 reading, parsing or comparing `oldValue`. Fire the listener only for operations consumers should
 observe, because a removal always resets, whatever `oldValue` holds.
 
+A stored `newValue` is read per hook. The library decodes the hook's own key out of the entry and
+compares its serialization with the one the hook's current value came from, so a change that rewrote
+the entry but left a hook's key as it was does not reach that hook. `oldValue` is not consulted for
+this either; the comparison is against what the hook holds, which is the only thing the library can
+vouch for.
+
+A synchronous `Storage` is read once more right after the library subscribes, because the first
+read happens during render and anything changed before the subscription existed reached no listener.
+
 ## Contract notes
 
 - **Values are strings.** The library serializes state with `JSON.stringify` before calling `set`

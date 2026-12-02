@@ -3,11 +3,14 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { AsyncStorage, Storage, StorageChange } from '../@types/storage'
 import { isFunction } from '@plq/is'
 import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
+import { INITIAL_SOURCE, type ValueSource } from './get-persisted-value'
 
 const useIsomorphicLayoutEffect = typeof globalThis.window === 'undefined' ? useEffect : useLayoutEffect
 
 // A stored `null` is a value, so absence needs a status of its own rather than a `null` value.
-type StoredValue<T> = { status: 'stored'; value: T } | { status: 'unavailable' }
+type StoredValue<T> = { status: 'stored'; value: T; serialized: string } | { status: 'unavailable' }
+
+type ApplyValue<T> = (value: T, source: ValueSource) => void
 
 function readStoredValue<T>(key: string, entry: string): StoredValue<T> {
   let parsed: PersistedEntry
@@ -22,24 +25,43 @@ function readStoredValue<T>(key: string, entry: string): StoredValue<T> {
 
   if (!hasOwnPersistedKey(parsed, key)) return { status: 'unavailable' }
 
-  return { status: 'stored', value: parsed[key] as T }
+  const value = parsed[key]
+
+  return { status: 'stored', value: value as T, serialized: JSON.stringify(value) }
 }
 
-function applyInitialValue<T>(
-  applyValue: (value: T) => void,
-  latestInitialValue: React.RefObject<T | (() => T)>,
-): void {
+function applyInitialValue<T>(applyValue: ApplyValue<T>, latestInitialValue: React.RefObject<T | (() => T)>): void {
   const declaredInitialValue = latestInitialValue.current
   const initialValue = isFunction(declaredInitialValue) ? declaredInitialValue() : declaredInitialValue
 
-  applyValue(initialValue)
+  applyValue(initialValue, INITIAL_SOURCE)
+}
+
+function applyStoredEntry<T>(
+  itemKey: string,
+  entry: string,
+  applyValue: ApplyValue<T>,
+  valueSource: React.RefObject<ValueSource>,
+): void {
+  const stored = readStoredValue<T>(itemKey, entry)
+
+  if (stored.status !== 'stored') return
+
+  const source = valueSource.current
+
+  // Every write rewrites the whole entry, so most changes leave this item as it was. Decoding it
+  // again would hand consumers a new identity for the same value and wake every effect keyed on it.
+  if (source.from === 'storage' && source.serialized === stored.serialized) return
+
+  applyValue(stored.value, { from: 'storage', serialized: stored.serialized })
 }
 
 function createStorageHandler<T>(
   itemKey: string,
   storageKey: string,
-  applyValue: (value: T) => void,
+  applyValue: ApplyValue<T>,
   latestInitialValue: React.RefObject<T | (() => T)>,
+  valueSource: React.RefObject<ValueSource>,
 ) {
   return (changes: { [key: string]: StorageChange }): void => {
     for (const [key, change] of Object.entries(changes)) {
@@ -52,19 +74,46 @@ function createStorageHandler<T>(
         continue
       }
 
-      const newValue = readStoredValue<T>(itemKey, change.newValue)
-
-      if (newValue.status === 'stored') applyValue(newValue.value)
+      applyStoredEntry<T>(itemKey, change.newValue, applyValue, valueSource)
     }
   }
 }
 
+/**
+ * Catches up with a change made after the render that read `entry` and before the subscription
+ * existed, which no listener received.
+ */
+function reconcileEntry<T>(
+  itemKey: string,
+  entry: string | undefined,
+  applyValue: ApplyValue<T>,
+  latestInitialValue: React.RefObject<T | (() => T)>,
+  valueSource: React.RefObject<ValueSource>,
+): void {
+  if (entry !== undefined) {
+    applyStoredEntry<T>(itemKey, entry, applyValue, valueSource)
+
+    return
+  }
+
+  // Unlike a removal event, absence here is no proof that anything was removed: a hook already
+  // showing its initial value would only be handed a new identity of it.
+  if (valueSource.current.from !== 'initial') applyInitialValue(applyValue, latestInitialValue)
+}
+
+/**
+ * Keeps a hook in step with changes to its entry. `valueSource` must describe the value most recently
+ * passed to `applyValue`. Pass `readEntry` when the hook read the entry during render: the subscription
+ * starts later, so it reads again once subscribed.
+ */
 export default function useStorageHandler<T>(
   key: string,
   storageKey: string,
-  applyValue: (value: T) => void,
+  applyValue: ApplyValue<T>,
   storage: AsyncStorage | Storage,
   initialValue: T | (() => T),
+  valueSource: React.RefObject<ValueSource>,
+  readEntry?: () => string | undefined,
 ): void {
   const latestInitialValue = useRef(initialValue)
 
@@ -74,14 +123,16 @@ export default function useStorageHandler<T>(
   }, [initialValue])
 
   useEffect(() => {
-    const handleStorage = createStorageHandler<T>(key, storageKey, applyValue, latestInitialValue)
+    const handleStorage = createStorageHandler<T>(key, storageKey, applyValue, latestInitialValue, valueSource)
 
     storage.onChanged.addListener(handleStorage)
+
+    if (readEntry) reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource)
 
     return () => {
       if (storage.onChanged.hasListener(handleStorage)) {
         storage.onChanged.removeListener(handleStorage)
       }
     }
-  }, [key, storage.onChanged, storageKey, applyValue])
+  }, [key, storage.onChanged, storageKey, applyValue, valueSource, readEntry])
 }

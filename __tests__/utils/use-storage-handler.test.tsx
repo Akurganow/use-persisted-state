@@ -1,6 +1,7 @@
 import { renderHook, act } from '@testing-library/react'
 import useStorageHandler from '../../src/utils/use-storage-handler'
 import type { Storage, StorageChange, StorageChangeListener } from '../../src/@types/storage'
+import { INITIAL_SOURCE, type ValueSource } from '../../src/utils/get-persisted-value'
 
 const storageKey = 'persisted_state_hook:test'
 const itemKey = 'foo'
@@ -33,13 +34,21 @@ function createSpyStorage() {
 }
 
 describe('use-storage-handler', () => {
+  // Every case starts on a hook still showing its initial value. One object per case, since the
+  // subscription depends on its identity.
+  let valueSource: { current: ValueSource }
+
+  beforeEach(() => {
+    valueSource = { current: INITIAL_SOURCE }
+  })
+
   test('keeps one subscription when initialValue is a new object on every render', () => {
     const { storage, addListener, removeListener } = createSpyStorage()
     const applyValue = jest.fn()
 
     const { rerender } = renderHook(
       ({ initialValue }) =>
-        useStorageHandler<{ count: number }>(itemKey, storageKey, applyValue, storage, initialValue),
+        useStorageHandler<{ count: number }>(itemKey, storageKey, applyValue, storage, initialValue, valueSource),
       { initialProps: { initialValue: { count: 0 } } },
     )
 
@@ -57,7 +66,8 @@ describe('use-storage-handler', () => {
     const latestInitialValue = jest.fn(() => 'second')
 
     const { rerender } = renderHook(
-      ({ initialValue }) => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, initialValue),
+      ({ initialValue }) =>
+        useStorageHandler<string>(itemKey, storageKey, applyValue, storage, initialValue, valueSource),
       { initialProps: { initialValue: firstInitialValue } },
     )
 
@@ -73,7 +83,7 @@ describe('use-storage-handler', () => {
     expect(firstInitialValue).not.toHaveBeenCalled()
     expect(latestInitialValue).toHaveBeenCalledTimes(1)
     expect(applyValue).toHaveBeenCalledTimes(1)
-    expect(applyValue).toHaveBeenCalledWith('second')
+    expect(applyValue).toHaveBeenCalledWith('second', INITIAL_SOURCE)
   })
 
   describe('removal events', () => {
@@ -86,7 +96,9 @@ describe('use-storage-handler', () => {
       const { storage, fire } = createSpyStorage()
       const applyValue = jest.fn()
 
-      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, () => 'initial'))
+      renderHook(() =>
+        useStorageHandler<string>(itemKey, storageKey, applyValue, storage, () => 'initial', valueSource),
+      )
 
       const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
       const parse = jest.spyOn(JSON, 'parse')
@@ -96,7 +108,7 @@ describe('use-storage-handler', () => {
           fire({ [storageKey]: change })
         })
 
-        expect(applyValue).toHaveBeenCalledWith('initial')
+        expect(applyValue).toHaveBeenCalledWith('initial', INITIAL_SOURCE)
         expect(parse).not.toHaveBeenCalled()
         expect(consoleError).not.toHaveBeenCalled()
       } finally {
@@ -110,13 +122,13 @@ describe('use-storage-handler', () => {
     const { storage, fire } = createSpyStorage()
     const applyValue = jest.fn()
 
-    renderHook(() => useStorageHandler<string | null>(itemKey, storageKey, applyValue, storage, 'initial'))
+    renderHook(() => useStorageHandler<string | null>(itemKey, storageKey, applyValue, storage, 'initial', valueSource))
 
     act(() => {
       fire({ [storageKey]: { oldValue: null, newValue: JSON.stringify({ [itemKey]: null }) } })
     })
 
-    expect(applyValue).toHaveBeenCalledWith(null)
+    expect(applyValue).toHaveBeenCalledWith(null, { from: 'storage', serialized: 'null' })
   })
 
   // Neither case yields a value for the key, and the hook holds its state in
@@ -137,7 +149,7 @@ describe('use-storage-handler', () => {
       const { storage, fire } = createSpyStorage()
       const applyValue = jest.fn()
 
-      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial'))
+      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial', valueSource))
 
       act(() => {
         fire({ [storageKey]: { oldValue: null, newValue: 'not json' } })
@@ -151,7 +163,7 @@ describe('use-storage-handler', () => {
       const { storage, fire } = createSpyStorage()
       const applyValue = jest.fn()
 
-      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial'))
+      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial', valueSource))
 
       act(() => {
         fire({ [storageKey]: { oldValue: null, newValue: '5' } })
@@ -168,7 +180,7 @@ describe('use-storage-handler', () => {
       const { storage, fire } = createSpyStorage()
       const applyValue = jest.fn()
 
-      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial'))
+      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial', valueSource))
 
       act(() => {
         fire({ [storageKey]: { oldValue: null, newValue: JSON.stringify({ other: 'value' }) } })
@@ -183,7 +195,7 @@ describe('use-storage-handler', () => {
     const { storage, fire } = createSpyStorage()
     const applyValue = jest.fn()
 
-    renderHook(() => useStorageHandler('constructor', storageKey, applyValue, storage, 'initial'))
+    renderHook(() => useStorageHandler('constructor', storageKey, applyValue, storage, 'initial', valueSource))
 
     act(() => {
       fire({ [storageKey]: { oldValue: null, newValue: '{}' } })
@@ -193,7 +205,7 @@ describe('use-storage-handler', () => {
     act(() => {
       fire({ [storageKey]: { oldValue: '{}', newValue: JSON.stringify({ constructor: 'stored' }) } })
     })
-    expect(applyValue).toHaveBeenCalledWith('stored')
+    expect(applyValue).toHaveBeenCalledWith('stored', { from: 'storage', serialized: '"stored"' })
   })
 
   // `constructor` is an inherited data property and survives being assigned over,
@@ -203,12 +215,12 @@ describe('use-storage-handler', () => {
     const { storage, fire } = createSpyStorage()
     const applyValue = jest.fn()
 
-    renderHook(() => useStorageHandler('__proto__', storageKey, applyValue, storage, 'initial'))
+    renderHook(() => useStorageHandler('__proto__', storageKey, applyValue, storage, 'initial', valueSource))
 
     act(() => {
       fire({ [storageKey]: { oldValue: '{}', newValue: '{"__proto__":"stored"}' } })
     })
-    expect(applyValue).toHaveBeenCalledWith('stored')
+    expect(applyValue).toHaveBeenCalledWith('stored', { from: 'storage', serialized: '"stored"' })
   })
 
   test('follows the key the hook is rendering for after it changes', () => {
@@ -216,7 +228,8 @@ describe('use-storage-handler', () => {
     const applyValue = jest.fn()
 
     const { rerender } = renderHook(
-      ({ renderedKey }) => useStorageHandler<string>(renderedKey, storageKey, applyValue, storage, 'initial'),
+      ({ renderedKey }) =>
+        useStorageHandler<string>(renderedKey, storageKey, applyValue, storage, 'initial', valueSource),
       { initialProps: { renderedKey: 'first' } },
     )
 
@@ -228,15 +241,15 @@ describe('use-storage-handler', () => {
 
     // A listener left subscribed for the key the hook mounted with reads the wrong property out
     // of every entry that arrives afterwards, and hands the caller another key's value.
-    expect(applyValue).toHaveBeenCalledWith('SECOND')
-    expect(applyValue).not.toHaveBeenCalledWith('FIRST')
+    expect(applyValue).toHaveBeenCalledWith('SECOND', { from: 'storage', serialized: '"SECOND"' })
+    expect(applyValue).not.toHaveBeenCalledWith('FIRST', expect.anything())
   })
 
   test('ignores a change reported for another factory entry', () => {
     const { storage, fire } = createSpyStorage()
     const applyValue = jest.fn()
 
-    renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial'))
+    renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial', valueSource))
 
     // Factories share a backend, and its listeners hear about every key in it. An entry of
     // another factory can hold this hook's item key and mean something entirely different.
@@ -253,7 +266,9 @@ describe('use-storage-handler', () => {
     const { storage, removeListener } = createSpyStorage()
     const applyValue = jest.fn()
 
-    const { unmount } = renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial'))
+    const { unmount } = renderHook(() =>
+      useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial', valueSource),
+    )
 
     unmount()
 
