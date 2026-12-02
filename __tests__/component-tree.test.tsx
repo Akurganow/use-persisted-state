@@ -1,4 +1,4 @@
-import React, { Profiler, Suspense, memo, startTransition, use, useEffect, useState } from 'react'
+import React, { Profiler, Suspense, memo, startTransition, useEffect, useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 
 import createPersistedState from '../src'
@@ -214,6 +214,25 @@ describe('a tree holding the hook', () => {
 })
 
 /**
+ * A component that suspends by throwing `gate` until it settles. React 18 and 19 both support a thrown
+ * promise; `use()` exists only in 19, and the transition cases have to run on both.
+ */
+function createSuspender(gate: Promise<unknown>): () => null {
+  let isSettled = false
+  const markSettled = (): void => {
+    isSettled = true
+  }
+
+  gate.then(markSettled, markSettled)
+
+  return function Suspender(): null {
+    if (!isSettled) throw gate
+
+    return null
+  }
+}
+
+/**
  * A transition that suspends keeps the committed tree on screen and throws away
  * the render it was preparing. Whatever that render recorded outside React state
  * survives it, describing a key that never committed.
@@ -221,15 +240,11 @@ describe('a tree holding the hook', () => {
  * Mounts `Consumer` on `alpha` and starts a transition to `beta` that `gate`
  * holds back until it settles.
  */
-async function renderWithHeldBackKeyChange(
+async function holdBackKeyChange(
   Consumer: (props: { itemKey: string }) => React.ReactNode,
   gate: Promise<unknown>,
 ): Promise<void> {
-  const Suspender = () => {
-    use(gate)
-
-    return null
-  }
+  const Suspender = createSuspender(gate)
   let setItemKey: (itemKey: string) => void = () => undefined
   const Parent = () => {
     const [itemKey, setKey] = useState('alpha')
@@ -263,7 +278,7 @@ describe('a key change in a render React discards', () => {
   test('leaves the committed key to derive and write from its own value', async () => {
     localStorage.setItem(entryKey, JSON.stringify({ alpha: 5, beta: 50 }))
 
-    await renderWithHeldBackKeyChange(
+    await holdBackKeyChange(
       ({ itemKey }) => {
         const [count, setCount] = usePersistedState(itemKey, 0)
 
@@ -292,7 +307,7 @@ describe('a key change in a render React discards', () => {
       settle = resolve
     })
 
-    await renderWithHeldBackKeyChange(({ itemKey }) => {
+    await holdBackKeyChange(({ itemKey }) => {
       const [count] = usePersistedState(itemKey, 0)
 
       return <span data-testid="value">{count}</span>

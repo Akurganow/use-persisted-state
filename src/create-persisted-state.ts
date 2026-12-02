@@ -1,6 +1,5 @@
 import type React from 'react'
 import { useCallback, useMemo, useReducer, useRef } from 'react'
-import { isFunction } from '@plq/is'
 
 import type { Storage } from './@types/storage'
 import type { PersistedState, UsePersistedState } from './@types/hook'
@@ -8,8 +7,8 @@ import type { PersistedState, UsePersistedState } from './@types/hook'
 import useStorageHandler from './utils/use-storage-handler'
 import useIsomorphicLayoutEffect from './utils/use-isomorphic-layout-effect'
 import getNewValue from './utils/get-new-value'
-import getNewItem, { mergeIntoEntry } from './utils/get-new-item'
-import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './utils/parse-persisted-entry'
+import getNewItem from './utils/get-new-item'
+import parsePersistedEntry from './utils/parse-persisted-entry'
 import { CALLER_SOURCE, readPersistedValue, type ValueSource } from './utils/get-persisted-value'
 
 /**
@@ -20,41 +19,45 @@ interface KeyRecord<T> {
   key: string
   // Orders records by creation, so a setter can tell the visit being committed from an earlier one.
   seq: number
-  // The prop given with this key; a later render may pass another one along with another key.
-  initialValue: T
-  // Updater functions must resolve against the last applied value, not the render closure's.
+  // The initial value given with this key; a later render may pass another one along with another key.
+  initialValue: T | (() => T)
+  // Updater functions must resolve against the last value set or reported, not the render closure's.
   latestValue: T
   // Boxed because `useStorageHandler` reads it as a ref.
   valueSource: { current: ValueSource }
 }
 
-interface ShownValue<T> {
+interface KeyedValue<T> {
   record: KeyRecord<T>
   value: T
 }
 
-type ShownAction<T> = { kind: 'key'; shown: ShownValue<T> } | { kind: 'value'; record: KeyRecord<T>; value: T }
+type KeyedAction<T> = { kind: 'key'; keyed: KeyedValue<T> } | { kind: 'value'; record: KeyRecord<T>; value: T }
 
 /**
- * A key action brings the read of the render that committed it. A value lands only on the key the state
- * holds, whichever visit's setter sent it; one for any other key, such as a late report from the previous
- * key's subscription, is dropped. Neither depends on an update made during render, so React may rebase
- * both over a pending lower-priority update.
+ * A key action brings the record of the render that committed it with the value last set or reported for
+ * it. A value lands only on the key the state holds, whichever visit's setter sent it. Neither depends on
+ * an update made during render, so React may rebase both over a pending lower-priority update.
  */
-function reduceShown<T>(current: ShownValue<T>, action: ShownAction<T>): ShownValue<T> {
-  if (action.kind === 'key') return action.shown
+function reduceKeyedValue<T>(current: KeyedValue<T>, action: KeyedAction<T>): KeyedValue<T> {
+  if (action.kind === 'key') return action.keyed
 
-  // A setter returned for a key this hook has moved away from must not reach what the new key shows.
-  if (action.record.key !== current.record.key || Object.is(current.value, action.value)) return current
+  // A setter returned for a key this hook has moved away from, or a late report from that key's
+  // subscription, must not reach what the new key shows.
+  if (action.record.key !== current.record.key) return current
+
+  // Returning the same state is what lets React skip rendering children and running effects.
+  if (Object.is(current.value, action.value)) return current
 
   return { record: current.record, value: action.value }
 }
 
 /**
- * The record a setter returned for `record` acts on, or `undefined` for a key the hook has not committed.
- * A record newer than the committed one is the visit being committed: between a render and its layout
- * effect, as when a child's layout effect calls the setter in the commit that changed the key. A setter
- * kept from an earlier visit of the committed key acts for that key, through the committed record.
+ * The record a setter returned for `record` acts on, which always has `record.key`, or `undefined` for a
+ * key the hook has not committed. A record newer than the committed one is taken for the visit being
+ * committed: between a render and its layout effect, as when a child's layout effect calls the setter in
+ * the commit that changed the key. A setter kept from an earlier visit of the committed key acts for that
+ * key, through the committed record.
  */
 function findSetterTarget<T>(record: KeyRecord<T>, committed: KeyRecord<T>): KeyRecord<T> | undefined {
   if (record.seq > committed.seq) return record
@@ -62,14 +65,7 @@ function findSetterTarget<T>(record: KeyRecord<T>, committed: KeyRecord<T>): Key
   return committed.key === record.key ? committed : undefined
 }
 
-/** What an updater for `record.key` starts from when the hook has not committed that key. */
-function readUncommittedValue<T>(persist: PersistedEntry, record: KeyRecord<T>): T {
-  if (hasOwnPersistedKey(persist, record.key)) return persist[record.key] as T
-
-  // The initial value given with this key, not the current prop, which belongs to the committed key.
-  return isFunction(record.initialValue) ? record.initialValue() : record.initialValue
-}
-
+// Module-wide, so records of one hook compare by creation; a render React discards only skips a number.
 let lastRecordSeq = 0
 
 export default function createPersistedState(storageKey: string, storage: Storage): [PersistedState, () => void] {
@@ -81,7 +77,7 @@ export default function createPersistedState(storageKey: string, storage: Storag
   // Per factory, so its identity stays fixed and the subscription that receives it is not renewed.
   const readEntry = (): string | undefined => storage.get(safeStorageKey)[safeStorageKey]
 
-  const readKeyRecord = <T>(key: string, initialValue: T): ShownValue<T> => {
+  const readKeyedValue = <T>(key: string, initialValue: T | (() => T)): KeyedValue<T> => {
     const persisted = readPersistedValue<T>(key, initialValue, readEntry())
 
     lastRecordSeq += 1
@@ -97,38 +93,53 @@ export default function createPersistedState(storageKey: string, storage: Storag
     return { record, value: persisted.value }
   }
 
+  /**
+   * Writes a key the hook has not committed. Nothing in memory follows that key, so an updater starts
+   * from what storage holds for it, or from the initial value given with it, and nothing set here reaches
+   * what the hook shows.
+   */
+  const writeUncommittedKey = <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>): void => {
+    const entry = readEntry()
+
+    // Parsed first so that an entry the library cannot read throws here, once, as a write does.
+    parsePersistedEntry(entry)
+
+    const currentValue = readPersistedValue<T>(record.key, record.initialValue, entry).value
+
+    storage.set({ [safeStorageKey]: getNewItem<T>(record.key, entry, getNewValue<T>(newState, currentValue)) })
+  }
+
   const usePersistedState = <T>(key: string, initialValue: T): UsePersistedState<T> => {
     // The read for this key, made once per key: the hook renders on every update of its consumer, and
     // storage stays out of that path. A render React discards takes its read with it.
     // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with its key only; consumers pass inline objects that are new on every render.
-    const keyRead = useMemo(() => readKeyRecord(key, initialValue), [key])
-    const [state, dispatchShown] = useReducer(reduceShown<T>, keyRead)
+    const keyRead = useMemo(() => readKeyedValue(key, initialValue), [key])
+    const [state, dispatch] = useReducer(reduceKeyedValue<T>, keyRead)
 
-    // Three handles describe this hook: `keyRead` and `shown` belong to this render, which React may
-    // still discard; the reducer `state` is what renders so far have dispatched; `committedRecord` is the
-    // record of the last render React committed. Until the key change below commits, this render shows
-    // the new key's read, so `record.key` is always the `key` passed in even while the state still holds
-    // the previous key.
-    const shown = state.record.key === key ? state : keyRead
+    // Until the key change commits, the state still holds the previous key and the render shows the new
+    // key's read; `record.key` is always the `key` passed in.
+    const isKeyChangePending = state.record.key !== key
+    const shown = isKeyChangePending ? keyRead : state
     const { record, value } = shown
 
+    // The record of the last render React committed, which a setter called later acts through.
     const committedRecord = useRef(record)
-    const isKeyChangePending = state.record !== record
 
     // The key change is committed here, as an ordinary update, rather than set while rendering: React
     // keeps an update made during render only while nothing of lower priority is pending, and replays
-    // later updates on a state that predates it.
+    // later updates on a state that predates it. The value is read now, not at render, so one a child's
+    // layout effect set for the new key in this commit is carried into the state.
     useIsomorphicLayoutEffect(() => {
       committedRecord.current = record
 
-      if (isKeyChangePending) dispatchShown({ kind: 'key', shown })
-    }, [record, shown, isKeyChangePending])
+      if (isKeyChangePending) dispatch({ kind: 'key', keyed: { record, value: record.latestValue } })
+    }, [record, isKeyChangePending])
 
     const applyValue = useCallback((target: KeyRecord<T>, newValue: T, source: ValueSource): void => {
       target.latestValue = newValue
       target.valueSource.current = source
 
-      dispatchShown({ kind: 'value', record: target, value: newValue })
+      dispatch({ kind: 'value', record: target, value: newValue })
     }, [])
 
     const applyReportedValue = useCallback(
@@ -140,26 +151,22 @@ export default function createPersistedState(storageKey: string, storage: Storag
       (newState: React.SetStateAction<T>): void => {
         const target = findSetterTarget(record, committedRecord.current)
 
-        if (target) {
-          const newValue = getNewValue<T>(newState, target.latestValue)
-
-          applyValue(target, newValue, CALLER_SOURCE)
-
-          storage.set({ [safeStorageKey]: getNewItem<T>(record.key, readEntry(), newValue) })
+        if (!target) {
+          writeUncommittedKey(record, newState)
 
           return
         }
 
-        // A key the hook has not committed has nothing in memory that follows it, so storage is what it
-        // holds, and nothing it sets reaches what the hook shows.
-        const persist = parsePersistedEntry(readEntry())
-        const newValue = getNewValue<T>(newState, readUncommittedValue(persist, record))
+        const newValue = getNewValue<T>(newState, target.latestValue)
 
-        storage.set({ [safeStorageKey]: mergeIntoEntry(persist, record.key, newValue) })
+        applyValue(target, newValue, CALLER_SOURCE)
+
+        storage.set({ [safeStorageKey]: getNewItem<T>(record.key, readEntry(), newValue) })
       },
       [record, applyValue],
     )
 
+    // The current prop rather than the record's: a removal resets the hook to what its consumer passes now.
     useStorageHandler<T>(
       record.key,
       safeStorageKey,

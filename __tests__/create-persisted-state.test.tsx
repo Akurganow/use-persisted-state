@@ -7,7 +7,6 @@ import React, {
   Suspense,
   memo,
   startTransition,
-  use,
   useEffect,
   useLayoutEffect,
   useState,
@@ -271,14 +270,32 @@ describe('changing key', () => {
 })
 
 /**
- * Mounts `Consumer` on `alpha` under a parent whose transition to `beta` a never-settling `use()` holds
+ * A component that suspends by throwing `gate` until it settles. React 18 and 19 both support a thrown
+ * promise; `use()` exists only in 19, and the transition cases have to run on both.
+ */
+function createSuspender(gate: Promise<unknown>): () => null {
+  let isSettled = false
+  const markSettled = (): void => {
+    isSettled = true
+  }
+
+  gate.then(markSettled, markSettled)
+
+  return function Suspender(): null {
+    if (!isSettled) throw gate
+
+    return null
+  }
+}
+
+/**
+ * Mounts `Consumer` on `alpha` under a parent whose transition to `beta` a never-settling promise holds
  * back: React renders `beta`, throws that render away and keeps `alpha` committed. React also retries the
  * held-back render on its own, and those renders get `beta`, so a consumer that records what is on
  * screen has to record its `alpha` renders only.
  */
 function renderWithHeldBackKeyChange(Consumer: (props: { itemKey: string }) => ReactNode) {
-  const neverSettles = new Promise<never>(() => undefined)
-  const Suspender = () => use(neverSettles)
+  const Suspender = createSuspender(new Promise<never>(() => undefined))
   let setItemKey: (itemKey: string) => void = () => undefined
   const Parent = () => {
     const [itemKey, setKey] = useState('alpha')
@@ -454,8 +471,7 @@ describe('a key change made while a transition update is still pending', () => {
     const { fakeStorage, set } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: { n: 1 }, b: { n: 3 } }) })
     const [usePendingState] = createPersistedState('pendingKey', fakeStorage)
     const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
-    const neverSettles = new Promise<never>(() => undefined)
-    const Suspender = () => use(neverSettles)
+    const Suspender = createSuspender(new Promise<never>(() => undefined))
     let setItemKey: (itemKey: string) => void = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
     let setValue: UsePersistedState<{ n: number }>[1] = () => undefined
@@ -529,8 +545,7 @@ describe('a value a transition set but never committed', () => {
 
   test('does not keep an urgent update to that same value from showing', async () => {
     const [useHeldState] = createPersistedState('neverCommitted', createFakeSyncStorage().fakeStorage)
-    const neverSettles = new Promise<never>(() => undefined)
-    const Suspender = () => use(neverSettles)
+    const Suspender = createSuspender(new Promise<never>(() => undefined))
     let setValue: UsePersistedState<number>[1] = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
     const Holder = () => {
@@ -565,6 +580,49 @@ describe('a value a transition set but never committed', () => {
 
     // The transition that set 5 may never commit, so an urgent 5 must show now, as it would with `useState`.
     expect(screen.getByTestId('value')).toHaveTextContent('5')
+  })
+
+  test('starts an urgent updater from the value the transition set, which storage already holds', async () => {
+    // An updater starts from the last value set for the key, which runs ahead of what is shown while a
+    // transition holds it back; starting from the shown 0 would store 1 over the 5 already written.
+    const { fakeStorage, stored } = createFakeSyncStorage()
+    const [useHeldState] = createPersistedState('aheadOfShown', fakeStorage)
+    const Suspender = createSuspender(new Promise<never>(() => undefined))
+    let setValue: UsePersistedState<number>[1] = () => undefined
+    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
+    const Holder = () => {
+      const [value, setPersisted] = useHeldState('count', 0)
+      const [isSuspended, setSuspended] = useState(false)
+
+      setValue = setPersisted
+      setIsSuspended = setSuspended
+
+      return (
+        <>
+          <span data-testid="value">{value}</span>
+          <Suspense fallback={null}>{isSuspended && <Suspender />}</Suspense>
+        </>
+      )
+    }
+
+    render(<Holder />)
+
+    await act(async () => {
+      startTransition(() => {
+        setIsSuspended(true)
+        setValue(5)
+      })
+    })
+
+    expect(screen.getByTestId('value')).toHaveTextContent('0')
+    expect(JSON.parse(stored['persisted_state_hook:aheadOfShown'])).toEqual({ count: 5 })
+
+    await act(async () => {
+      setValue(previous => previous + 1)
+    })
+
+    expect(JSON.parse(stored['persisted_state_hook:aheadOfShown'])).toEqual({ count: 6 })
+    expect(screen.getByTestId('value')).toHaveTextContent('6')
   })
 })
 
@@ -614,6 +672,44 @@ describe('a setter called from a layout effect in the commit that changes the ke
     // `a` as its committed key when the child calls it.
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 1, b: 11 })
     expect(screen.getByTestId('value')).toHaveTextContent('11')
+  })
+
+  test('carries a value the new setter set from a child into the state, where reading the entry cannot', () => {
+    // A value set in the commit that changes the key is what the hook shows for the new key. `undefined`
+    // never reaches storage, so reading the entry again as the hook subscribes cannot supply it; a key
+    // commit that carried the render's read instead would show 10 here.
+    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 10 }) })
+    const [useLayoutCallState] = createPersistedState('layoutCall', fakeStorage)
+    let shownValue: number | undefined = -1
+    let setter: UsePersistedState<number | undefined>[1] = () => undefined
+    const Child = ({ itemKey, setValue }: { itemKey: string; setValue: UsePersistedState<number | undefined>[1] }) => {
+      useLayoutEffect(() => {
+        if (itemKey === 'b') setValue(undefined)
+      }, [itemKey, setValue])
+
+      return null
+    }
+    const Holder = ({ itemKey }: { itemKey: string }) => {
+      const [value, setValue] = useLayoutCallState<number | undefined>(itemKey, 0)
+
+      shownValue = value
+      setter = setValue
+
+      return <Child itemKey={itemKey} setValue={setValue} />
+    }
+
+    const { rerender } = render(<Holder itemKey="a" />)
+
+    rerender(<Holder itemKey="b" />)
+
+    expect(shownValue).toBeUndefined()
+
+    act(() => {
+      setter(previous => (previous ?? 100) + 1)
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 1, b: 101 })
+    expect(shownValue).toBe(101)
   })
 
   // Mounts on `a`, moves to `b` and back to `a`, where `caller` moves `a` on silently and then calls the
@@ -667,18 +763,23 @@ describe('a setter called from a layout effect in the commit that changes the ke
     expect(screen.getByTestId('value')).toHaveTextContent('2')
   })
 
-  test('stores and shows what a setter kept from an earlier visit sets from a child', () => {
+  test('stores and shows the same value when a setter kept from an earlier visit is called from a child', () => {
+    // Whichever value it starts from, the write lands and the hook shows what was stored once it reads
+    // the entry again as it subscribes to `a`, within the same commit.
     const { stored } = callKeptSetterOnReturn('child')
     const { a: storedForA, b: storedForB } = JSON.parse(stored[entryKey])
 
-    // The known gap, not pinned here: the hook still records `b` as committed when the child calls the
-    // setter, and the visit of `a` being committed is one the kept setter cannot know, so it takes the
-    // path of a key the hook has not committed and starts from what storage holds (51) rather than from
-    // the value shown (2). What holds either way: the write lands, and the hook shows what was stored once
-    // it reads the entry again as it subscribes to `a`, within the same commit.
     expect(storedForB).toBe(10)
-    expect([2, 51]).toContain(storedForA)
     expect(screen.getByTestId('value')).toHaveTextContent(String(storedForA))
+  })
+
+  // The known gap, asserted as the contract it should meet and expected to fail: the hook still records
+  // `b` as committed when the child calls the kept setter, and the visit of `a` being committed is one the
+  // setter cannot know, so it starts from what storage holds (51) instead of the value shown (1).
+  test.failing('derives what a setter kept from an earlier visit sets from a child from the value shown', () => {
+    const { stored } = callKeptSetterOnReturn('child')
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 2, b: 10 })
   })
 })
 
