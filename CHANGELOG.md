@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.8](https://github.com/Akurganow/use-persisted-state/compare/v1.4.7...v1.4.8) (2026-12-02)
+
+### Bug Fixes
+
+* call browser.storage areas through their own object ([#987](https://github.com/Akurganow/use-persisted-state/issues/987)) ([620db05](https://github.com/Akurganow/use-persisted-state/commit/620db055744fe9e663ee898d8c18a57767019b46))
+
 ## [1.4.7](https://github.com/Akurganow/use-persisted-state/compare/v1.4.6...v1.4.7) (2026-12-02)
 
 ### Bug Fixes
