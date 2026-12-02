@@ -102,10 +102,11 @@ function reconcileEntry<T>(
 }
 
 /**
- * Keeps a hook in step with changes to its entry. `valueSource` must describe the value most recently
- * passed to `applyValue`; without it every stored change is applied, as before values were tracked
- * by source, which keeps five-argument callers of the `lib/utils` path working. Pass `readEntry` when
- * the hook read the entry during render: the subscription starts later, so it reads again.
+ * Keeps a hook in step with changes to its entry. `valueSource` must describe the value the hook holds,
+ * which an `applyValue` that checks a change first updates later than it is called; without it every
+ * stored change is applied, as before values were tracked by source, which keeps five-argument callers
+ * of the `lib/utils` path working. Pass `readEntry` when the hook read the entry during render: the
+ * subscription starts later, so it reads again.
  */
 export default function useStorageHandler<T>(
   key: string,

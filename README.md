@@ -93,7 +93,8 @@ Works like `useState`: returns the current state and a setter that accepts eithe
 - Values follow `JSON.stringify`: unsupported members may be omitted or transformed, while values that make serialization throw are not persisted. See [Values JSON cannot carry](#values-json-cannot-carry).
 - Setters update React state optimistically before persistence. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged.
 - **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node 15 and later.
-- With an asynchronous backend, the hook renders `initialValue` first and updates once the stored value has loaded.
+- With an asynchronous backend, the hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the factory's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
+- When `key` changes on an asynchronous backend, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded, and an updater function called in the meantime starts from it. A setter keeps writing the key it was returned for: one returned for the previous key no longer changes what the hook shows.
 
 ### `clear()`
 
@@ -239,6 +240,14 @@ A change reported with an absent or `null` `newValue` is the backend's removal s
 that entry resets to its latest initial value, whatever `oldValue` holds. On an asynchronous backend a factory
 serializes its own writes and removals, so a failed operation rejects its caller without stopping
 the ones queued behind it. Separate factories and writers outside the library are not coordinated.
+
+An asynchronous backend can report a change after newer writes have already landed — extension
+storage reports each write on its own schedule, possibly after the write's promise has settled. So
+before an asynchronous hook applies a reported change to its key, it reads the entry again behind the
+factory's pending writes and applies the change only if storage still holds it and the hook has not
+set a newer value since. A report that storage has moved past is dropped; the change that moved it is
+reported in turn. A hook therefore never steps back to a value its own newer write or anyone else's
+has replaced, and a removal, too, resets a hook only while its key is still absent.
 
 Every write replaces the factory's whole entry, but a hook whose value came from storage, and whose
 stored item a change leaves as it was, keeps the value it holds, with the same identity, so an effect

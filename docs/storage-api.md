@@ -71,6 +71,14 @@ the entry but left a hook's key as it was does not reach that hook. `oldValue` i
 this either; the comparison is against what the hook holds, which is the only thing the library can
 vouch for.
 
+On an `AsyncStorage`, a change that would reach a hook is checked before it is applied: the hook calls
+`get` for the entry once more, after every write and removal the factory has queued, and applies the
+change only if the entry still holds it — the same item, or for a removal no item for the hook's key —
+and the hook has not set a newer value meanwhile. A report the entry has moved past is dropped. This
+needs no particular order between a write's promise and its report, nor that a backend report its own
+writes at all, but it does rely on every change that remains in storage being reported eventually. A
+`get` that rejects during this check is reported on `console.error`, and the change is not applied.
+
 A synchronous `Storage` is read once more as the library subscribes, immediately before
 `addListener`, because the first read happens during render and anything changed before the
 subscription existed reached no listener. A `get` that throws there fails the mount without leaving a

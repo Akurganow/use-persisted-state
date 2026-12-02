@@ -16,17 +16,54 @@ type DeferredResolve = () => void
  * leading reads keeps the setter's own read fast, so a late load cannot be
  * masked by the change event the setter's write emits. `stored` is the backing
  * object itself, so a case can read what actually reached storage.
+ *
+ * `ownChanges` says how the fake reports the changes its own `set` and `remove`
+ * make. `'immediate'` reports them inside the call. `'queued'` holds every report,
+ * its own and `writeExternally`'s alike, until `deliverChanges` hands them out in
+ * the order they happened, which is how an extension backend can deliver them
+ * after the write has already settled. `'unreported'` never reports them, as a
+ * backend that announces only other writers' changes does. `writeExternally`
+ * stands for another tab writing the same backend.
  */
-function createFakeAsyncStorage(entries: { [key: string]: string } = {}, deferredReads = 0) {
+function createFakeAsyncStorage(
+  entries: { [key: string]: string } = {},
+  deferredReads = 0,
+  ownChanges: 'immediate' | 'queued' | 'unreported' = 'immediate',
+) {
   const stored: { [key: string]: string } = { ...entries }
   const listeners = new Set<StorageChangeListener>()
   const pendingReads: DeferredResolve[] = []
+  const queuedChanges: { [key: string]: StorageChange }[] = []
   let readCount = 0
 
-  const fire = (changes: { [key: string]: StorageChange }): void => {
+  const dispatch = (changes: { [key: string]: StorageChange }): void => {
     for (const listener of [...listeners]) {
       listener(changes)
     }
+  }
+  const report = (changes: { [key: string]: StorageChange }): void => {
+    if (ownChanges === 'queued') {
+      queuedChanges.push(changes)
+
+      return
+    }
+
+    dispatch(changes)
+  }
+  const fire = (changes: { [key: string]: StorageChange }): void => {
+    if (ownChanges === 'unreported') return
+
+    report(changes)
+  }
+  const applyItems = (items: { [key: string]: string }): { [key: string]: StorageChange } => {
+    const changes: { [key: string]: StorageChange } = {}
+
+    for (const [key, value] of Object.entries(items)) {
+      changes[key] = { oldValue: stored[key] ?? null, newValue: value }
+      stored[key] = value
+    }
+
+    return changes
   }
   const toKeyList = (keys: string | string[]): string[] => (Array.isArray(keys) ? keys : [keys])
   const get = jest.fn(async (keys: string | string[]) => {
@@ -49,14 +86,7 @@ function createFakeAsyncStorage(entries: { [key: string]: string } = {}, deferre
     return result
   })
   const set = jest.fn(async (items: { [key: string]: string }) => {
-    const changes: { [key: string]: StorageChange } = {}
-
-    for (const [key, value] of Object.entries(items)) {
-      changes[key] = { oldValue: stored[key] ?? null, newValue: value }
-      stored[key] = value
-    }
-
-    fire(changes)
+    fire(applyItems(items))
   })
   const remove = jest.fn(async (keys: string | string[]) => {
     const changes: { [key: string]: StorageChange } = {}
@@ -91,7 +121,26 @@ function createFakeAsyncStorage(entries: { [key: string]: string } = {}, deferre
     }
   }
 
-  return { asyncStorage, get, set, remove, releaseReads, stored }
+  const writeExternally = (items: { [key: string]: string }): void => {
+    report(applyItems(items))
+  }
+  const deliverChanges = (count = queuedChanges.length): void => {
+    for (const changes of queuedChanges.splice(0, count)) {
+      dispatch(changes)
+    }
+  }
+
+  return {
+    asyncStorage,
+    get,
+    set,
+    remove,
+    releaseReads,
+    stored,
+    writeExternally,
+    deliverChanges,
+    listenerCount: () => listeners.size,
+  }
 }
 
 describe('hook defined correctly', () => {
@@ -280,7 +329,7 @@ describe('changing key', () => {
   })
 
   test('ignores a load left in flight by the previous key', async () => {
-    const { asyncStorage, releaseReads } = createFakeAsyncStorage(
+    const { asyncStorage, get, releaseReads } = createFakeAsyncStorage(
       { 'persisted_state_hook:keys': JSON.stringify({ first: 'value-first', second: 'value-second' }) },
       2,
     )
@@ -290,7 +339,14 @@ describe('changing key', () => {
       initialProps: { itemKey: 'first' },
     })
 
+    // A load reads behind the factory's queued writes, so its `get` starts a microtask after the effect.
+    await act(async () => {})
+
     rerender({ itemKey: 'second' })
+
+    await act(async () => {})
+
+    expect(get).toHaveBeenCalledTimes(2)
 
     // Both loads are in flight and the one started for the abandoned key settles
     // first, which is the order that lets a stale read win.
@@ -751,5 +807,472 @@ describe('clearing', () => {
     })
 
     expect(stored[entryKey]).toBeUndefined()
+  })
+})
+
+describe('a key change before the new key has loaded', () => {
+  const entryKey = 'persisted_state_hook:rekeyed'
+
+  test.each([
+    ['without StrictMode', false],
+    ['under StrictMode', true],
+  ])('shows and updates the new key from its own initial value (%s)', async (_, reactStrictMode) => {
+    // Holds back every load: StrictMode runs the mount load twice, and the key change adds one more.
+    const loads = reactStrictMode ? 3 : 2
+    const { asyncStorage, get, releaseReads, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      loads,
+    )
+    const [useRekeyedState] = createAsyncPersistedState('rekeyed', asyncStorage)
+    const { result, rerender } = renderHook(({ itemKey }) => useRekeyedState<number>(itemKey, 0), {
+      initialProps: { itemKey: 'a' },
+      reactStrictMode,
+    })
+
+    await act(async () => {})
+    await act(async () => {
+      releaseReads()
+    })
+
+    expect(result.current[0]).toBe(10)
+
+    rerender({ itemKey: 'b' })
+
+    // Nothing is known about `b` yet except its initial value.
+    expect(result.current[0]).toBe(0)
+
+    await act(async () => {})
+
+    expect(get).toHaveBeenCalledTimes(loads)
+
+    // The load for `b` is held back while the updater runs.
+    await act(async () => {
+      await result.current[1](previous => previous + 1)
+    })
+
+    expect(result.current[0]).toBe(1)
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 10, b: 1 })
+
+    await act(async () => {
+      releaseReads()
+    })
+
+    expect(result.current[0]).toBe(1)
+  })
+
+  test('falls back to the new key initial value when its load fails', async () => {
+    const { asyncStorage, get } = createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) })
+    const [useRekeyedState] = createAsyncPersistedState('rekeyed', asyncStorage)
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      const { result, rerender } = renderHook(({ itemKey }) => useRekeyedState<number>(itemKey, 0), {
+        initialProps: { itemKey: 'a' },
+      })
+
+      await act(async () => {})
+
+      expect(result.current[0]).toBe(10)
+
+      get.mockRejectedValueOnce(new Error('storage unavailable'))
+      rerender({ itemKey: 'b' })
+
+      await act(async () => {})
+
+      expect(consoleError).toHaveBeenCalledWith("use-persisted-state: Can't read value from storage", expect.any(Error))
+      expect(result.current[0]).toBe(0)
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
+  test('keeps a setter returned for the previous key from changing what the new key shows', async () => {
+    // Unreported, so no report of the write can put the right value back afterwards and hide the defect.
+    const { asyncStorage, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10, b: 20 }) },
+      0,
+      'unreported',
+    )
+    const [useRekeyedState] = createAsyncPersistedState('rekeyed', asyncStorage)
+    const rendered: number[] = []
+    const { result, rerender } = renderHook(
+      ({ itemKey }) => {
+        const state = useRekeyedState<number>(itemKey, 0)
+
+        rendered.push(state[0])
+
+        return state
+      },
+      { initialProps: { itemKey: 'a' } },
+    )
+
+    await act(async () => {})
+
+    const setPreviousKey = result.current[1]
+
+    rerender({ itemKey: 'b' })
+
+    await act(async () => {})
+
+    expect(result.current[0]).toBe(20)
+
+    rendered.length = 0
+
+    await act(async () => {
+      await setPreviousKey(11)
+    })
+
+    // The setter still writes the key it was handed out for; `b` is what this hook shows now, and it
+    // does not even flash another value on the way.
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 11, b: 20 })
+    expect(result.current[0]).toBe(20)
+    expect(rendered.filter(value => value !== 20)).toEqual([])
+  })
+})
+
+describe('a value set in the commit that starts the load', () => {
+  const entryKey = 'persisted_state_hook:sameCommit'
+
+  test.each([
+    ['an adapter that reports its own writes', 'immediate', false],
+    ['an adapter that reports its own writes, under StrictMode', 'immediate', true],
+    ['an adapter that does not report its own writes', 'unreported', false],
+    ['an adapter that does not report its own writes, under StrictMode', 'unreported', true],
+  ] as const)('survives the load (%s)', async (_, ownChanges, reactStrictMode) => {
+    const { asyncStorage, stored } = createFakeAsyncStorage({}, 0, ownChanges)
+    const [useSameCommitState] = createAsyncPersistedState('sameCommit', asyncStorage)
+    const Child = ({ onMount }: { onMount: (value: number) => unknown }) => {
+      // Child effects run before the parent's, so this set lands ahead of the parent's load.
+      React.useEffect(() => {
+        void onMount(42)
+      }, [onMount])
+
+      return null
+    }
+    const Parent = () => {
+      const [value, setValue] = useSameCommitState<number>('k', 0)
+
+      return (
+        <>
+          <div role="status">{value}</div>
+          <Child onMount={setValue} />
+        </>
+      )
+    }
+
+    render(<Parent />, { reactStrictMode })
+
+    await act(async () => {})
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ k: 42 })
+    expect(screen.getByRole('status').textContent).toBe('42')
+  })
+})
+
+describe('changes a backend reports after the write that caused them', () => {
+  const entryKey = 'persisted_state_hook:echoes'
+
+  test.each([
+    ['without StrictMode', false],
+    ['under StrictMode', true],
+  ])('does not roll back to an echo a newer write has superseded (%s)', async (_, reactStrictMode) => {
+    const { asyncStorage, stored, deliverChanges } = createFakeAsyncStorage({}, 0, 'queued')
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<number>('c', 0), { reactStrictMode })
+
+    await act(async () => {})
+
+    await act(async () => {
+      await Promise.all([result.current[1](c => c + 1), result.current[1](c => c + 1)])
+    })
+
+    // Both writes have settled; their reports arrive now, one at a time and in order.
+    await act(async () => {
+      deliverChanges(1)
+    })
+
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      await result.current[1](c => c + 1)
+    })
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(3)
+    expect(JSON.parse(stored[entryKey])).toEqual({ c: 3 })
+  })
+
+  test('does not apply a report that a write made while it was being checked has overtaken', async () => {
+    const { asyncStorage, stored, deliverChanges } = createFakeAsyncStorage({}, 0, 'queued')
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<number>('c', 0))
+
+    await act(async () => {})
+
+    await act(async () => {
+      await result.current[1](1)
+    })
+
+    await act(async () => {
+      // Storage still holds what this report describes when it is checked, but the write below is newer.
+      deliverChanges()
+      await result.current[1](2)
+    })
+
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(2)
+    expect(JSON.parse(stored[entryKey])).toEqual({ c: 2 })
+  })
+
+  test('does not reset to a removal that its own later write has replaced', async () => {
+    const { asyncStorage, stored, deliverChanges } = createFakeAsyncStorage({}, 0, 'queued')
+    const [useEchoState, clearEchoes] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<string>('c', 'initial'))
+
+    await act(async () => {})
+
+    await act(async () => {
+      await result.current[1]('before clear')
+      await clearEchoes()
+      await result.current[1]('after clear')
+    })
+
+    await act(async () => {
+      deliverChanges(2)
+    })
+
+    expect(result.current[0]).toBe('after clear')
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe('after clear')
+    expect(JSON.parse(stored[entryKey])).toEqual({ c: 'after clear' })
+  })
+
+  test('does not take a value from a report whose entry has since been removed', async () => {
+    const { asyncStorage, deliverChanges, writeExternally, remove } = createFakeAsyncStorage({}, 0, 'queued')
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<string>('c', 'initial'))
+
+    await act(async () => {})
+
+    writeExternally({ [entryKey]: JSON.stringify({ c: 'from a tab' }) })
+
+    await act(async () => {
+      await remove(entryKey)
+      deliverChanges(1)
+    })
+
+    expect(result.current[0]).toBe('initial')
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe('initial')
+  })
+
+  test('resets on a removal that storage still reflects', async () => {
+    const { asyncStorage, deliverChanges } = createFakeAsyncStorage({}, 0, 'queued')
+    const [useEchoState, clearEchoes] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<string>('c', 'initial'))
+
+    await act(async () => {})
+
+    await act(async () => {
+      await result.current[1]('set')
+      await clearEchoes()
+    })
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe('initial')
+  })
+
+  test('applies the report of its latest write, as the backend stored it', async () => {
+    const { asyncStorage, deliverChanges } = createFakeAsyncStorage({}, 0, 'queued')
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<number | null>('c', 0))
+
+    await act(async () => {})
+
+    await act(async () => {
+      await result.current[1](1)
+      await result.current[1](Number.NaN)
+    })
+
+    expect(result.current[0]).toBeNaN()
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBeNull()
+  })
+
+  test('takes another tab write that lands after its own', async () => {
+    const { asyncStorage, stored, deliverChanges, writeExternally } = createFakeAsyncStorage({}, 0, 'queued')
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<number>('c', 0))
+
+    await act(async () => {})
+
+    await act(async () => {
+      await result.current[1](1)
+      await result.current[1](2)
+    })
+
+    writeExternally({ [entryKey]: JSON.stringify({ c: 100 }) })
+
+    await act(async () => {
+      deliverChanges(1)
+    })
+
+    // Storage has moved past the first write, so its report must not take the hook back to it.
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(100)
+    expect(JSON.parse(stored[entryKey])).toEqual({ c: 100 })
+  })
+
+  test('keeps its own write over another tab write that its write replaced', async () => {
+    const { asyncStorage, stored, deliverChanges, writeExternally } = createFakeAsyncStorage({}, 0, 'queued')
+    const [useEchoState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useEchoState<number>('c', 0))
+
+    await act(async () => {})
+
+    await act(async () => {
+      await result.current[1](1)
+    })
+
+    writeExternally({ [entryKey]: JSON.stringify({ c: 100, other: 'tab' }) })
+
+    await act(async () => {
+      await result.current[1](2)
+    })
+
+    await act(async () => {
+      deliverChanges(2)
+    })
+
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(2)
+    expect(JSON.parse(stored[entryKey])).toEqual({ c: 2, other: 'tab' })
+  })
+
+  test('takes another tab write equal to an earlier value of its own on an adapter that does not report its writes', async () => {
+    const { asyncStorage, writeExternally } = createFakeAsyncStorage({}, 0, 'unreported')
+    const [useToggleState] = createAsyncPersistedState('echoes', asyncStorage)
+    const { result } = renderHook(() => useToggleState<boolean>('on', false))
+
+    await act(async () => {})
+
+    await act(async () => {
+      await result.current[1](true)
+      await result.current[1](false)
+    })
+
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ on: true }) })
+    })
+
+    expect(result.current[0]).toBe(true)
+  })
+})
+
+describe('a hook hidden by Activity', () => {
+  test('reads the entry again when it is shown, having missed changes while hidden', async () => {
+    const entryKey = 'persisted_state_hook:activity'
+    const { asyncStorage, listenerCount, writeExternally } = createFakeAsyncStorage({
+      [entryKey]: JSON.stringify({ k: 'before' }),
+    })
+    const [useActivityState] = createAsyncPersistedState('activity', asyncStorage)
+    const Shown = () => {
+      const [value] = useActivityState('k', 'initial')
+
+      return <div role="status">{value}</div>
+    }
+    const tree = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <Shown />
+      </React.Activity>
+    )
+    const { rerender } = render(tree('visible'))
+
+    await act(async () => {})
+
+    expect(screen.getByRole('status', { hidden: true }).textContent).toBe('before')
+
+    rerender(tree('hidden'))
+
+    await act(async () => {})
+
+    // Hidden, the hook keeps its state but has no subscription, so this change reaches nobody.
+    expect(listenerCount()).toBe(0)
+
+    writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
+
+    rerender(tree('visible'))
+
+    await act(async () => {})
+
+    expect(screen.getByRole('status').textContent).toBe('while hidden')
+  })
+})
+
+describe('subscription lifecycle', () => {
+  test.each([
+    ['without StrictMode', false],
+    ['under StrictMode', true],
+  ])('holds one listener per hook and removes it on key change and unmount (%s)', async (_, reactStrictMode) => {
+    const { asyncStorage, listenerCount, writeExternally } = createFakeAsyncStorage()
+    const [useListenedState] = createAsyncPersistedState('listened', asyncStorage)
+    const { result, rerender, unmount } = renderHook(({ itemKey }) => useListenedState<string>(itemKey, 'initial'), {
+      initialProps: { itemKey: 'first' },
+      reactStrictMode,
+    })
+
+    await act(async () => {})
+
+    expect(listenerCount()).toBe(1)
+
+    rerender({ itemKey: 'second' })
+
+    await act(async () => {})
+
+    expect(listenerCount()).toBe(1)
+
+    // The listener that is left is the one for the new key.
+    await act(async () => {
+      writeExternally({ 'persisted_state_hook:listened': JSON.stringify({ first: 'one', second: 'two' }) })
+    })
+
+    expect(result.current[0]).toBe('two')
+
+    unmount()
+
+    expect(listenerCount()).toBe(0)
   })
 })
