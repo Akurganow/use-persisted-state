@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.7](https://github.com/Akurganow/use-persisted-state/compare/v1.4.6...v1.4.7) (2026-12-02)
+
+### Bug Fixes
+
+* reset hooks when another tab clears web storage ([#986](https://github.com/Akurganow/use-persisted-state/issues/986)) ([531648a](https://github.com/Akurganow/use-persisted-state/commit/531648a41fc2d701cf73e0ca945e0868302a075b))
+
 ## [1.4.6](https://github.com/Akurganow/use-persisted-state/compare/v1.4.5...v1.4.6) (2026-12-02)
 
 ### Bug Fixes
