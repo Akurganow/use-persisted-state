@@ -96,7 +96,8 @@ Works like `useState`: returns the current state and a setter that accepts eithe
 - With an asynchronous backend, the hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the factory's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
 - When `key` changes on a synchronous backend, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key. A render React discards, such as one a suspended transition holds back, changes nothing.
 - When `key` changes on an asynchronous backend, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded, and an updater function called in the meantime starts from it.
-- A setter acts for the key it was returned for: it writes that key, and one returned for another key never changes what the hook shows. On a synchronous backend, while the hook shows that key, an updater function starts from the last value set or reported for it, which runs ahead of what is on screen while a transition holds an update back; for a key it does not show, it starts from what storage holds, or from the `initialValue` given with that key when storage holds nothing.
+- A setter acts for the key it was returned for: it writes that key, and one returned for another key never changes what the hook shows.
+- On a synchronous backend, an updater function for the key the hook shows starts from the last value set or reported for it, which runs ahead of what is on screen while a transition holds an update back. For a key the hook does not show, it starts from what storage holds, or from the `initialValue` given with that key when storage holds nothing.
 
 ### `clear()`
 

@@ -536,6 +536,66 @@ describe('a key change made while a transition update is still pending', () => {
 
     expect(shownValue).toBe(thrownWrite)
   })
+
+  test('keeps a value a held-back transition set for the new key out of an urgent render', async () => {
+    // An urgent render shows what urgent updates produced: the new key's read. A key change dispatched
+    // during render would take the record's latest value instead, which a held-back transition has
+    // already moved to 7, and show it in a render that transition is not part of.
+    const { fakeStorage } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 3 }) })
+    const [usePendingState] = createPersistedState('pendingKey', fakeStorage)
+    const Suspender = createSuspender(new Promise<never>(() => undefined))
+    let setItemKey: (itemKey: string) => void = () => undefined
+    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
+    let setTick: (tick: number) => void = () => undefined
+    let setValue: UsePersistedState<number>[1] = () => undefined
+    const Holder = () => {
+      const [itemKey, setKey] = useState('a')
+      const [isSuspended, setSuspended] = useState(false)
+      const [tick, setTickState] = useState(0)
+      const [value, setPersisted] = usePendingState(itemKey, 0)
+
+      setItemKey = setKey
+      setIsSuspended = setSuspended
+      setTick = setTickState
+      setValue = setPersisted
+
+      return (
+        <>
+          <span data-testid="value">{`${value}|${tick}`}</span>
+          <Suspense fallback={null}>{isSuspended && <Suspender />}</Suspense>
+        </>
+      )
+    }
+
+    render(<Holder />)
+
+    await act(async () => {
+      startTransition(() => {
+        setIsSuspended(true)
+        setValue(9)
+      })
+    })
+
+    await act(async () => {
+      setItemKey('b')
+    })
+
+    expect(screen.getByTestId('value')).toHaveTextContent('3|0')
+
+    const setterForB = setValue
+
+    await act(async () => {
+      startTransition(() => setterForB(7))
+    })
+
+    expect(screen.getByTestId('value')).toHaveTextContent('3|0')
+
+    await act(async () => {
+      setTick(1)
+    })
+
+    expect(screen.getByTestId('value')).toHaveTextContent('3|1')
+  })
 })
 
 describe('a value a transition set but never committed', () => {
@@ -911,6 +971,67 @@ describe('a setter kept while the key changes and changes back', () => {
 
     expect(readStored()).toEqual({ a: 31, b: 20 })
     expect(hook.result.current[0]).toBe(20)
+  })
+
+  test('throws for an entry it cannot read before calling the updater, logging nothing and leaving it', () => {
+    // A write for a key the hook has not committed fails as a write does: the setter throws once, and
+    // nothing is derived, logged or stored. Swallowing the failure, or resolving the value first, which
+    // logs the entry and calls the updater on a fallback, would each break part of that.
+    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 2 }) })
+    const [useRoundTripState] = createPersistedState('roundTrip', fakeStorage)
+    const hook = renderHook(({ itemKey }) => useRoundTripState<number>(itemKey, 0), {
+      initialProps: { itemKey: 'a' },
+    })
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+
+    stored[entryKey] = '{not json'
+
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    const updater = jest.fn((previous: number) => previous + 1)
+    let thrown: unknown
+
+    try {
+      act(() => {
+        keptSetter(updater)
+      })
+    } catch (err) {
+      thrown = err
+    } finally {
+      consoleError.mockRestore()
+    }
+
+    expect(thrown).toBeInstanceOf(SyntaxError)
+    expect(updater).not.toHaveBeenCalled()
+    expect(consoleError).not.toHaveBeenCalled()
+    expect(stored[entryKey]).toBe('{not json')
+  })
+
+  test('falls back to its own initial value once storage no longer holds its key', () => {
+    // The value this setter last applied belongs to a visit the hook has left; storage, which no longer
+    // holds `a`, is the truth, so the updater starts from the initial value given with `a`, not from 5.
+    const { fakeStorage, stored } = createFakeSyncStorage()
+    const [useRoundTripState] = createPersistedState('roundTripRemoved', fakeStorage)
+    const entry = 'persisted_state_hook:roundTripRemoved'
+    const hook = renderHook(({ itemKey }) => useRoundTripState<number>(itemKey, 0), {
+      initialProps: { itemKey: 'a' },
+    })
+    const keptSetter = hook.result.current[1]
+
+    act(() => {
+      keptSetter(5)
+    })
+
+    hook.rerender({ itemKey: 'b' })
+
+    stored[entry] = JSON.stringify({})
+
+    act(() => {
+      keptSetter(previous => previous + 1)
+    })
+
+    expect(JSON.parse(stored[entry])).toEqual({ a: 1 })
   })
 
   test('falls back to the initial value given with its own key when storage holds nothing for it', () => {

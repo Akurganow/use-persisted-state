@@ -175,7 +175,7 @@ describe('a tree holding the hook', () => {
       expect(screen.getByTestId('value')).toHaveTextContent('6')
 
       // StrictMode renders the key change twice. On React 19, which CI runs, this
-      // shows that the doubled render reads and commits the new key once. React 18
+      // shows that the doubled render commits the new key once. React 18
       // also throws the first pass away with its state updates, which is where a key
       // change recorded during render used to show the previous key's value; that
       // part is verified only on a React 18 run.
