@@ -221,6 +221,42 @@ describe('changing key', () => {
     expect(effectRuns).toHaveBeenCalledTimes(2)
     expect(result.current.record).toBe(recordAfterKeyChange)
   })
+
+  test('keeps a setter returned for the previous key from changing what the new key shows', () => {
+    // Silent, so no report of the write can put the right value back afterwards and hide the defect.
+    const { fakeStorage, stored } = createFakeSyncStorage({
+      'persisted_state_hook:rekeyed': JSON.stringify({ a: 10, b: 20 }),
+    })
+    const [useRekeyedState] = createPersistedState('rekeyed', fakeStorage)
+    const rendered: number[] = []
+    const { result, rerender } = renderHook(
+      ({ itemKey }) => {
+        const state = useRekeyedState<number>(itemKey, 0)
+
+        rendered.push(state[0])
+
+        return state
+      },
+      { initialProps: { itemKey: 'a' } },
+    )
+    const setPreviousKey = result.current[1]
+
+    rerender({ itemKey: 'b' })
+
+    expect(result.current[0]).toBe(20)
+
+    rendered.length = 0
+
+    act(() => {
+      setPreviousKey(previous => previous + 1)
+    })
+
+    // The setter still writes the key it was handed out for, from that key's own value; `b` is what this
+    // hook shows now, and it does not even flash another value on the way.
+    expect(JSON.parse(stored['persisted_state_hook:rekeyed'])).toEqual({ a: 11, b: 20 })
+    expect(result.current[0]).toBe(20)
+    expect(rendered.filter(value => value !== 20)).toEqual([])
+  })
 })
 
 describe('clearing', () => {
