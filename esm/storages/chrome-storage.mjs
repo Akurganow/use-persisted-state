@@ -1,4 +1,7 @@
-import cjs from '../../lib/storages/chrome-storage.js'
+// Interop rule explained in ../index.mjs.
+import bridge from './chrome-storage.cjs'
+
+const cjs = bridge.exports
 
 export const local = cjs.local
 export const sync = cjs.sync

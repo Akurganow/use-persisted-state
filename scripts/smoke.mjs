@@ -2,6 +2,7 @@
 // Script-owned paths keep the Windows-compatible shell commands safe.
 import { execSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,7 +31,13 @@ try {
   execSync(`npm install --no-audit --no-fund --ignore-scripts "${tarball}"`, { cwd: consumerDir, stdio: 'inherit' })
 
   cpSync(join(packageRoot, 'scripts', 'smoke-consumer.mjs'), join(consumerDir, 'smoke-consumer.mjs'))
-  execSync('node smoke-consumer.mjs', { cwd: consumerDir, stdio: 'inherit' })
+  // The consumer installs only the tarball, so the interop check borrows this repository's TypeScript.
+  const typescriptPath = createRequire(join(packageRoot, 'package.json')).resolve('typescript')
+  execSync('node smoke-consumer.mjs', {
+    cwd: consumerDir,
+    stdio: 'inherit',
+    env: { ...process.env, SMOKE_TYPESCRIPT: typescriptPath },
+  })
 } catch (error) {
   console.error(`Smoke check failed, work directory kept for inspection: ${workDir}`)
   throw error
