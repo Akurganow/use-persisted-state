@@ -44,7 +44,8 @@ export default (storage: globalThis.Storage | undefined): Storage => {
       const changes = new Map<string, StorageChange>()
 
       for (const key of presentKeys) {
-        // Events are queued, so a write made after the clear may already be here; its own keyed event follows.
+        // This event is a queued task, so a write made since the clear may already be here. Nothing removed
+        // the value now held; a write from another document reports itself with its own keyed event.
         if (storage.getItem(key) !== null) continue
 
         presentKeys.delete(key)

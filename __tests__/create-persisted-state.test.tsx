@@ -250,6 +250,71 @@ describe('a clear in another tab', () => {
     expect(result.current[0]).toBe('initial')
   })
 
+  // StrictMode runs the effect's cleanup and setup again after the mount read, and a
+  // key change reads in render before the effect resubscribes. Either way the last
+  // listener leaves for a moment, so what the adapter knows must outlive that.
+  // Seeded rather than written through the hook: a write would teach the adapter the
+  // key again after the effect's second setup, and hide a loss at the first cleanup.
+  test('resets a hook under StrictMode, whose effect unsubscribes and subscribes again', () => {
+    localStorage.setItem('persisted_state_hook:cross_tab', JSON.stringify({ draft: 'stored' }))
+
+    const { result } = renderHook(() => usePersistedState('draft', 'initial'), { reactStrictMode: true })
+
+    expect(result.current[0]).toBe('stored')
+
+    act(() => {
+      dispatchClearFromAnotherTab()
+    })
+
+    expect(result.current[0]).toBe('initial')
+  })
+
+  test('resets a hook after its key changed', () => {
+    localStorage.setItem('persisted_state_hook:cross_tab', JSON.stringify({ second: 'stored' }))
+
+    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState(itemKey, 'initial'), {
+      initialProps: { itemKey: 'first' },
+    })
+
+    rerender({ itemKey: 'second' })
+
+    expect(result.current[0]).toBe('stored')
+
+    act(() => {
+      dispatchClearFromAnotherTab()
+    })
+
+    expect(result.current[0]).toBe('initial')
+  })
+
+  // Nobody listened while another tab removed the entry, so no event told the
+  // adapter. A hook reads its entry on mount, before it subscribes, and that read
+  // is what corrects the adapter.
+  test('leaves alone a hook whose entry was removed while nothing listened', () => {
+    const { result, unmount } = renderHook(() => usePersistedState('draft', 'initial'))
+
+    act(() => {
+      result.current[1]('edited')
+    })
+
+    unmount()
+    localStorage.removeItem('persisted_state_hook:cross_tab')
+
+    const initialValue = jest.fn(() => 'initial')
+
+    renderHook(() => usePersistedState('draft', initialValue))
+
+    const callsBeforeClear = initialValue.mock.calls.length
+
+    localStorage.setItem('another_library', 'value')
+
+    act(() => {
+      dispatchClearFromAnotherTab()
+    })
+
+    expect(initialValue).toHaveBeenCalledTimes(callsBeforeClear)
+  })
+
   test('leaves a hook alone when its entry held nothing', () => {
     const initialValue = jest.fn(() => 'initial')
 

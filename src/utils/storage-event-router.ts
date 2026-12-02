@@ -13,16 +13,24 @@ const routes = new Set<StorageEventRoute>()
 let subscription: ((event: StorageEvent) => void) | null = null
 
 function routeStorageEvent(event: StorageEvent): void {
-  // The HTML Standard gives a null key to the event of `clear()` alone; the empty string is a key like any other.
-  const { key } = event
+  const { key, storageArea } = event
+
+  // The HTML Standard gives a null key to the event of `clear()` alone, and always names its area. An
+  // unlabelled one, such as `new StorageEvent('storage')` with no init, cannot say which area was emptied.
+  if (key === null) {
+    for (const route of routes) {
+      if (storageArea === route.storage) route.fireClear()
+    }
+
+    return
+  }
+
+  // Anything else without a string key is not a storage event, though it was dispatched under the type.
+  if (typeof key !== 'string') return
 
   for (const route of routes) {
     // An event a consumer synthesized often cannot name an area, so those still reach every route.
-    if (event.storageArea != null && event.storageArea !== route.storage) continue
-
-    if (key === null) {
-      route.fireClear()
-    } else {
+    if (storageArea == null || storageArea === route.storage) {
       route.fire({ [key]: { newValue: event.newValue, oldValue: event.oldValue } })
     }
   }

@@ -257,6 +257,121 @@ describe('create-web-storage', function () {
       }
     })
 
+    // Only a StorageEvent has a key. An Event a consumer dispatches under the same
+    // type names no key and no clear, so acting on it either way reports something
+    // that did not happen. The stale key makes a wrongly honoured clear observable.
+    test('should ignore a storage event that carries no key at all', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const keyedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      keyedStorage.get('known')
+      keyedStorage.onChanged.addListener(listener)
+
+      try {
+        area.removeItem('known')
+        globalThis.dispatchEvent(new Event('storage'))
+
+        // Naming the area does not make it a clear: only a null key does.
+        const addressed = new Event('storage')
+
+        Object.defineProperty(addressed, 'storageArea', { value: area })
+        globalThis.dispatchEvent(addressed)
+
+        expect(listener).not.toHaveBeenCalled()
+      } finally {
+        keyedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    // The HTML Standard always sets storageArea on the event of a real clear. One
+    // without it cannot say which area was emptied, and `new StorageEvent('storage')`
+    // with no init has a null key, so honouring it would empty every adapter's state.
+    test('should act on a clear only when it names the area', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get('known')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.clear()
+        globalThis.dispatchEvent(new StorageEvent('storage'))
+
+        expect(listener).not.toHaveBeenCalled()
+
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).toHaveBeenCalledWith({ known: { oldValue: null, newValue: null } })
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    test('should forget a key that get finds absent', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get('known')
+      area.removeItem('known')
+      clearedStorage.get('known')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.setItem('other', 'value')
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).not.toHaveBeenCalled()
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    test('should forget a key that remove finds absent', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get('known')
+      area.removeItem('known')
+      clearedStorage.remove('known')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.setItem('other', 'value')
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).not.toHaveBeenCalled()
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    test('should report a cleared key once, not again on a later clear', function () {
+      const area = createMemoryArea({ known: 'value' })
+      const clearedStorage = createWebStorage(area)
+      const listener = jest.fn()
+
+      clearedStorage.get('known')
+      clearedStorage.onChanged.addListener(listener)
+
+      try {
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+        area.setItem('other', 'value')
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).toHaveBeenCalledTimes(1)
+      } finally {
+        clearedStorage.onChanged.removeListener(listener)
+      }
+    })
+
     // Only a clear has a null key. The empty string is a key like any other, and a
     // truthiness check on it drops a real change.
     test('should report a change to the empty-string key', function () {
