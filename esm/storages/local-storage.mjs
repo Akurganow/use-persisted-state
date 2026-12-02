@@ -1,3 +1,4 @@
-import cjs from '../../lib/storages/local-storage.js'
+// Interop rule explained in ../index.mjs.
+import bridge from './local-storage.cjs'
 
-export default cjs.default
+export default bridge.exports.default

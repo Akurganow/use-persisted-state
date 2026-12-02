@@ -1,7 +1,10 @@
 // Check the maintained public and compatibility path matrix against the packed package.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { runInThisContext } from 'node:vm'
 
 const packageName = '@plq/use-persisted-state'
 const requireCjs = createRequire(import.meta.url)
@@ -185,6 +188,45 @@ await check('drift: root', () => assertNoDrift(packageName))
 
 for (const { name } of adapters) {
   await check(`drift: storages/${name}`, () => assertNoDrift(`${packageName}/storages/${name}`))
+}
+
+// Node hands a default import of CommonJS the whole `module.exports`; toolchains
+// following the `__esModule` convention hand it `exports.default` instead —
+// webpack when a rule types `.mjs` as `javascript/auto` (Storybook's builder
+// does), Babel, and TypeScript's `esModuleInterop` emit. Node alone cannot
+// exercise that convention, so each wrapper the `import` condition resolves to
+// is compiled by TypeScript and must still expose exactly what `require` does.
+function loadWrapperUnderEsModuleConvention(specifier) {
+  const ts = requireCjs(process.env.SMOKE_TYPESCRIPT)
+  const wrapperPath = fileURLToPath(import.meta.resolve(specifier))
+  const { outputText } = ts.transpileModule(readFileSync(wrapperPath, 'utf8'), {
+    // No fileName: TypeScript keeps ESM syntax for a `.mjs` name whatever the module setting.
+    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  })
+  const module = { exports: {} }
+
+  runInThisContext(`(function (exports, require, module) {${outputText}\n})`, { filename: wrapperPath })(
+    module.exports,
+    createRequire(wrapperPath),
+    module,
+  )
+
+  return module.exports
+}
+
+for (const specifier of [packageName, ...adapters.map(({ name }) => `${packageName}/storages/${name}`)]) {
+  await check(`interop: ${specifier} under the __esModule convention`, () => {
+    const cjsExports = requireCjs(specifier)
+    const wrapperExports = loadWrapperUnderEsModuleConvention(specifier)
+    // Interop markers, the transpiled wrapper's own included, are not public API.
+    const keysOf = exports => Object.keys(exports).filter(key => key !== '__esModule')
+
+    assert.deepEqual(keysOf(wrapperExports).sort(), keysOf(cjsExports).sort(), 'wrapper exposes different export names')
+
+    for (const key of keysOf(cjsExports)) {
+      assert(Object.is(wrapperExports[key], cjsExports[key]), `"${key}" differs from require`)
+    }
+  })
 }
 
 await check('cross-style: listener added via import fires on write via require', async () => {

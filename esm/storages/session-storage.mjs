@@ -1,3 +1,4 @@
-import cjs from '../../lib/storages/session-storage.js'
+// Interop rule explained in ../index.mjs.
+import bridge from './session-storage.cjs'
 
-export default cjs.default
+export default bridge.exports.default
