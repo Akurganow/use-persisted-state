@@ -1,9 +1,20 @@
 import { createPersistedState } from '../src'
 import storage from '../src/storages/local-storage'
 import createStorage from '../src/utils/create-web-storage'
-import React, { Component, type ReactNode, useEffect } from 'react'
-import { renderHook, render, cleanup, act } from '@testing-library/react'
+import React, {
+  Component,
+  Profiler,
+  type ReactNode,
+  Suspense,
+  memo,
+  startTransition,
+  use,
+  useEffect,
+  useState,
+} from 'react'
+import { renderHook, render, cleanup, act, screen } from '@testing-library/react'
 import type { Storage as StorageAdapter, StorageChangeListener } from '../src/@types/storage'
+import type { UsePersistedState } from '../src/@types/hook'
 
 /** A silent backend: unlike the async fake, it never fires a change event for its own writes. */
 function createFakeSyncStorage(entries: { [key: string]: string } = {}) {
@@ -256,6 +267,317 @@ describe('changing key', () => {
     expect(JSON.parse(stored['persisted_state_hook:rekeyed'])).toEqual({ a: 11, b: 20 })
     expect(result.current[0]).toBe(20)
     expect(rendered.filter(value => value !== 20)).toEqual([])
+  })
+})
+
+/**
+ * A transition that suspends keeps the committed tree on screen and throws away the render it was
+ * preparing. A write to the committed key in the meantime has to land exactly as it would with nothing
+ * held back, not by way of a fresh read of the key that only happens to show the same number.
+ */
+describe('a write while a key change is held back', () => {
+  beforeEach(() => {
+    cleanup()
+  })
+
+  test('keeps the setter, the storage reads and the caller value of a plain write', async () => {
+    // Silent, so the write is never reported back and the hook keeps the caller's own object.
+    const { fakeStorage, get } = createFakeSyncStorage({
+      'persisted_state_hook:heldBack': JSON.stringify({ alpha: { n: 5 }, beta: { n: 50 } }),
+    })
+    const [useHeldBackState] = createPersistedState('heldBack', fakeStorage)
+    const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
+    const neverSettles = new Promise<never>(() => undefined)
+    const Suspender = () => use(neverSettles)
+    let shownValue: { n: number } | undefined
+    let committedSetter: UsePersistedState<{ n: number }>[1] = () => undefined
+    let alphaRenderReads = 0
+    const Consumer = ({ itemKey }: { itemKey: string }) => {
+      const readsBeforeHook = get.mock.calls.length
+      const [value, setValue] = useHeldBackState(itemKey, { n: 0 })
+
+      // React retries the held-back `beta` render on its own, and that render reads `beta` as its key
+      // change should, so only `alpha` renders describe what is shown and what the write costs.
+      if (itemKey === 'alpha') {
+        alphaRenderReads += get.mock.calls.length - readsBeforeHook
+        shownValue = value
+        committedSetter = setValue
+      }
+
+      return <span data-testid="value">{value.n}</span>
+    }
+    let setItemKey: (itemKey: string) => void = () => undefined
+    const Parent = () => {
+      const [itemKey, setKey] = useState('alpha')
+
+      setItemKey = setKey
+
+      return (
+        <Suspense fallback={<span data-testid="fallback" />}>
+          <Consumer itemKey={itemKey} />
+          {itemKey === 'beta' && <Suspender />}
+        </Suspense>
+      )
+    }
+
+    render(<Parent />)
+
+    // The mount read happens in render on purpose; after it, a write reads nothing while rendering.
+    expect(alphaRenderReads).toBe(1)
+
+    alphaRenderReads = 0
+
+    const plainWrite = { n: 6 }
+
+    act(() => {
+      committedSetter(plainWrite)
+    })
+
+    // With nothing held back, a write shows the caller's own object, so the assertion below can hold.
+    expect(shownValue).toBe(plainWrite)
+    expect(alphaRenderReads).toBe(0)
+
+    const setterBeforeTransition = committedSetter
+
+    await act(async () => {
+      startTransition(() => setItemKey('beta'))
+    })
+
+    expect(screen.queryByTestId('fallback')).toBeNull()
+    expect(screen.getByTestId('value')).toHaveTextContent('6')
+
+    const heldBackWrite = { n: 7 }
+    const subscriptionsBeforeWrite = addListener.mock.calls.length
+
+    act(() => {
+      setterBeforeTransition(heldBackWrite)
+    })
+
+    // Reading the key again in place of the write shows the same number, but as a value decoded from
+    // storage instead of the caller's own object, after a read a plain write does not make while
+    // rendering, with a setter of a new identity, and with the subscription renewed for a key that
+    // never changed.
+    expect(screen.getByTestId('value')).toHaveTextContent('7')
+    expect(shownValue).toBe(heldBackWrite)
+    expect(alphaRenderReads).toBe(0)
+    expect(committedSetter).toBe(setterBeforeTransition)
+    expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
+  })
+
+  test('derives an update from the value it shows, not from what storage holds', async () => {
+    const { fakeStorage, stored } = createFakeSyncStorage({
+      'persisted_state_hook:heldBackDerive': JSON.stringify({ alpha: 5, beta: 50 }),
+    })
+    const [useHeldBackState] = createPersistedState('heldBackDerive', fakeStorage)
+    const neverSettles = new Promise<never>(() => undefined)
+    const Suspender = () => use(neverSettles)
+    let committedSetter: UsePersistedState<number>[1] = () => undefined
+    const Consumer = ({ itemKey }: { itemKey: string }) => {
+      const [count, setCount] = useHeldBackState(itemKey, 0)
+
+      if (itemKey === 'alpha') committedSetter = setCount
+
+      return <span data-testid="value">{count}</span>
+    }
+    let setItemKey: (itemKey: string) => void = () => undefined
+    const Parent = () => {
+      const [itemKey, setKey] = useState('alpha')
+
+      setItemKey = setKey
+
+      return (
+        <Suspense fallback={<span data-testid="fallback" />}>
+          <Consumer itemKey={itemKey} />
+          {itemKey === 'beta' && <Suspender />}
+        </Suspense>
+      )
+    }
+
+    render(<Parent />)
+
+    // Another writer moves `alpha` on without a report, so the hook still shows 5, as `useState` would
+    // until something tells it otherwise.
+    stored['persisted_state_hook:heldBackDerive'] = JSON.stringify({ alpha: 40, beta: 50 })
+
+    await act(async () => {
+      startTransition(() => setItemKey('beta'))
+    })
+
+    expect(screen.queryByTestId('fallback')).toBeNull()
+
+    act(() => {
+      committedSetter(previous => previous + 1)
+    })
+
+    // The discarded render prepared `beta` but never committed it, so `alpha` is still the key on screen
+    // and its updater starts from the value shown there.
+    expect(screen.getByTestId('value')).toHaveTextContent('6')
+    expect(JSON.parse(stored['persisted_state_hook:heldBackDerive'])).toEqual({ alpha: 6, beta: 50 })
+  })
+
+  test('keeps the value it set when the write throws', async () => {
+    const { fakeStorage, set, stored } = createFakeSyncStorage({
+      'persisted_state_hook:heldBackThrow': JSON.stringify({ alpha: 5, beta: 50 }),
+    })
+    const [useHeldBackState] = createPersistedState('heldBackThrow', fakeStorage)
+    const neverSettles = new Promise<never>(() => undefined)
+    const Suspender = () => use(neverSettles)
+    let committedSetter: UsePersistedState<number>[1] = () => undefined
+    const Consumer = ({ itemKey }: { itemKey: string }) => {
+      const [count, setCount] = useHeldBackState(itemKey, 0)
+
+      if (itemKey === 'alpha') committedSetter = setCount
+
+      return <span data-testid="value">{count}</span>
+    }
+    let setItemKey: (itemKey: string) => void = () => undefined
+    const Parent = () => {
+      const [itemKey, setKey] = useState('alpha')
+
+      setItemKey = setKey
+
+      return (
+        <Suspense fallback={<span data-testid="fallback" />}>
+          <Consumer itemKey={itemKey} />
+          {itemKey === 'beta' && <Suspender />}
+        </Suspense>
+      )
+    }
+
+    render(<Parent />)
+
+    await act(async () => {
+      startTransition(() => setItemKey('beta'))
+    })
+
+    expect(screen.queryByTestId('fallback')).toBeNull()
+    expect(screen.getByTestId('value')).toHaveTextContent('5')
+
+    set.mockImplementationOnce(() => {
+      throw new Error('quota exceeded')
+    })
+
+    act(() => {
+      expect(() => committedSetter(6)).toThrow('quota exceeded')
+    })
+
+    // Setters update React state optimistically before persistence. Reading the key again in place of
+    // that update would replace the optimistic value with what storage still holds.
+    expect(JSON.parse(stored['persisted_state_hook:heldBackThrow'])).toEqual({ alpha: 5, beta: 50 })
+    expect(screen.getByTestId('value')).toHaveTextContent('6')
+  })
+})
+
+describe('a setter kept while the key changes and changes back', () => {
+  beforeEach(() => {
+    cleanup()
+    localStorage.clear()
+  })
+
+  const changeAway = (silent: boolean) => {
+    const entries = { 'persisted_state_hook:roundTrip': JSON.stringify({ a: 10 }) }
+    const fake = createFakeSyncStorage(entries)
+
+    if (!silent) localStorage.setItem('persisted_state_hook:roundTrip', entries['persisted_state_hook:roundTrip'])
+
+    const adapter = silent ? fake.fakeStorage : storage
+    const readEntry = (): unknown =>
+      JSON.parse((silent ? fake.stored : localStorage.__STORE__)['persisted_state_hook:roundTrip'])
+    const [useRoundTripState] = createPersistedState('roundTrip', adapter)
+    const hook = renderHook(({ itemKey }) => useRoundTripState<number>(itemKey, 0), {
+      initialProps: { itemKey: 'a' },
+    })
+
+    return { hook, readEntry, stored: fake.stored }
+  }
+
+  test.each([
+    ['a backend that never reports its writes', true],
+    ['localStorage', false],
+  ])('still derives from and shows its key (%s)', (_, silent) => {
+    const { hook, readEntry } = changeAway(silent)
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+    hook.rerender({ itemKey: 'a' })
+
+    act(() => {
+      hook.result.current[1](15)
+    })
+
+    act(() => {
+      keptSetter(previous => previous + 1)
+    })
+
+    // The kept setter belongs to `a`, the key shown again, so it starts from what `a` holds now and the
+    // hook shows its result; neither may come from what `a` held before the key changed.
+    expect(readEntry()).toEqual({ a: 16 })
+    expect(hook.result.current[0]).toBe(16)
+
+    act(() => {
+      hook.result.current[1](previous => previous + 1)
+    })
+
+    // The current setter must see the kept setter's write as well, or it overwrites it.
+    expect(readEntry()).toEqual({ a: 17 })
+    expect(hook.result.current[0]).toBe(17)
+  })
+
+  test('derives from what storage holds for a key the hook no longer shows', () => {
+    const { hook, readEntry, stored } = changeAway(true)
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+
+    act(() => {
+      hook.result.current[1](20)
+    })
+
+    // Another writer moves `a` on while this hook shows `b`, so nothing in the hook follows it.
+    stored['persisted_state_hook:roundTrip'] = JSON.stringify({ a: 30, b: 20 })
+
+    act(() => {
+      keptSetter(previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ a: 31, b: 20 })
+    expect(hook.result.current[0]).toBe(20)
+  })
+})
+
+describe('a value another tab writes back', () => {
+  const [usePersistedState] = createPersistedState('writtenBack', storage)
+  const entryKey = 'persisted_state_hook:writtenBack'
+
+  beforeEach(() => {
+    cleanup()
+    localStorage.clear()
+  })
+
+  test('is followed back to after the hook set a different one', () => {
+    localStorage.setItem(entryKey, JSON.stringify({ a: { v: 1 } }))
+
+    const { result } = renderHook(() => usePersistedState('a', { v: 0 }))
+
+    expect(result.current[0]).toEqual({ v: 1 })
+
+    act(() => {
+      result.current[1]({ v: 2 })
+    })
+
+    expect(result.current[0]).toEqual({ v: 2 })
+
+    act(() => {
+      const oldValue = localStorage.getItem(entryKey)
+      const newValue = JSON.stringify({ a: { v: 1 } })
+
+      localStorage.setItem(entryKey, newValue)
+      globalThis.dispatchEvent(new StorageEvent('storage', { key: entryKey, oldValue, newValue }))
+    })
+
+    // The hook mounted on exactly this item. Unless it recorded that its value has since come from
+    // somewhere else, the item looks unchanged and the hook stays on the value it set.
+    expect(result.current[0]).toEqual({ v: 1 })
   })
 })
 
@@ -658,6 +980,94 @@ describe('setter identity', () => {
     // hand consumers a new setter - the memoised children they pass it to would
     // re-render on each one.
     expect(result.current[1]).toBe(setterBeforeWrite)
+  })
+})
+
+describe('setting the value a hook already holds', () => {
+  beforeEach(() => {
+    cleanup()
+  })
+
+  // NaN is the value `===` would call changed, so it is what tells `Object.is` apart from it.
+  test.each([
+    ['a number', 3],
+    ['NaN', Number.NaN],
+  ])('commits nothing and does not call the component again (%s)', (_, heldValue) => {
+    // Silent, so no report of the write follows it: storage keeps NaN as `null`, and a reported write
+    // would move the hook to that `null` as a change of its own.
+    const [usePersistedState] = createPersistedState('unchanged', createFakeSyncStorage().fakeStorage)
+    let componentCalls = 0
+    let commits = 0
+    let childRenders = 0
+    let effectRuns = 0
+    let setHeld: UsePersistedState<number>[1] = () => undefined
+    const Child = memo(({ shownValue }: { shownValue: number }) => {
+      childRenders += 1
+
+      return <span>{String(shownValue)}</span>
+    })
+    const Holder = () => {
+      componentCalls += 1
+
+      const [held, setValue] = usePersistedState('held', heldValue)
+
+      setHeld = setValue
+
+      useEffect(() => {
+        effectRuns += 1
+      })
+
+      return <Child shownValue={held} />
+    }
+
+    render(
+      <Profiler
+        id="holder"
+        onRender={() => {
+          commits += 1
+        }}
+      >
+        <Holder />
+      </Profiler>,
+    )
+
+    const before = { componentCalls, commits, childRenders, effectRuns }
+
+    act(() => {
+      setHeld(heldValue)
+    })
+
+    // What a reducer guarantees by itself: no commit, so no child render and no effect.
+    expect({ commits, childRenders, effectRuns }).toEqual({
+      commits: before.commits,
+      childRenders: before.childRenders,
+      effectRuns: before.effectRuns,
+    })
+    // What the hook adds to work like `useState`: the component is not even called to find that out.
+    expect(componentCalls).toBe(before.componentCalls)
+
+    act(() => {
+      setHeld(4)
+    })
+
+    // A real change has to move every counter, or the assertions above hold for a tree that never
+    // renders again at all.
+    expect(commits).toBeGreaterThan(before.commits)
+    expect(componentCalls).toBeGreaterThan(before.componentCalls)
+  })
+
+  test('shows the last of several values set in one batch, even when it is the one shown', () => {
+    const [usePersistedState] = createPersistedState('batched', createFakeSyncStorage().fakeStorage)
+    const { result } = renderHook(() => usePersistedState('batched', 3))
+
+    act(() => {
+      result.current[1](4)
+      result.current[1](3)
+    })
+
+    // The second set equals what the hook rendered, not what it was last given; comparing it with the
+    // rendered value would skip it and leave 4 on screen.
+    expect(result.current[0]).toBe(3)
   })
 })
 
