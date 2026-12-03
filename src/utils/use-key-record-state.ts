@@ -18,11 +18,23 @@ export interface KeyRecord<T> {
 
 type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 
+/** For a backend where some sets wait for storage instead of applying at once. */
+export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
+  shouldWait: (target: R, newState: React.SetStateAction<ValueOf<R>>) => boolean
+  /** Queues the write; `take` makes the record take the result, showing it only when `shouldShow`. */
+  persistWaiting: (
+    target: R,
+    newState: React.SetStateAction<ValueOf<R>>,
+    take: (value: ValueOf<R>, shouldShow: boolean) => void,
+  ) => P
+}
+
 /** How a hook writes what its setters set. It must keep its identity, because the setter's depends on it. */
 export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   persist: (target: R, value: ValueOf<R>) => P
   /** Writes for a key the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
+  waitingUpdates?: WaitingUpdates<R, P>
   onTake?: (record: R) => void
 }
 
@@ -103,16 +115,24 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
     if (isStateBehindKey) dispatch({ kind: 'key', record: visitRecord, value: visitRecord.latestValue })
   }, [visitRecord, isStateBehindKey])
 
-  const applyValue = useCallback(
+  const takeValue = useCallback(
     (target: R, newValue: ValueOf<R>, source: ValueSource): void => {
       const changed: { latestValue: ValueOf<R>; valueSource: { current: ValueSource } } = target
 
       changed.latestValue = newValue
       changed.valueSource.current = source
       persistence.onTake?.(target)
-      dispatch({ kind: 'value', record: target, value: newValue })
     },
     [persistence],
+  )
+
+  const applyValue = useCallback(
+    (target: R, newValue: ValueOf<R>, source: ValueSource): void => {
+      takeValue(target, newValue, source)
+
+      dispatch({ kind: 'value', record: target, value: newValue })
+    },
+    [takeValue],
   )
 
   const applyVisitValue = useCallback(
@@ -122,10 +142,17 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
   const setValue = useCallback(
     (newState: React.SetStateAction<ValueOf<R>>): P => {
-      const { persist, persistUncommitted } = persistence
+      const { persist, persistUncommitted, waitingUpdates } = persistence
       const target = findSetterTarget(visitRecord, committedRecord.current)
 
       if (!target) return persistUncommitted(visitRecord, newState)
+
+      if (waitingUpdates?.shouldWait(target, newState)) {
+        return waitingUpdates.persistWaiting(target, newState, (resolved, shouldShow) => {
+          if (shouldShow) applyValue(target, resolved, CALLER_SOURCE)
+          else takeValue(target, resolved, CALLER_SOURCE)
+        })
+      }
 
       // Applied before it is written, so a failing write keeps the optimistic value, as the README promises.
       const newValue = getNewValue<ValueOf<R>>(newState, target.latestValue)
@@ -134,7 +161,7 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
       return persist(target, newValue)
     },
-    [visitRecord, applyValue, persistence],
+    [visitRecord, applyValue, takeValue, persistence],
   )
 
   return { visitRecord, value, applyVisitValue, setValue }

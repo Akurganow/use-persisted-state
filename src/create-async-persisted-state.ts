@@ -18,6 +18,7 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
   // Counters, not flags: work in flight compares them with what it saw when it started.
   takenCount: number
   writeCount: number
+  updatesWaiting: number
   // Work a run began applies nothing once it has ended, as under a hidden `<Activity>` or after unmount.
   run: VisitRun | undefined
 }
@@ -88,6 +89,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       valueSource: { current: INITIAL_SOURCE },
       takenCount: 0,
       writeCount: 0,
+      updatesWaiting: 0,
       run: undefined,
     }
   }
@@ -104,9 +106,38 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       getNewItem<T>(record.key, entry, resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)),
     )
 
+  // An updater given before the hook has a value starts from storage, and later sets queue behind it.
+  // shortcut: a set queued behind a failed read is not shown, even one that needs no stored value; show it if asked.
+  const persistWaiting = <T>(
+    target: AsyncKeyRecord<T>,
+    newState: React.SetStateAction<T>,
+    take: (value: T, shouldShow: boolean) => void,
+  ): Promise<void> => {
+    target.writeCount += 1
+    target.updatesWaiting += 1
+
+    return queueEntryWrite(entry => {
+      const newValue =
+        target.takenCount > 0 && isFunction(newState)
+          ? newState(target.latestValue)
+          : resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
+
+      if (target.run) take(newValue, target.run.isActive)
+
+      return getNewItem<T>(target.key, entry, newValue)
+    }).finally(() => {
+      target.updatesWaiting -= 1
+    })
+  }
+
   const persistence = {
     persist,
     persistUncommitted,
+    waitingUpdates: {
+      shouldWait: <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean =>
+        record.updatesWaiting > 0 || (record.takenCount === 0 && isFunction(newState)),
+      persistWaiting,
+    },
     onTake: (record: AsyncKeyRecord<unknown>): void => {
       record.takenCount += 1
     },
