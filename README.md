@@ -91,7 +91,7 @@ const [state, setState] = usePersistedState(key, initialValue)
 Works like `useState`: returns the current state and a setter that accepts either a value or an updater function (`prev => next`). In addition, every update is written to the storage backend, and external changes to the stored value update the state.
 
 - Values follow `JSON.stringify`: unsupported members may be omitted or transformed, while values that make serialization throw are not persisted. See [Values JSON cannot carry](#values-json-cannot-carry).
-- Setters update React state optimistically before persistence, except a set that waits for storage on an asynchronous backend; see below. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged.
+- Setters update React state optimistically before persistence, except a set that waits for storage on an asynchronous backend, which is shown at its turn; see the bullet on updaters given before the hook has a value. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged.
 - **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node 15 and later.
 - With an asynchronous backend, the hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the factory's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
 - When `key` changes on a synchronous backend, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key. A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows; a setter the consumer calls during that render still writes storage at once, and the write stays.
@@ -99,9 +99,10 @@ Works like `useState`: returns the current state and a setter that accepts eithe
 - A setter acts for the key it was returned for: it writes that key, and while the hook shows another key, the set does not show its value.
 - A set made during a render React discards, such as one a suspended transition holds back, writes storage but may not show ([#992](https://github.com/Akurganow/use-persisted-state/issues/992)).
 - On a synchronous backend, an updater function for the key the hook shows starts from the last value set through this hook's setters or reported by storage, which runs ahead of what is on screen while a transition holds an update back. For a key the hook does not show, it starts from what storage holds, or from the `initialValue` given with that key when storage holds nothing.
+- On an asynchronous backend, an updater function given to a setter kept for a key the hook does not show starts from what storage holds, or from the `initialValue` given with that key, once the factory's earlier writes have landed.
 - On an asynchronous backend, an updater function given before the hook has a value for its key, at mount or after a key change, waits for storage and starts from what it holds, or from `initialValue` when it holds nothing.
 - Sets made while such an update waits apply in call order.
-- A set that waits is not shown if reading storage fails, and its promise rejects.
+- A set that waits is not shown if reading storage fails, and its promise rejects. One whose turn comes before the hook's effects have run, or while `<Activity>` hides the hook, resolves but shows only once a later load reads it.
 
 ### `clear()`
 
