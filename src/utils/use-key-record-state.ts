@@ -23,6 +23,7 @@ export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   persist: (target: R, value: ValueOf<R>) => P
   /** Writes for a key the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
+  onTake?: (record: R) => void
 }
 
 export interface KeyRecordState<R extends KeyRecord<unknown>, P> {
@@ -102,13 +103,17 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
     if (isStateBehindKey) dispatch({ kind: 'key', record: visitRecord, value: visitRecord.latestValue })
   }, [visitRecord, isStateBehindKey])
 
-  const applyValue = useCallback((target: R, newValue: ValueOf<R>, source: ValueSource): void => {
-    const changed: { latestValue: ValueOf<R>; valueSource: { current: ValueSource } } = target
+  const applyValue = useCallback(
+    (target: R, newValue: ValueOf<R>, source: ValueSource): void => {
+      const changed: { latestValue: ValueOf<R>; valueSource: { current: ValueSource } } = target
 
-    changed.latestValue = newValue
-    changed.valueSource.current = source
-    dispatch({ kind: 'value', record: target, value: newValue })
-  }, [])
+      changed.latestValue = newValue
+      changed.valueSource.current = source
+      persistence.onTake?.(target)
+      dispatch({ kind: 'value', record: target, value: newValue })
+    },
+    [persistence],
+  )
 
   const applyVisitValue = useCallback(
     (newValue: ValueOf<R>, source: ValueSource): void => applyValue(visitRecord, newValue, source),
