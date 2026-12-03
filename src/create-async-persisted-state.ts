@@ -99,24 +99,13 @@ function isLoadStillCurrent<T>(
   // `<Activity>` hid the hook, can settle after the current one with an older snapshot.
   if (!run?.isActive) return false
 
-  // `appliedCount`: a value applied after the load began is newer than what it read; one applied before
-  // it, such as a plain value a child's mount effect sets in the same commit, is already part of that
-  // read. An updater set there waits for storage: its write is queued before the load starts, and the load
-  // reads behind it, so its turn comes after the load began and before its read, and the load yields to it.
-  // Should that turn come before the run opens, the value is taken before the load begins, and the load
-  // shows what was written.
+  // `appliedCount` counts the values the record has taken, shown or not. One taken after the load began
+  // is newer than what it read; one taken before it, such as a plain value a child's mount effect sets in
+  // the same commit, is already part of that read. An updater set there waits for storage: its write is
+  // queued before the load starts, and the load reads behind it, so its turn comes after the load began and
+  // before its read, and the load yields to it. Should that turn come before the run opens, the record takes
+  // nothing, and the load shows what was written.
   return record.appliedCount === appliedBeforeLoad
-}
-
-/**
- * Whether a value applied to `record` now can be shown: only while its visit is running. The run is unset
- * before the visit's run effect, as when an update was set by a render or a layout effect of the commit that
- * starts the visit, and for good on a visit React discarded; it has ended once the visit has, and while
- * `<Activity>` hides the hook, after which the same record runs again. Read when the value applies, not
- * when it was set, so a visit shown again shows it.
- */
-function isVisitRunning<T>(record: AsyncKeyRecord<T>): boolean {
-  return record.run?.isActive ?? false
 }
 
 export default function createAsyncPersistedState<S extends AsyncStorage>(
@@ -174,13 +163,13 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 
   /*
    * What each route moves, on the record a setter acts on:
-   * - `persist`: the value applies at call time, which moves `appliedCount` (`onApply`); `writeCount` moves
-   *   at call time too.
+   * - `persist`: the record takes the value and shows it at call time, which moves `appliedCount`
+   *   (`onApply`); `writeCount` moves at call time too.
    * - `waitingUpdates.persistWaiting`: `writeCount` and `waitingCount` move at call time. At its turn in
-   *   the queue the value becomes the record's latest, which moves `appliedCount`, and it is shown only if
-   *   the visit is running; see `isVisitRunning`. `waitingCount` moves back once the write settles. The
-   *   value applies before `storage.set`, so what is shown follows the order setters were called in, and a
-   *   failing write keeps it, as everywhere else.
+   *   the queue a record that has run takes the value, which moves `appliedCount`, and shows it only if the
+   *   visit is running; see `persistWaiting`. `waitingCount` moves back once the write settles. The value is
+   *   taken before `storage.set`, so what is shown follows the order setters were called in, and a failing
+   *   write keeps it, as everywhere else.
    * - `persistUncommitted`: none of the three moves. No record this visit holds gets the value, so no load
    *   or report check of this visit has to yield to it.
    * A report check yields to a write counted after it started; a load yields to a value applied after it
@@ -213,12 +202,18 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
         ? resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
         : newState
 
-      // Taken as the base whatever the visit is doing, so a visit `<Activity>` hid starts from it if it is set
-      // again or shown again. A record whose visit has ended, or never ran, is not reached by a later set of
-      // its key: that goes to the record the hook has committed for it, or past every record when the key is
-      // not committed. The exception is a setter that escaped a render React discarded while that render's
-      // key is not committed (#992); it starts from this value as it would from any it had set.
-      apply(newValue, isVisitRunning(target))
+      // The record's run as it is now, not when the update was set, so a visit shown again shows the value.
+      // A record that has run takes the value as its base whatever its visit is doing now: `<Activity>` can
+      // show the visit again, and a setter kept past unmount still acts on its record (see
+      // `findSetterTarget`). It shows the value only while the run is open, not once the visit has ended or
+      // while `<Activity>` hides it. A record without a run takes nothing. If it was discarded, only a setter
+      // that escaped its render reaches it, and that setter's next updater then waits for storage, as one for
+      // a key the hook does not show does; if it is committed and its run has not opened yet, as when the
+      // update was set by a layout effect of the commit that starts the visit, its load reads behind this
+      // write.
+      const run = target.run
+
+      if (run) apply(newValue, run.isActive)
 
       return getNewItem<T>(target.key, entry, newValue)
     })

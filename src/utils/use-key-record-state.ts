@@ -9,8 +9,8 @@ import { CALLER_SOURCE, type ValueSource } from './get-persisted-value'
  * What a hook knows about one visit to a key. A record is created by each render whose memoized factory
  * runs: at mount, on a key change, and when React drops the memo cache.
  *
- * `latestValue` and `valueSource` change only when the hook applies a value: one a setter sets, or one the
- * hook applies to its visit. Before its key commits, a pending record is reached only by setters of its
+ * `latestValue` and `valueSource` change only when the hook takes a value, shown or not: one a setter sets, or
+ * one the hook applies to its visit. Before its key commits, a pending record is reached only by setters of its
  * own render and of its commit, though a transition started from that commit can still move its value
  * (#995).
  */
@@ -57,7 +57,7 @@ export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   /** Writes an update for the key of `record`, which the hook has not committed, without showing it. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
   waitingUpdates?: WaitingUpdates<R, P>
-  /** Sees every record the hook applies a value to, right after the change. */
+  /** Sees every record the hook takes a value for, shown or not, right after the change. */
   onApply?: (record: R) => void
 }
 

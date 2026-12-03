@@ -1739,6 +1739,117 @@ describe('a setter that escaped a render React discarded', () => {
     expect(screen.getByTestId('value')).toHaveTextContent('5')
     expect(shownForAlpha.filter(value => value !== 5)).toEqual([])
   })
+
+  test('starts each updater from what storage holds, though an earlier updater of its own has landed', async () => {
+    // Its record never runs, so an updater's turn leaves nothing on it to start from. Fails if that turn
+    // takes the value as the record's base: the second updater would start from the 51 the first wrote, not
+    // from the 100 another writer stored since, and store 52.
+    const { asyncStorage, stored, writeExternally } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ alpha: 5, beta: 50 }) },
+      0,
+      'unreported',
+    )
+    const [useEscapedState] = createAsyncPersistedState('escaped', asyncStorage)
+    let escapedSetter: UsePersistedState<number>[1] | undefined
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
+      const [count, setCount] = useEscapedState<number>(itemKey, 0)
+
+      if (itemKey === 'beta') escapedSetter = setCount
+
+      return <span data-testid="value">{count}</span>
+    })
+
+    await flushPendingWork()
+    await holdBackKeyChange()
+
+    await act(async () => {
+      await escapedSetter?.(previous => previous + 1)
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ alpha: 5, beta: 51 })
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ alpha: 5, beta: 100 }) })
+    })
+
+    await act(async () => {
+      await escapedSetter?.(previous => previous + 1)
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ alpha: 5, beta: 101 })
+    expect(screen.getByTestId('value')).toHaveTextContent('5')
+  })
+
+  test('of a mount React discarded, starts its updater from what the real mount has set since', async () => {
+    // The first mount of the consumer is held back and thrown away; its setter escapes, and its updater's
+    // turn comes on a record that never runs. The consumer then mounts for real and sets 7. Fails if that
+    // turn took the value as the record's base: the escaped setter's next updater would start from its own
+    // 51 and store 52 over the 7.
+    const { asyncStorage, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ beta: 50 }) },
+      0,
+      'unreported',
+    )
+    const [useEscapedState] = createAsyncPersistedState('escaped', asyncStorage)
+    const Suspender = createSuspender(new Promise<never>(() => undefined))
+    let escapedSetter: UsePersistedState<number>[1] | undefined
+    let mountedSetter: UsePersistedState<number>[1] = async () => undefined
+    const Consumer = () => {
+      const [count, setCount] = useEscapedState<number>('beta', 0)
+
+      escapedSetter ??= setCount
+      mountedSetter = setCount
+
+      return <span data-testid="value">{count}</span>
+    }
+    let setView: (view: { isMounted: boolean; isSuspended: boolean }) => void = () => undefined
+    const Parent = () => {
+      const [view, setViewState] = useState({ isMounted: false, isSuspended: false })
+
+      setView = setViewState
+
+      return (
+        <Suspense fallback={<span data-testid="fallback" />}>
+          {view.isMounted && <Consumer />}
+          {view.isSuspended && <Suspender />}
+        </Suspense>
+      )
+    }
+
+    render(<Parent />)
+
+    await act(async () => {
+      startTransition(() => setView({ isMounted: true, isSuspended: true }))
+    })
+
+    expect(escapedSetter).toBeDefined()
+    expect(screen.queryByTestId('value')).toBeNull()
+
+    await act(async () => {
+      await escapedSetter?.(previous => previous + 1)
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ beta: 51 })
+
+    await act(async () => {
+      setView({ isMounted: true, isSuspended: false })
+    })
+    await flushPendingWork()
+
+    expect(mountedSetter).not.toBe(escapedSetter)
+
+    await act(async () => {
+      await mountedSetter(7)
+    })
+
+    await act(async () => {
+      await escapedSetter?.(previous => previous + 1)
+    })
+    await flushPendingWork()
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ beta: 8 })
+    expect(screen.getByTestId('value')).toHaveTextContent('7')
+  })
 })
 
 /**
@@ -2880,6 +2991,57 @@ describe('an update that waits for storage, for a visit that has ended or never 
 
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 7 })
     expect(hook.result.current[0]).toBe(7)
+  })
+
+  test('leaves its value as the base of a setter kept past unmount', async () => {
+    // The hook unmounts while the update waits; its turn then stores 11. A setter kept past unmount still
+    // acts on that record. Fails if a turn that finds the visit's run ended takes nothing: the kept setter's
+    // updater would start from the 10 loaded before, and store 11 over the 11, losing a write.
+    const { asyncStorage, holdReads, releaseRead, releaseReads, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      0,
+      'unreported',
+    )
+    const [useWaitingVisitState] = createAsyncPersistedState('waitingVisit', asyncStorage)
+
+    holdReads()
+
+    const hook = renderHook(() => useWaitingVisitState<number>('a', 0))
+
+    await flushPendingWork()
+
+    let write: Promise<void> | void
+
+    act(() => {
+      write = hook.result.current[1](previous => previous + 1)
+    })
+
+    await flushPendingWork()
+
+    const load = 0
+
+    await act(async () => {
+      releaseRead(load)
+    })
+
+    expect(hook.result.current[0]).toBe(10)
+
+    const keptSetter = hook.result.current[1]
+
+    hook.unmount()
+
+    await act(async () => {
+      releaseReads()
+      await write
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 11 })
+
+    await act(async () => {
+      await keptSetter(previous => previous + 1)
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
   })
 
   test('set during a render React discards, does not reach a later visit of that key', async () => {
