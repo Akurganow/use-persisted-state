@@ -91,7 +91,7 @@ const [state, setState] = usePersistedState(key, initialValue)
 Works like `useState`: returns the current state and a setter that accepts either a value or an updater function (`prev => next`). In addition, every update is written to the storage backend, and external changes to the stored value update the state.
 
 - Values follow `JSON.stringify`: unsupported members may be omitted or transformed, while values that make serialization throw are not persisted. See [Values JSON cannot carry](#values-json-cannot-carry).
-- Setters update React state optimistically before persistence, except a set that waits for storage on an asynchronous backend, which is shown at its turn in the write queue; see below. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged. A report of the entry can replace a value whose write failed ([#1011](https://github.com/Akurganow/use-persisted-state/issues/1011)). The report can come from another writer or, on a backend that [reports its own writes](#how-values-are-stored), from this factory's write of any key.
+- Setters update React state optimistically before persistence, except a set that waits for storage on an asynchronous backend, which is shown at its turn in the write queue; see below. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged. A load or a report of the entry can replace a value whose write failed ([#1011](https://github.com/Akurganow/use-persisted-state/issues/1011)). The report can come from another writer or, on a backend that [reports its own writes](#how-values-are-stored), from this factory's write of any key.
 - **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node 15 and later.
 - With an asynchronous backend, the hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the factory's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
 - When `key` changes on a synchronous backend, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key. A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows; a setter the consumer calls during that render still writes storage at once, and the write stays.
@@ -277,12 +277,12 @@ reported in turn. A hook therefore never steps back to a value its own newer wri
 has replaced, and a removal, too, resets a hook only while its key is still absent.
 
 Every write replaces the factory's whole entry, but a hook whose value came from storage, and whose
-stored item a change leaves as it was, keeps the value it holds, with the same identity, so an effect
-or memo keyed on it does not run again. A hook whose own key changed, including through its own
-write, takes the stored value, decoded from storage. A value you set is not one read from storage:
-until the backend reports that write back, the next change to the entry decodes the hook's item
-again, so with a backend that does not report its own writes, a sibling's write still gives that
-value a new identity once.
+stored item a change leaves as it was, keeps the value it holds, with the same identity, so an effect or
+memo keyed on it does not run again. A hook whose own key changed, including through its own write,
+takes the stored value, decoded from storage. A value you set is not one read from storage: until the
+backend reports that write back, the next change to the entry, or a load that reads it, decodes the
+hook's item again, so with a backend that does not report its own writes, a sibling's write still gives
+that value a new identity once.
 
 A synchronous hook reads its value during the first render and subscribes after the commit, so it
 reads the entry again as it subscribes and catches up with any change made in between, such as a
