@@ -1344,13 +1344,52 @@ describe('a setter kept while the key changes and changes back', () => {
       })
     } catch (err) {
       thrown = err
+    }
+
+    // Asserted before the restore, which clears the calls the spy recorded.
+    try {
+      expect(consoleError).not.toHaveBeenCalled()
     } finally {
       consoleError.mockRestore()
     }
 
     expect(thrown).toBeInstanceOf(SyntaxError)
     expect(updater).not.toHaveBeenCalled()
-    expect(consoleError).not.toHaveBeenCalled()
+    expect(stored[entryKey]).toBe('{not json')
+  })
+
+  test('throws for an entry it cannot read when given a plain value, logging nothing and leaving it', () => {
+    // A plain value needs no base, so the write itself is the first to parse the entry.
+    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 2 }) })
+    const [useRoundTripState] = createPersistedState('roundTrip', fakeStorage)
+    const hook = renderHook(({ itemKey }) => useRoundTripState<number>(itemKey, 0), {
+      initialProps: { itemKey: 'a' },
+    })
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+
+    stored[entryKey] = '{not json'
+
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    let thrown: unknown
+
+    try {
+      act(() => {
+        keptSetter(5)
+      })
+    } catch (err) {
+      thrown = err
+    }
+
+    // Asserted before the restore, which clears the calls the spy recorded.
+    try {
+      expect(consoleError).not.toHaveBeenCalled()
+    } finally {
+      consoleError.mockRestore()
+    }
+
+    expect(thrown).toBeInstanceOf(SyntaxError)
     expect(stored[entryKey]).toBe('{not json')
   })
 
