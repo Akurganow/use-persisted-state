@@ -113,7 +113,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     return queueEntryWrite(entry => getNewItem<T>(target.key, entry, value))
   }
 
-  // Being queued, it lands after this write; no writeCount, since that visit's run has ended.
+  // Queued behind earlier writes; no writeCount, since the reducer now holds another key and drops this record's reports.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
     queueEntryWrite(entry =>
       getNewItem<T>(record.key, entry, resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)),
@@ -197,7 +197,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 
     // Subscribed before the load, or a write between the read and the subscription would be lost.
     // A removal resets to the `initialValue` passed now, not the record's.
-    // shortcut: a skipped report takes no value, so a load begun before it still applies its older read; make such a report drop that load if asked.
+    // shortcut: a skipped report takes no value, so an older load still applies; make it drop the load if asked.
     useStorageHandler<T>(
       visitRecord.key,
       safeStorageKey,
