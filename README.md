@@ -103,7 +103,7 @@ Works like `useState`: returns the current state and a setter that accepts eithe
   - A write whose set does not show its value still reaches storage and stays, and the hook shows it as it shows any stored change: through a later load or, on a backend that reports its own writes, through the report of that write.
   - An updater given to the setter of a discarded mount, or to one a discarded render returns for another key before that key commits through the hook, starts from storage or from the last value the setter set; which of the two is not specified ([#992](https://github.com/Akurganow/use-persisted-state/issues/992)).
 - A setter acts for the key it was returned for: it writes that key, and while the hook shows another key, the set does not show its value.
-- A set through the setter of a discarded mount, a render that would have mounted the hook, can make React warn, in development, about an update to a component that has not mounted ([#1012](https://github.com/Akurganow/use-persisted-state/issues/1012)). Only a set that the hook applies at once can: on a synchronous backend, any set; on an asynchronous backend, the first plain value the setter is given while none of its earlier sets waits for storage, and every set after it. A plain value set during that render can be that first one. React never gives this warning during a render, and gives it at most once per component name.
+- A set through the setter of a discarded mount, a render that would have mounted the hook, can make React warn, in development, about an update to a component that has not mounted ([#1012](https://github.com/Akurganow/use-persisted-state/issues/1012)). Only a set that the hook applies at once can: on a synchronous backend, any set; on an asynchronous backend, the first plain value the setter is given while none of its earlier sets waits for storage, and every set after it. React never gives this warning during a render, so a plain value set during that render does not warn itself, but it can be that first one, and every set after it can warn. React gives this warning at most once per component name.
 - On a synchronous backend, an updater function for the key the hook shows starts from the last value set through this hook's setters or reported by storage, which runs ahead of what is on screen while a transition holds an update back. For a key the hook does not show, it starts from what storage holds, or from the `initialValue` given with that key when storage holds nothing. An updater given to the setter of a discarded mount, or to one a discarded render returns for another key before that key commits through the hook, starts from storage or from the value its render read or the last value it set; which of the two is not specified ([#992](https://github.com/Akurganow/use-persisted-state/issues/992)).
 - On an asynchronous backend:
   - An updater function for the key the hook shows starts from the last value set through this hook's setters or applied from storage, which runs ahead of what is on screen while a transition holds an update back.
@@ -256,14 +256,14 @@ that entry resets to its latest initial value, whatever `oldValue` holds. On an 
 serializes its own writes and removals, so a failed operation rejects its caller without stopping
 the ones queued behind it. Separate factories and writers outside the library are not coordinated.
 
-**Reports its own writes:** every bundled adapter does, except a web storage adapter whose global,
-`localStorage` or `sessionStorage`, is missing, as on most server runtimes; such an adapter stores nothing
-(see [Server-side rendering](#server-side-rendering)). The extension adapters report every change to their
-area, whoever made it, on their own schedule. The web storage adapters report their own
-writes as they make them, and other documents' changes through the `storage` event; a write made directly
-to `localStorage` or `sessionStorage` in the same document is not reported (see the
-[Storage API contract notes](docs/storage-api.md#contract-notes)). A custom adapter that reports only
-other writers' changes works too.
+**Reports its own writes:** every bundled adapter does, except a web storage adapter whose global
+(`localStorage` or `sessionStorage`) is missing; such an adapter stores nothing (see [Server-side
+rendering](#server-side-rendering)). The extension adapters report every change to their area, whoever
+made it, on their own schedule. The web storage adapters report their own writes as they make them, and
+other documents' changes through the `storage` event; a write made directly to `localStorage` or
+`sessionStorage` in the same document is not reported (see the [Storage API contract
+notes](docs/storage-api.md#contract-notes)). A custom adapter that reports only other writers' changes
+works too.
 
 An asynchronous backend can report a change after newer writes have already landed — extension
 storage reports each write on its own schedule, possibly after the write's promise has settled. So
