@@ -1,6 +1,7 @@
 import { createAsyncPersistedState } from '../src'
 import { local as storage } from '../src/storages/browser-storage'
 import React, { Profiler, type ReactNode, Suspense, startTransition, useEffect, useLayoutEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderHook, cleanup, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncStorage, StorageChange, StorageChangeListener } from '../src/@types/storage'
 import type { UsePersistedState } from '../src/@types/hook'
@@ -2870,6 +2871,77 @@ describe('an update that waits for storage while its visit is paused or run agai
   })
 })
 
+describe('an update whose queued write runs before its visit has run its effects', () => {
+  const entryKey = 'persisted_state_hook:pinBeforeRun'
+
+  test('resolves, stays unshown, and is shown by the load the visit starts afterwards', async () => {
+    // Off `act`, which would flush passive effects before the write queue settles.
+    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const wasActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
+    const fake = createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) }, 0, 'unreported')
+    const [usePinState] = createAsyncPersistedState('pinBeforeRun', fake.asyncStorage)
+    const order: string[] = []
+    let hasSetFromChild = false
+    const Child = ({ setCount }: { setCount: UsePersistedState<number>[1] }) => {
+      useLayoutEffect(() => {
+        if (hasSetFromChild) return
+
+        hasSetFromChild = true
+        void Promise.resolve(setCount(previous => previous + 1)).then(() => {
+          order.push('write settled')
+        })
+      }, [setCount])
+
+      return null
+    }
+    const Holder = () => {
+      const [count, setCount] = usePinState<number>('a', 0)
+
+      useEffect(() => {
+        order.push(`holder passive effect, after ${fake.set.mock.calls.length} write`)
+        // The hook's load effect ran just before this one; its read is still behind a microtask, so it is held.
+        fake.holdReads()
+      }, [])
+
+      return (
+        <>
+          <span>{count}</span>
+          <Child setCount={setCount} />
+        </>
+      )
+    }
+    const container = document.createElement('div')
+    const root = createRoot(container)
+
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = false
+
+    try {
+      root.render(<Holder />)
+
+      for (let tick = 0; tick < 50 && fake.heldReadCount() === 0; tick += 1) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      }
+      for (let tick = 0; tick < 10; tick += 1) await new Promise(resolve => setTimeout(resolve, 0))
+
+      expect(order).toEqual(['write settled', 'holder passive effect, after 1 write'])
+      expect(fake.heldReadCount()).toBe(1)
+      expect(container.textContent).toBe('0')
+
+      fake.releaseReads()
+
+      for (let tick = 0; tick < 50 && container.textContent !== '11'; tick += 1) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      }
+
+      expect(container.textContent).toBe('11')
+      expect(JSON.parse(fake.stored[entryKey])).toEqual({ a: 11 })
+    } finally {
+      root.unmount()
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = wasActEnvironment
+    }
+  })
+})
+
 describe('an updater set during a render React discards, for the key the hook shows', () => {
   test('waits for storage and is shown at its turn, as the visit it acts on is running', async () => {
     const entryKey = 'persisted_state_hook:discardedSameKey'
@@ -3426,6 +3498,8 @@ describe('a lazy initial value', () => {
     const hook = renderHook(({ itemKey }) => useLazyState(itemKey, initialValue), {
       initialProps: { itemKey: 'a', tick: 0 },
     })
+
+    expect(hook.result.current[0]).toBe(0)
 
     await flushPendingWork()
 
