@@ -602,10 +602,10 @@ describe('a value a transition set but never committed', () => {
 
 /**
  * Layout effects run children first: a child's layout effect runs before the hook's own, which commits
- * the key change, and an ancestor's after it. Whatever a setter does there, the hook reads the entry
- * again as it subscribes, still within the commit, so these cases tell the paths apart by where an
- * updater starts: another writer moves the key on silently first, and an updater for a key the hook
- * shows starts from the value shown, while one for a key it has not committed starts from storage.
+ * the key change into its state, and an ancestor's after it. Whatever a setter does there, the hook reads
+ * the entry again as it subscribes, still within the commit, so these cases tell the paths apart by where
+ * an updater starts: another writer moves the key on silently first, and an updater for the key the
+ * commit shows starts from the value shown, while one for another key starts from storage.
  */
 describe('a setter called from a layout effect in the commit that changes the key', () => {
   test('derives what the new setter sets from a child from the value shown, before the key committed', () => {
@@ -635,8 +635,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
     rerender(<Holder itemKey="b" />)
 
-    // The setter belongs to the visit of `b` being committed, which shows 10, though the hook still records
-    // `a` as its committed key when the child calls it.
+    // The setter belongs to the visit of `b` being committed, which shows 10.
     expect(readEntry()).toEqual({ a: 1, b: 11 })
     expect(screen.getByTestId('value')).toHaveTextContent('11')
   })
@@ -722,40 +721,40 @@ describe('a setter called from a layout effect in the commit that changes the ke
     return fixture
   }
 
-  test('derives what a setter kept from an earlier visit sets from a later sibling from the value shown', () => {
-    const { readEntry } = callKeptSetterOnReturn('later sibling')
-
-    // The hook committed `a` again, showing 1, before the later sibling's layout effect ran.
-    expect(readEntry()).toEqual({ a: 2, b: 10 })
-    expect(screen.getByTestId('value')).toHaveTextContent('2')
-  })
-
   test.each([
     ['a child', 'child' as const],
     ['an earlier sibling', 'earlier sibling' as const],
-  ])('stores and shows the same value when a setter kept from an earlier visit is called from %s', (_, caller) => {
-    // The write lands, from the value shown (2) or, while #991 stands, from what storage holds (51), and
-    // the hook shows what was stored once it reads the entry again as it subscribes to `a`, within the
-    // same commit.
-    const { entryKey, stored } = callKeptSetterOnReturn(caller)
-    const { a: storedForA, b: storedForB } = JSON.parse(stored[entryKey])
-
-    expect([2, 51]).toContain(storedForA)
-    expect(storedForB).toBe(10)
-    expect(screen.getByTestId('value')).toHaveTextContent(String(storedForA))
-  })
-
-  // The known gap (#991), asserted as the contract it should meet and expected to fail: a layout effect that
-  // runs before the hook's own, a descendant's or an earlier sibling's, calls the kept setter while the hook
-  // still records `b` as committed, and the visit of `a` being committed is one the setter cannot know, so
-  // it starts from what storage holds (50) instead of the value shown (1).
-  test.failing.each([
-    ['a child', 'child' as const],
-    ['an earlier sibling', 'earlier sibling' as const],
+    ['a later sibling', 'later sibling' as const],
   ])('derives what a setter kept from an earlier visit sets from %s from the value shown', (_, caller) => {
     const { readEntry } = callKeptSetterOnReturn(caller)
 
     expect(readEntry()).toEqual({ a: 2, b: 10 })
+    expect(screen.getByTestId('value')).toHaveTextContent('2')
+  })
+
+  test('starts what a setter kept for the key being left sets from a child from storage', () => {
+    const { entryKey, stored, readEntry, usePersistedState } = setupSync({ a: 10, b: 20 })
+    const Child = ({ itemKey, setCount }: { itemKey: string; setCount: UsePersistedState<number>[1] }) => {
+      useLayoutEffect(() => {
+        if (itemKey === 'b') setCount(previous => previous + 1)
+      }, [itemKey, setCount])
+
+      return null
+    }
+    const Holder = ({ itemKey }: { itemKey: string }) => {
+      const [, setCount] = usePersistedState(itemKey, 0)
+      const [keptSetCount] = useState(() => setCount)
+
+      return <Child itemKey={itemKey} setCount={keptSetCount} />
+    }
+
+    const { rerender } = render(<Holder itemKey="a" />)
+
+    stored[entryKey] = JSON.stringify({ a: 30, b: 20 })
+    rerender(<Holder itemKey="b" />)
+
+    // The hook shows `b` from this commit on, so the setter for `a` acts for a key it does not show.
+    expect(readEntry()).toEqual({ a: 31, b: 20 })
   })
 })
 

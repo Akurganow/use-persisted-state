@@ -1715,6 +1715,42 @@ describe('a setter called from a layout effect in the commit that changes the ke
     expect(screen.getByTestId('value')).toHaveTextContent('b:11')
     expect(readEntry()).toEqual({ a: 1, b: 11 })
   })
+
+  test('starts an updater from storage for a setter kept for the key being left', async () => {
+    const { entryKey, stored, readEntry, usePersistedState } = setupAsync(
+      { a: 10, b: 20 },
+      { ownChanges: 'unreported' },
+    )
+    const writes: Promise<void>[] = []
+    const Child = ({ itemKey, setCount }: { itemKey: string; setCount: UsePersistedState<number>[1] }) => {
+      useLayoutEffect(() => {
+        if (itemKey === 'b') writes.push(Promise.resolve(setCount(previous => previous + 1)))
+      }, [itemKey, setCount])
+
+      return null
+    }
+    const Holder = ({ itemKey }: { itemKey: string }) => {
+      const [, setCount] = usePersistedState(itemKey, 0)
+      const [keptSetCount] = useState(() => setCount)
+
+      return <Child itemKey={itemKey} setCount={keptSetCount} />
+    }
+    const { rerender } = render(<Holder itemKey="a" />)
+
+    await flushPendingWork()
+
+    stored[entryKey] = JSON.stringify({ a: 30, b: 20 })
+
+    act(() => {
+      rerender(<Holder itemKey="b" />)
+    })
+    await act(async () => {
+      await Promise.all(writes)
+    })
+
+    // The hook shows `b` from this commit on, so the setter for `a` acts for a key it does not show.
+    expect(readEntry()).toEqual({ a: 31, b: 20 })
+  })
 })
 
 describe('a setter kept while the key changes and changes back', () => {

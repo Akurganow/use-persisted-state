@@ -1,5 +1,5 @@
 import type React from 'react'
-import { useCallback, useMemo, useReducer, useRef } from 'react'
+import { useCallback, useInsertionEffect, useMemo, useReducer, useRef } from 'react'
 
 import useIsomorphicLayoutEffect from './use-isomorphic-layout-effect'
 import getNewValue from './get-new-value'
@@ -82,7 +82,8 @@ function takeValue<R extends KeyRecord<unknown>>(target: R, newValue: ValueOf<R>
 const recordOrder = new WeakMap<KeyRecord<unknown>, number>()
 let lastRecordOrder = 0
 
-// A record newer than the committed one is a visit a child's layout effect can set before the key commits.
+// A record newer than the committed one is from a render not yet published: one React discards, or, before
+// React 18, the render being committed while its children's layout effects run.
 // shortcut: a setter that escapes a discarded render may not show its set (#992); fix if users report it.
 function findSetterTarget<R extends KeyRecord<unknown>>(setterRecord: R, committed: R): R | undefined {
   if ((recordOrder.get(setterRecord) ?? 0) > (recordOrder.get(committed) ?? 0)) return setterRecord
@@ -91,6 +92,11 @@ function findSetterTarget<R extends KeyRecord<unknown>>(setterRecord: R, committ
 
   return undefined
 }
+
+// Insertion effects all run before any layout effect, so a setter called from a layout effect acts for the key
+// that effect's commit shows, even from a child's or an earlier sibling's.
+// shortcut: React before 18 has no insertion effect, so there those setters act for the previous key (#991).
+const usePublishEffect = typeof useInsertionEffect === 'function' ? useInsertionEffect : useIsomorphicLayoutEffect
 
 /**
  * Keeps one record per visit to `key` and commits a key change as an ordinary update, so a render React
@@ -117,10 +123,12 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
   const committedRecord = useRef(visitRecord)
 
+  usePublishEffect(() => {
+    committedRecord.current = visitRecord
+  }, [visitRecord])
+
   // Not dispatched during render: React drops a render-phase update while lower-priority work is pending.
   useIsomorphicLayoutEffect(() => {
-    committedRecord.current = visitRecord
-
     if (isStateBehindKey) dispatch({ kind: 'key', record: visitRecord, value: visitRecord.latestValue })
   }, [visitRecord, isStateBehindKey])
 
