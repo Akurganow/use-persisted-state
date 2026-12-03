@@ -1,5 +1,5 @@
 import createPersistedState from '../src'
-import { renderHook, cleanup, act } from '@testing-library/react'
+import { renderHook, act } from '@testing-library/react'
 import storage from '../src/storages/local-storage'
 
 const entryKey = 'persisted_state_hook:dataTypes'
@@ -39,7 +39,6 @@ function persistThroughStorage<T>(key: string, initialValue: T, value: T): Persi
 
 describe('Data Types Persistence', () => {
   beforeEach(() => {
-    cleanup()
     clear()
     localStorage.clear()
   })

@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import createPersistedState from '../src'
 import storage from '../src/storages/local-storage'
 import type { UsePersistedState } from '../src/@types/hook'
+import { STRICT_MODES, createSuspender } from './helpers/render-harness'
 
 const entryKey = 'persisted_state_hook:component-tree'
 const [usePersistedState] = createPersistedState('component-tree', storage)
@@ -19,10 +20,6 @@ type CountSetter = UsePersistedState<number>[1]
 describe('a tree holding the hook', () => {
   beforeEach(() => {
     localStorage.clear()
-  })
-
-  afterEach(() => {
-    jest.restoreAllMocks()
   })
 
   test('leaves a memoized child alone when the setter is the prop it receives', () => {
@@ -214,25 +211,6 @@ describe('a tree holding the hook', () => {
 })
 
 /**
- * A component that suspends by throwing `gate` until it settles. React 18 and 19 both support a thrown
- * promise; `use()` exists only in 19, and the transition cases have to run on both.
- */
-function createSuspender(gate: Promise<unknown>): () => null {
-  let isSettled = false
-  const markSettled = (): void => {
-    isSettled = true
-  }
-
-  gate.then(markSettled, markSettled)
-
-  return function Suspender(): null {
-    if (!isSettled) throw gate
-
-    return null
-  }
-}
-
-/**
  * A transition that suspends keeps the committed tree on screen and throws away
  * the render it was preparing. Whatever that render recorded outside React state
  * survives it, describing a key that never committed.
@@ -351,10 +329,7 @@ describe('a change landing between a render and its subscription', () => {
     return <span data-testid="reader">{count}</span>
   }
 
-  test.each([
-    ['without StrictMode', false],
-    ['under StrictMode', true],
-  ])('shows a value a sibling wrote from its mount effect (%s)', (_, reactStrictMode) => {
+  test.each(STRICT_MODES)('shows a value a sibling wrote from its mount effect (%s)', (_, reactStrictMode) => {
     const Writer = () => {
       const [, setCount] = usePersistedState('gap', 0)
 
@@ -421,10 +396,7 @@ describe('a change landing between a render and its subscription', () => {
     expect(screen.getByTestId('reader')).toHaveTextContent('0')
   })
 
-  test.each([
-    ['without StrictMode', false],
-    ['under StrictMode', true],
-  ])('keeps its initial value when the entry was absent all along (%s)', (_, reactStrictMode) => {
+  test.each(STRICT_MODES)('keeps its initial value when the entry was absent all along (%s)', (_, reactStrictMode) => {
     // Functional, as the existing removal cases pass it: each call makes a new object.
     const initialValue = jest.fn(() => ({ theme: 'light' }))
     const seenByEffect: unknown[] = []
@@ -446,29 +418,29 @@ describe('a change landing between a render and its subscription', () => {
     expect(new Set(seenByEffect).size).toBe(1)
   })
 
-  test.each([
-    ['without StrictMode', false],
-    ['under StrictMode', true],
-  ])('keeps the value it rendered when nothing changed before it subscribed (%s)', (_, reactStrictMode) => {
-    localStorage.setItem(entryKey, JSON.stringify({ settings: { theme: 'dark' } }))
+  test.each(STRICT_MODES)(
+    'keeps the value it rendered when nothing changed before it subscribed (%s)',
+    (_, reactStrictMode) => {
+      localStorage.setItem(entryKey, JSON.stringify({ settings: { theme: 'dark' } }))
 
-    const seenByEffect: { theme: string }[] = []
-    const Consumer = () => {
-      const [settings] = usePersistedState('settings', { theme: 'light' })
+      const seenByEffect: { theme: string }[] = []
+      const Consumer = () => {
+        const [settings] = usePersistedState('settings', { theme: 'light' })
 
-      useEffect(() => {
-        seenByEffect.push(settings)
-      }, [settings])
+        useEffect(() => {
+          seenByEffect.push(settings)
+        }, [settings])
 
-      return <span data-testid="theme">{settings.theme}</span>
-    }
+        return <span data-testid="theme">{settings.theme}</span>
+      }
 
-    render(<Consumer />, { reactStrictMode })
+      render(<Consumer />, { reactStrictMode })
 
-    expect(screen.getByTestId('theme')).toHaveTextContent('dark')
-    // StrictMode runs the effect a second time on purpose, for the same value.
-    // Checking the storage as it subscribes must not hand back a new object
-    // decoded from an unchanged entry, which would run the effect again.
-    expect(new Set(seenByEffect).size).toBe(1)
-  })
+      expect(screen.getByTestId('theme')).toHaveTextContent('dark')
+      // StrictMode runs the effect a second time on purpose, for the same value.
+      // Checking the storage as it subscribes must not hand back a new object
+      // decoded from an unchanged entry, which would run the effect again.
+      expect(new Set(seenByEffect).size).toBe(1)
+    },
+  )
 })

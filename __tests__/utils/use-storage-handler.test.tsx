@@ -103,18 +103,13 @@ describe('use-storage-handler', () => {
       const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
       const parse = jest.spyOn(JSON, 'parse')
 
-      try {
-        act(() => {
-          fire({ [storageKey]: change })
-        })
+      act(() => {
+        fire({ [storageKey]: change })
+      })
 
-        expect(applyValue).toHaveBeenCalledWith('initial', INITIAL_SOURCE)
-        expect(parse).not.toHaveBeenCalled()
-        expect(consoleError).not.toHaveBeenCalled()
-      } finally {
-        parse.mockRestore()
-        consoleError.mockRestore()
-      }
+      expect(applyValue).toHaveBeenCalledWith('initial', INITIAL_SOURCE)
+      expect(parse).not.toHaveBeenCalled()
+      expect(consoleError).not.toHaveBeenCalled()
     })
   })
 
@@ -139,10 +134,6 @@ describe('use-storage-handler', () => {
 
     beforeEach(() => {
       consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    })
-
-    afterEach(() => {
-      consoleError.mockRestore()
     })
 
     test('reports an entry that will not parse', () => {

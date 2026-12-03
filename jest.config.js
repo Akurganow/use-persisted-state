@@ -11,6 +11,11 @@ module.exports = {
   ],
   // Isolate storage mock call history without resetting their implementations.
   clearMocks: true,
+  // Restores every jest.spyOn before each case, so a silenced console needs no try/finally. Since Jest 30
+  // it leaves jest.fn mocks alone, which keeps the storage mocks' implementations in place.
+  restoreMocks: true,
   // Avoid duplicate discovery in agent worktrees and build output.
   roots: ['<rootDir>/__tests__'],
+  // Only *.test files are suites; __tests__/helpers holds shared fixtures.
+  testMatch: ['**/*.test.[jt]s?(x)'],
 }
