@@ -47,7 +47,7 @@ function shouldWaitForStorage<T>(record: AsyncKeyRecord<T>, newState: React.SetS
 }
 
 /**
- * What a set that waited gives `record` at its turn, with `entry` read then. Storage is the base only until
+ * The value a set that waited resolves to at its turn, with `entry` read then. Storage is the base only until
  * the record takes a value: an update queued ahead may have failed to write, or another writer's change may
  * be unapplied, so storage need not hold what the hook has. From then on an updater starts from the last
  * value the record took.
@@ -212,9 +212,9 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     target.waitingCount += 1
 
     const write = queueEntryWrite(entry => {
-      // Only an updater that starts from storage reads the entry. A plain value, or an updater on a value
-      // the record took, is used even when the entry cannot be read: the record takes it as below, and
-      // `getNewItem` then rejects, as on the route that applies at once.
+      // Only an updater that starts from storage needs the entry for its value. A plain value, or an updater
+      // on a value the record took, is used even when the entry cannot be read: the record takes it as below,
+      // and `getNewItem` then rejects, as on the route that applies at once.
       const newValue = resolveWaitingUpdate<T>(target, newState, entry)
 
       // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed

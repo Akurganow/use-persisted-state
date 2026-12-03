@@ -19,18 +19,18 @@ export interface PersistedValue<T> {
 }
 
 /**
- * The value `persisted` holds for `key`, or the one `getInitialValue` returns, which is called only when it
- * holds nothing. Key presence decides, so a persisted `null` is not mistaken for an absence. A getter rather
- * than the initial value itself, so a value the caller has already resolved is never called again.
+ * The value `persisted` holds for `key`, or the one `getInitialValue` returns when it holds nothing. Key
+ * presence decides, so a persisted `null` is not mistaken for an absence. A getter, so `resolveStoredUpdate`
+ * runs a lazy initializer only for an absent key, while `readPersistedValue` passes the value it resolved.
  */
-function resolveEntryValue<T>(persisted: PersistedEntry, key: string, getInitialValue: () => T): PersistedValue<T> {
-  if (hasOwnPersistedKey(persisted, key)) {
-    const value = persisted[key]
+function resolveEntryValue<T>(
+  persisted: PersistedEntry,
+  key: string,
+  getInitialValue: () => T,
+): { value: T; isStored: boolean } {
+  if (hasOwnPersistedKey(persisted, key)) return { value: persisted[key] as T, isStored: true }
 
-    return { value: value as T, source: { from: 'storage', serialized: JSON.stringify(value) } }
-  }
-
-  return { value: getInitialValue(), source: INITIAL_SOURCE }
+  return { value: getInitialValue(), isStored: false }
 }
 
 /** Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. */
@@ -46,11 +46,12 @@ export function readPersistedValue<T>(key: string, initialValue: T | (() => T), 
     initialPersist = {}
   }
 
-  // Resolved whether or not the key is stored, as released versions do at mount. Resolving it only for an
-  // absent key would change when a consumer's initializer runs at mount, which is a separate decision.
+  // A consumer's initializer runs at mount whether or not the key is stored. Resolving it only for an absent
+  // key would change that observable timing, which is a separate decision.
   const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
+  const { value, isStored } = resolveEntryValue<T>(initialPersist, key, () => resolvedInitialValue)
 
-  return resolveEntryValue<T>(initialPersist, key, () => resolvedInitialValue)
+  return { value, source: isStored ? { from: 'storage', serialized: JSON.stringify(value) } : INITIAL_SOURCE }
 }
 
 /** The value alone, for callers of the `lib/utils/get-persisted-value` path, which stays resolvable. */
