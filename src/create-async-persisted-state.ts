@@ -70,11 +70,14 @@ function resolveWaitingUpdate<T>(
   newState: React.SetStateAction<T>,
   entry: string | undefined,
 ): T {
-  if (!isFunction(newState)) return newState
-
-  if (record.hasTakenValue) return newState(record.latestValue)
+  if (!startsFromStorage(record, newState)) return isFunction(newState) ? newState(record.latestValue) : newState
 
   return resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)
+}
+
+/** Whether a set that waited needs the entry for its value: an updater while the record has taken nothing. */
+function startsFromStorage<T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean {
+  return isFunction(newState) && !record.hasTakenValue
 }
 
 /** Whether `entry` still holds what a storage report described for `key`. */
@@ -206,12 +209,24 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
   }
 
   // Reads the entry behind every write queued before it and replaces it with what `toNewItem` makes of it,
-  // before any write queued after it starts. `toNewItem` may make a record take a value. `onSettled` runs
-  // inside the operation once it has settled either way, including when the read or `toNewItem` fails and
-  // nothing is written. What it changes is then in place before anything queued behind the operation starts.
-  const queueEntryWrite = (toNewItem: (entry: string | undefined) => string, onSettled?: () => void): Promise<void> => {
+  // before any write queued after it starts. `atTurn` runs when the operation's turn comes, before the read,
+  // so what it does stands even if the read fails. `atTurn` or `toNewItem` may make a record take a value.
+  // `onSettled` runs inside the operation once it has settled either way, including when the read,
+  // `atTurn` or `toNewItem` fails and nothing is written. What it changes is then in place before anything
+  // queued behind the operation starts.
+  const queueEntryWrite = ({
+    atTurn,
+    toNewItem,
+    onSettled,
+  }: {
+    atTurn?: () => void
+    toNewItem: (entry: string | undefined) => string
+    onSettled?: () => void
+  }): Promise<void> => {
     const write = entryWrites.then(async () => {
       try {
+        atTurn?.()
+
         const persistedItem = await storage.get(safeStorageKey)
 
         await storage.set({ [safeStorageKey]: toNewItem(persistedItem[safeStorageKey]) })
@@ -227,7 +242,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
   }
 
   const commitEntry = <T>(key: string, newValue: T): Promise<void> =>
-    queueEntryWrite(entry => getNewItem<T>(key, entry, newValue))
+    queueEntryWrite({ toNewItem: entry => getNewItem<T>(key, entry, newValue) })
 
   // Starts on the initial value: an asynchronous read cannot supply the first render, so the visit's load
   // does.
@@ -272,9 +287,10 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 
   // Being queued, a write the updater makes to another key lands after this one.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
-    queueEntryWrite(entry =>
-      getNewItem<T>(record.key, entry, resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)),
-    )
+    queueEntryWrite({
+      toNewItem: entry =>
+        getNewItem<T>(record.key, entry, resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)),
+    })
 
   const persistWaiting = <T>(
     target: AsyncKeyRecord<T>,
@@ -286,38 +302,49 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 
     const setNumber = target.setsMade
 
-    return queueEntryWrite(
-      entry => {
-        // Only an updater that starts from storage needs the entry for its value. A plain value, or an updater
-        // on a value the record took, is used even when the entry cannot be read: the record takes it as below,
-        // and `getNewItem` then rejects, as on the route that applies at once.
-        const newValue = resolveWaitingUpdate<T>(target, newState, entry)
+    // Given once, at the turn: before the read when the value needs nothing from storage, after it otherwise.
+    let givenValue: { value: T } | undefined
 
-        // Marked only once the update has a value. An updater that throws, or an entry it cannot start from,
-        // leaves no value. A report that storage still holds must not yield to such an update.
-        target.lastValuedSetNumber = setNumber
+    const giveValue = (entry: string | undefined): T => {
+      const newValue = resolveWaitingUpdate<T>(target, newState, entry)
 
-        // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed
-        // again in between shows the value. By the state of the run:
-        // - open: the record takes the value and shows it;
-        // - ended (see `run`): it takes the value without showing it, since `<Activity>` can show the visit
-        //   again and a setter kept past unmount still acts on the record;
-        // - unset: it takes nothing, and the record's next storage read comes behind this write: its load
-        //   once its run opens, or an updater that waits because the record has taken nothing. A record React
-        //   discarded stays unset, so it takes nothing from a waiting set, a plain value queued behind an
-        //   updater included, and only a setter that escaped its render reaches it (see `findSetterTarget`).
-        const run = target.run
+      // Marked only once the update has a value. An updater that throws, or an entry it cannot start from,
+      // leaves no value. A report that storage still holds must not yield to such an update.
+      target.lastValuedSetNumber = setNumber
 
-        if (run) take(newValue, run.isActive)
+      // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed
+      // again in between shows the value. By the state of the run:
+      // - open: the record takes the value and shows it;
+      // - ended (see `run`): it takes the value without showing it, since `<Activity>` can show the visit
+      //   again and a setter kept past unmount still acts on the record;
+      // - unset: it takes nothing, and the record's next storage read comes behind this write: its load
+      //   once its run opens, or an updater that waits because the record has taken nothing. A record React
+      //   discarded stays unset, so it takes nothing from a waiting set, a plain value queued behind an
+      //   updater included, and only a setter that escaped its render reaches it (see `findSetterTarget`).
+      const run = target.run
 
-        return getNewItem<T>(target.key, entry, newValue)
+      if (run) take(newValue, run.isActive)
+
+      givenValue = { value: newValue }
+
+      return newValue
+    }
+
+    return queueEntryWrite({
+      // The route decides only when a value is shown, not whether. A plain value, or an updater on a value
+      // the record took, needs nothing from storage, so a read that fails cannot stop it, as on the route
+      // that applies at once; the write then rejects.
+      atTurn: () => {
+        if (!startsFromStorage(target, newState)) giveValue(undefined)
       },
-      () => {
+      // An updater that starts from storage runs only on the entry read, and not at all if the read fails.
+      toNewItem: entry => getNewItem<T>(target.key, entry, givenValue ? givenValue.value : giveValue(entry)),
+      onSettled: () => {
         // Inside the operation, so a report check reading behind it finds the count already dropped (see
         // `decideReport`).
         target.updatesWaiting -= 1
       },
-    )
+    })
   }
 
   const persistence = {

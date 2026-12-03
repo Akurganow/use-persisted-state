@@ -3777,7 +3777,10 @@ describe('a set that waits for storage on an entry that cannot be read', () => {
       await plainRejection
     })
 
-    expect(hook.result.current[0]).toBe(5)
+    // The updater's turn comes once the plain value's write fails. It needs nothing from storage, so it
+    // runs on 5 and is shown before its own read settles.
+    expect(secondUpdater).toHaveBeenCalledTimes(1)
+    expect(hook.result.current[0]).toBe(6)
 
     await act(async () => {
       releaseRead(turnRead)
@@ -4131,6 +4134,76 @@ describe('a waiting update whose read fails', () => {
     })
 
     expect(hook.result.current[0]).toBe(5)
+  })
+})
+
+describe('a set queued behind a waiting update whose read fails', () => {
+  test.each([
+    // Fails if a plain value is given only once the read settles: it would never be shown, unlike the same
+    // plain value set when nothing waits.
+    ['a plain value', 'queuedPlainFailedRead', 20, 20, 21],
+    // An updater on a value the record took needs nothing from storage either.
+    ['an updater on a value the record took', 'queuedUpdaterFailedRead', (previous: number) => previous * 2, 22, 23],
+  ])('shows %s at its turn and rejects', async (_, entryName, newState, shownAtTurn, shownAfterIncrement) => {
+    const { get, hook, pendingReadCount, releaseRead, releaseReads } = await mountWithHeldLoad(entryName)
+    const firstWrite = setUpdater(hook, previous => previous + 1)
+
+    await flushPendingWork()
+
+    // Held: the load, then the first update's read. The queued set's read comes next, and fails.
+    const firstUpdateRead = 1
+
+    expect(pendingReadCount()).toBe(2)
+
+    get.mockRejectedValueOnce(new Error('read failed'))
+
+    let queuedWrite: Promise<unknown> = Promise.resolve()
+
+    act(() => {
+      queuedWrite = Promise.resolve(hook.result.current[1](newState)).catch((err: unknown) => err)
+    })
+
+    await act(async () => {
+      releaseRead(firstUpdateRead)
+      await firstWrite
+      await queuedWrite
+    })
+
+    expect(await queuedWrite).toBeInstanceOf(Error)
+    expect(hook.result.current[0]).toBe(shownAtTurn)
+
+    // Nothing waits now, so the next increment starts from the value shown, as on the route that applies
+    // at once.
+    act(() => {
+      hook.result.current[1](previous => previous + 1)
+    })
+
+    expect(hook.result.current[0]).toBe(shownAfterIncrement)
+
+    await act(async () => {
+      releaseReads()
+    })
+  })
+
+  test('does not run an updater that needs the stored value', async () => {
+    // Guard: an updater set while the record has taken nothing starts from storage, so a failed read must
+    // leave it unrun.
+    const { get, hook, releaseReads } = await mountWithHeldLoad('storedBaseFailedRead')
+    const updater = jest.fn((previous: number) => previous + 1)
+
+    get.mockRejectedValueOnce(new Error('read failed'))
+
+    const rejection = setUpdater(hook, updater)
+
+    await flushPendingWork()
+
+    expect(await rejection).toBeInstanceOf(Error)
+    expect(updater).not.toHaveBeenCalled()
+    expect(hook.result.current[0]).toBe(0)
+
+    await act(async () => {
+      releaseReads()
+    })
   })
 })
 
