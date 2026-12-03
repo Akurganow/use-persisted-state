@@ -10,6 +10,7 @@ import React, {
   useLayoutEffect,
   useState,
 } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderHook, cleanup, act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncStorage, StorageChange, StorageChangeListener } from '../src/@types/storage'
 import type { UsePersistedState } from '../src/@types/hook'
@@ -2586,7 +2587,7 @@ describe('a report checked while a setter kept from an earlier visit writes the 
   })
 })
 
-describe('sets made before the visit a kept setter returned to has loaded', () => {
+describe('sets on a return visit, made around the update a kept setter has waiting', () => {
   const entryKey = 'persisted_state_hook:waitingSets'
 
   beforeEach(() => {
@@ -2766,7 +2767,7 @@ describe('sets made before the visit a kept setter returned to has loaded', () =
   })
 })
 
-describe('an update that waits for storage when its visit has ended', () => {
+describe('an update that waits for storage, for a visit that has ended or never ran', () => {
   const entryKey = 'persisted_state_hook:waitingVisit'
 
   beforeEach(() => {
@@ -2957,6 +2958,291 @@ describe('an update that waits for storage when its visit has ended', () => {
 
     expect(JSON.parse(stored[entryKey])).toEqual({ alpha: 5, beta: 7 })
     expect(screen.getByTestId('value')).toHaveTextContent('beta:7')
+  })
+})
+
+describe('an update that waits for storage while its visit is paused or run again', () => {
+  const entryKey = 'persisted_state_hook:pausedVisit'
+
+  beforeEach(() => {
+    cleanup()
+  })
+
+  // Mounts inside `<Activity>` with every read held and sets an updater, which waits; then lets only the
+  // load's read settle, so the hook shows 10 and the update's turn is still to come.
+  const startUnderActivity = async () => {
+    const fake = createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) }, 0, 'unreported')
+    const [usePausedState] = createAsyncPersistedState('pausedVisit', fake.asyncStorage)
+    let setter: UsePersistedState<number>[1] = async () => undefined
+    const Holder = () => {
+      const [count, setCount] = usePausedState<number>('a', 0)
+
+      setter = setCount
+
+      return <span data-testid="value">{count}</span>
+    }
+    const view = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <Holder />
+      </React.Activity>
+    )
+
+    fake.holdReads()
+
+    const { rerender } = render(view('visible'))
+
+    await flushPendingWork()
+
+    const writes: (Promise<void> | void)[] = []
+
+    act(() => {
+      writes.push(setter(previous => previous + 1))
+    })
+
+    await flushPendingWork()
+
+    const load = 0
+
+    // The load, then the update's turn in the write queue.
+    expect(fake.pendingReadCount()).toBe(2)
+
+    await act(async () => {
+      fake.releaseRead(load)
+    })
+
+    expect(screen.getByTestId('value')).toHaveTextContent('10')
+
+    // Hidden before the update's turn comes, which then lands while the hook is hidden.
+    act(() => {
+      rerender(view('hidden'))
+    })
+
+    await act(async () => {
+      fake.releaseReads()
+      await Promise.all(writes)
+    })
+
+    expect(JSON.parse(fake.stored[entryKey])).toEqual({ a: 11 })
+
+    return {
+      ...fake,
+      writes,
+      set: (newState: React.SetStateAction<number>) => setter(newState),
+      show: () => rerender(view('visible')),
+    }
+  }
+
+  test('keeps a value whose turn came while <Activity> hid the hook as the base of a set made while hidden', async () => {
+    // Fails if the turn, finding the visit's run ended, leaves the record as it was: the updater set while
+    // hidden would start from the 10 shown before, and store and show 11.
+    const { set, show, stored } = await startUnderActivity()
+
+    await act(async () => {
+      await set(previous => previous + 1)
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
+
+    act(() => {
+      show()
+    })
+
+    await flushPendingWork()
+
+    expect(screen.getByTestId('value')).toHaveTextContent('12')
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
+  })
+
+  test('keeps that value as the base of a set made after the hook is shown, before it loads again', async () => {
+    // Fails as above: the updater set before the reload settles would start from 10, and the reload would
+    // yield to it.
+    const { holdReads, releaseReads, set, show, stored, writes } = await startUnderActivity()
+
+    holdReads()
+
+    act(() => {
+      show()
+    })
+
+    await flushPendingWork()
+
+    act(() => {
+      writes.push(set(previous => previous + 1))
+    })
+
+    await act(async () => {
+      releaseReads()
+      await Promise.all(writes)
+    })
+    await flushPendingWork()
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
+    expect(screen.getByTestId('value')).toHaveTextContent('12')
+  })
+
+  test('shows a value whose turn comes after StrictMode has run the effects again', async () => {
+    // StrictMode ends the first run of the effects and opens a second on the same record. Fails if the
+    // visit's run is opened only once: the turn would find it ended and show nothing, and the second load
+    // would never apply either.
+    const { asyncStorage, holdReads, releaseReads, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      0,
+      'unreported',
+    )
+    const [useStrictPausedState] = createAsyncPersistedState('pausedVisit', asyncStorage)
+
+    holdReads()
+
+    const hook = renderHook(() => useStrictPausedState<number>('a', 0), { reactStrictMode: true })
+
+    await flushPendingWork()
+
+    let write: Promise<void> | void
+
+    act(() => {
+      write = hook.result.current[1](previous => previous + 1)
+    })
+
+    await act(async () => {
+      releaseReads()
+      await write
+    })
+    await flushPendingWork()
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 11 })
+    expect(hook.result.current[0]).toBe(11)
+  })
+})
+
+describe('an update whose turn comes before its visit has run its effects', () => {
+  const entryKey = 'persisted_state_hook:beforeRun'
+
+  test('is shown by the load the visit starts afterwards', async () => {
+    // `act` flushes passive effects before the write queue's promises settle, so this runs on React's own
+    // scheduler: the child's layout effect sets the updater in the mount commit, the queue settles in
+    // microtasks, and the passive effects run in a later task. The order is asserted, so the case cannot
+    // pass on another path.
+    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const wasActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
+    const { asyncStorage, set, stored } = createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) })
+    const [useBeforeRunState] = createAsyncPersistedState('beforeRun', asyncStorage)
+    const order: string[] = []
+    let hasSetFromChild = false
+    const Child = ({ setCount }: { setCount: UsePersistedState<number>[1] }) => {
+      useLayoutEffect(() => {
+        if (hasSetFromChild) return
+
+        hasSetFromChild = true
+        order.push('child layout effect')
+        void setCount(previous => previous + 1)
+      }, [setCount])
+
+      return null
+    }
+    const Holder = () => {
+      const [count, setCount] = useBeforeRunState<number>('a', 0)
+
+      useEffect(() => {
+        order.push(`holder passive effect, after ${set.mock.calls.length} write`)
+      }, [])
+
+      return (
+        <>
+          <span data-testid="beforeRun">{count}</span>
+          <Child setCount={setCount} />
+        </>
+      )
+    }
+    const container = document.createElement('div')
+    const root = createRoot(container)
+
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = false
+
+    try {
+      root.render(<Holder />)
+
+      for (let tick = 0; tick < 50 && container.textContent !== '11'; tick += 1) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      }
+
+      expect(order).toEqual(['child layout effect', 'holder passive effect, after 1 write'])
+      expect(container.textContent).toBe('11')
+      expect(JSON.parse(stored[entryKey])).toEqual({ a: 11 })
+    } finally {
+      root.unmount()
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = wasActEnvironment
+    }
+  })
+})
+
+describe('an updater set during a render React discards, for the key the hook shows', () => {
+  test('waits for storage and is shown at its turn, as the visit it acts on is running', async () => {
+    // The key does not change, so the setter acts on the committed visit, which has not loaded. Fails if
+    // the update, being set in a render React threw away, is never shown: the hook would show the 5 the load
+    // read while storage holds 6.
+    const entryKey = 'persisted_state_hook:discardedSameKey'
+    const { asyncStorage, holdReads, releaseReads, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ alpha: 5 }) },
+      0,
+      'unreported',
+    )
+    const [useDiscardedSameKeyState] = createAsyncPersistedState('discardedSameKey', asyncStorage)
+    const Suspender = createSuspender(new Promise<never>(() => undefined))
+    const writes: (Promise<void> | void)[] = []
+    let shouldSetWhileRendering = false
+    let suspendedRenders = 0
+    const Consumer = ({ tick }: { tick: number }) => {
+      const [count, setCount] = useDiscardedSameKeyState<number>('alpha', 0)
+
+      if (shouldSetWhileRendering && tick === 1) {
+        shouldSetWhileRendering = false
+        writes.push(setCount(previous => previous + 1))
+      }
+
+      return <span data-testid="value">{count}</span>
+    }
+    const CountedSuspender = () => {
+      suspendedRenders += 1
+
+      return <Suspender />
+    }
+    let setTick: (tick: number) => void = () => undefined
+    const Parent = () => {
+      const [tick, setTickState] = useState(0)
+
+      setTick = setTickState
+
+      return (
+        <Suspense fallback={<span data-testid="fallback" />}>
+          <Consumer tick={tick} />
+          {tick === 1 && <CountedSuspender />}
+        </Suspense>
+      )
+    }
+
+    holdReads()
+    render(<Parent />)
+
+    await flushPendingWork()
+
+    shouldSetWhileRendering = true
+
+    await act(async () => {
+      startTransition(() => setTick(1))
+    })
+
+    expect(suspendedRenders).toBeGreaterThan(0)
+    expect(writes).toHaveLength(1)
+    expect(screen.queryByTestId('fallback')).toBeNull()
+
+    await act(async () => {
+      releaseReads()
+      await Promise.all(writes)
+    })
+    await flushPendingWork()
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ alpha: 6 })
+    expect(screen.getByTestId('value')).toHaveTextContent('6')
   })
 })
 

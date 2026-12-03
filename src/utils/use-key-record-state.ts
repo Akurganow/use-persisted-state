@@ -34,13 +34,17 @@ type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 /** For a backend where a set can have to wait for storage instead of applying at once. */
 export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
   /** Whether `newState` for `target` waits for storage. */
-  waits: (target: R, newState: React.SetStateAction<ValueOf<R>>) => boolean
+  shouldWait: (target: R, newState: React.SetStateAction<ValueOf<R>>) => boolean
   /**
    * Writes `newState` for `target` behind every write queued before it, an updater resolved against what
-   * storage holds when its turn comes, and passes the result to `apply` before writing it, while the visit
-   * of `target` is still running.
+   * storage holds when its turn comes. Before writing, it passes the result to `apply`, which makes it the
+   * latest value of `target` and shows it only when `shouldShow` is true; the write is made either way.
    */
-  persist: (target: R, newState: React.SetStateAction<ValueOf<R>>, apply: (value: ValueOf<R>) => void) => P
+  persistWaiting: (
+    target: R,
+    newState: React.SetStateAction<ValueOf<R>>,
+    apply: (value: ValueOf<R>, shouldShow: boolean) => void,
+  ) => P
 }
 
 /**
@@ -185,7 +189,8 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
     if (isStateBehindKey) dispatch({ kind: 'key', record: visitRecord, value: visitRecord.latestValue })
   }, [visitRecord, isStateBehindKey])
 
-  const applyValue = useCallback(
+  // Makes `newValue` what later updaters of `target` start from, without showing it.
+  const takeValue = useCallback(
     (target: R, newValue: ValueOf<R>, source: ValueSource): void => {
       // The one place a record's value changes; the exported type keeps these fields read-only elsewhere.
       const changed: { latestValue: ValueOf<R>; valueSource: { current: ValueSource } } = target
@@ -193,10 +198,17 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
       changed.latestValue = newValue
       changed.valueSource.current = source
       persistence.onApply?.(target)
+    },
+    [persistence],
+  )
+
+  const applyValue = useCallback(
+    (target: R, newValue: ValueOf<R>, source: ValueSource): void => {
+      takeValue(target, newValue, source)
 
       dispatch({ kind: 'value', record: target, value: newValue })
     },
-    [persistence],
+    [takeValue],
   )
 
   const applyVisitValue = useCallback(
@@ -211,8 +223,11 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
       if (!target) return persistUncommitted(visitRecord, newState)
 
-      if (waitingUpdates?.waits(target, newState)) {
-        return waitingUpdates.persist(target, newState, resolved => applyValue(target, resolved, CALLER_SOURCE))
+      if (waitingUpdates?.shouldWait(target, newState)) {
+        return waitingUpdates.persistWaiting(target, newState, (resolved, shouldShow) => {
+          if (shouldShow) applyValue(target, resolved, CALLER_SOURCE)
+          else takeValue(target, resolved, CALLER_SOURCE)
+        })
       }
 
       // Applied before it is written, so a failing write keeps the optimistic value, as the README promises.
@@ -222,7 +237,7 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
       return persist(target, newValue)
     },
-    [visitRecord, applyValue, persistence],
+    [visitRecord, applyValue, takeValue, persistence],
   )
 
   return { visitRecord, value, applyVisitValue, setValue }
