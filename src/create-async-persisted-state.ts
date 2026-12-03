@@ -36,7 +36,10 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
  * value, it holds only its starting value, which need not be what the key stores, so an updater, from
  * whichever setter, has nothing to start from and waits; a plain value needs no base. While an earlier
  * update waits, until its write settles, every later set waits behind it, so the record takes values, and
- * storage holds them, in the order the setters were called.
+ * storage holds them, in the order the setters were called. For a record React discarded, which takes
+ * nothing from a set that waits, its first take can therefore only come from a plain value set while
+ * nothing waits; after that nothing from its setter waits, and its next updater starts from the last value
+ * it took.
  */
 function shouldWaitForStorage<T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean {
   return record.waitingCount > 0 || (record.takenCount === 0 && isFunction(newState))
@@ -205,8 +208,6 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       //   once its run opens, or an updater that waits because the record has taken nothing. A record React
       //   discarded stays unset, so it takes nothing from a waiting set, a plain value queued behind an
       //   updater included, and only a setter that escaped its render reaches it (see `findSetterTarget`).
-      //   Its first take can only come from a plain value set while nothing waits (see
-      //   `shouldWaitForStorage`); after that it takes every value like any record.
       const run = target.run
 
       if (run) take(newValue, run.isActive)
