@@ -1030,7 +1030,7 @@ describe('a key change before the new key has loaded', () => {
 
   test('shows the new key initial value from the first render with that key', async () => {
     const { asyncStorage, holdReads, releaseReads } = createFakeAsyncStorage(
-      { 'persisted_state_hook:firstRender': JSON.stringify({ a: 1 }) },
+      { 'persisted_state_hook:firstRender': JSON.stringify({ a: 1, b: 2 }) },
       0,
       'unreported',
     )
@@ -1062,6 +1062,8 @@ describe('a key change before the new key has loaded', () => {
     await act(async () => {
       releaseReads()
     })
+
+    expect(shown).toEqual(['a=0', 'a=1', 'b=0', 'b=2'])
   })
 })
 
