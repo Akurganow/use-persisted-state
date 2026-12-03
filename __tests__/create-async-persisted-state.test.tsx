@@ -1506,6 +1506,60 @@ describe('a hook hidden by Activity', () => {
 
     expect(screen.getByRole('status').textContent).toBe('while hidden')
   })
+
+  test('keeps a report of the value it holds over the load it starts when shown again', async () => {
+    // Fails if a report of the item the hook holds is skipped while its load is in flight: nothing newer
+    // than the load would be counted, and the load would show the X it read while storage holds Y.
+    const entryKey = 'persisted_state_hook:activityLoad'
+    const { asyncStorage, holdReads, pendingReadCount, releaseReads, stored, writeExternally } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ k: 'Y' }) },
+      0,
+      'unreported',
+    )
+    const [useActivityState] = createAsyncPersistedState('activityLoad', asyncStorage)
+    const Shown = () => {
+      const [value] = useActivityState('k', 'initial')
+
+      return <div role="status">{value}</div>
+    }
+    const tree = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <Shown />
+      </React.Activity>
+    )
+    const { rerender } = render(tree('visible'))
+
+    await act(async () => {})
+
+    expect(screen.getByRole('status', { hidden: true }).textContent).toBe('Y')
+
+    rerender(tree('hidden'))
+
+    await act(async () => {})
+
+    // Hidden, the hook has no subscription, so this change reaches nobody.
+    writeExternally({ [entryKey]: JSON.stringify({ k: 'X' }) })
+
+    holdReads()
+    rerender(tree('visible'))
+
+    await act(async () => {})
+
+    // The load of the visit shown again is held, having read X.
+    expect(pendingReadCount()).toBe(1)
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ k: 'Y' }) })
+    })
+
+    await act(async () => {
+      releaseReads()
+    })
+    await act(async () => {})
+
+    expect(screen.getByRole('status').textContent).toBe('Y')
+    expect(JSON.parse(stored[entryKey])).toEqual({ k: 'Y' })
+  })
 })
 
 describe('a hook shown again while its earlier load is still in flight', () => {
@@ -3967,8 +4021,8 @@ describe('a report checked around a waiting update that fails before it has a va
     expect(await firstWrite).toBeInstanceOf(Error)
     expect(hook.result.current[0]).toBe(11)
 
-    // The load settles first and yields to the first update, set after it began. Then the check's read and
-    // the failing update's read settle.
+    // Decided in this order: the failing update has no value, so the waiting count drops; the load yields
+    // to the first update, set after it began; the check then takes 12 without reading again.
     await act(async () => {
       releaseReads()
     })
@@ -4219,8 +4273,8 @@ describe('a report checked around a waiting update', () => {
     expect(await rejection).toBeInstanceOf(Error)
     expect(hook.result.current[0]).toBe(13)
 
-    // The load settles first, then the check's second read. Both yield to the update, as `persist` does for a
-    // set that applies at once.
+    // The load settles first, then the check's second read. Both yield to the update, as they would to a set
+    // `persist` applies at once.
     await act(async () => {
       releaseReads()
     })
@@ -4349,8 +4403,8 @@ describe('a load behind a set a child makes in its mount effect', () => {
 
 describe('report checks that settle out of order', () => {
   test('keep the newer report when the older check settles last', async () => {
-    // Fails if a check does not yield to a report taken after it began: the older check, settling last,
-    // would apply X over Y while storage holds Y.
+    // Fails if a check does not yield to a report whose check began after it began: the older check,
+    // settling last, would apply X over Y while storage holds Y.
     const entryKey = 'persisted_state_hook:outOfOrder'
     const { asyncStorage, holdReads, pendingReadCount, releaseRead, releaseReads, stored, writeExternally } =
       createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 'initial' }) }, 0, 'unreported')
@@ -4393,6 +4447,131 @@ describe('report checks that settle out of order', () => {
 
     expect(hook.result.current[0]).toBe('Y')
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 'Y' })
+  })
+
+  test('keep a report that repeats what the hook already took over an older check that settles last', async () => {
+    // Fails if a check that finds its report already applied drops it without counting it as taken: the
+    // older check of X would then find nothing newer and apply X over Y.
+    const entryKey = 'persisted_state_hook:repeatedReport'
+    const { asyncStorage, holdReads, pendingReadCount, releaseRead, releaseReads, stored, writeExternally } =
+      createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 'initial' }) }, 0, 'unreported')
+    const [useRepeatedState] = createAsyncPersistedState('repeatedReport', asyncStorage)
+    const hook = renderHook(() => useRepeatedState('a', 'none'))
+
+    await flushPendingWork()
+
+    holdReads()
+
+    for (const value of ['Y', 'X', 'Y']) {
+      act(() => {
+        writeExternally({ [entryKey]: JSON.stringify({ a: value }) })
+      })
+      await flushPendingWork()
+    }
+
+    // Held in this order: the first check of Y, the check of X, the second check of Y.
+    const firstCheckOfY = 0
+
+    expect(pendingReadCount()).toBe(3)
+
+    await act(async () => {
+      releaseRead(firstCheckOfY)
+    })
+
+    expect(hook.result.current[0]).toBe('Y')
+
+    // The list has shifted: the check of X, then the second check of Y, which finds Y already applied.
+    const checkOfX = 0
+    const secondCheckOfY = 1
+
+    await act(async () => {
+      releaseRead(secondCheckOfY)
+    })
+    await act(async () => {
+      releaseRead(checkOfX)
+    })
+    await act(async () => {
+      releaseReads()
+    })
+
+    expect(hook.result.current[0]).toBe('Y')
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 'Y' })
+  })
+
+  test('keep a report of the value the hook holds over an older check that settles last', async () => {
+    // Fails if a report of what the hook already holds is skipped while another check is in flight: no newer
+    // check would be taken, and the check of X would apply X over Y.
+    const entryKey = 'persisted_state_hook:heldReport'
+    const { asyncStorage, get, holdReads, pendingReadCount, releaseReads, stored, writeExternally } =
+      createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 'Y' }) }, 0, 'unreported')
+    const [useHeldState] = createAsyncPersistedState('heldReport', asyncStorage)
+    const hook = renderHook(() => useHeldState('a', 'none'))
+
+    await flushPendingWork()
+
+    expect(hook.result.current[0]).toBe('Y')
+
+    holdReads()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 'X' }) })
+    })
+    await flushPendingWork()
+
+    const readsBefore = get.mock.calls.length
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 'Y' }) })
+    })
+    await flushPendingWork()
+
+    const readsForReportOfY = get.mock.calls.length - readsBefore
+    const heldReads = pendingReadCount()
+
+    await act(async () => {
+      releaseReads()
+    })
+
+    expect(hook.result.current[0]).toBe('Y')
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 'Y' })
+
+    // The check of X was in flight, so the report of Y, which the hook holds, was checked against storage.
+    expect(readsForReportOfY).toBe(1)
+    expect(heldReads).toBe(2)
+  })
+
+  test('cost no read for a report of the value the hook holds while no check or load is in flight', async () => {
+    // Fails if such a report is checked against storage anyway, or if a settled check still counts as in
+    // flight: every write to the entry would cost each hook a read, with nothing older for it to overtake.
+    const entryKey = 'persisted_state_hook:heldReportNoCheck'
+    const { asyncStorage, get, writeExternally } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 'Y' }) },
+      0,
+      'unreported',
+    )
+    const [useHeldState] = createAsyncPersistedState('heldReportNoCheck', asyncStorage)
+    const hook = renderHook(() => useHeldState('a', 'none'))
+
+    await flushPendingWork()
+
+    // A change to the item is checked, and its check settles.
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 'Z' }) })
+    })
+    await flushPendingWork()
+
+    expect(hook.result.current[0]).toBe('Z')
+
+    const shown = hook.result.current[0]
+    const readsBefore = get.mock.calls.length
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 'Z', other: 1 }) })
+    })
+    await flushPendingWork()
+
+    expect(get.mock.calls.length - readsBefore).toBe(0)
+    expect(hook.result.current[0]).toBe(shown)
   })
 })
 

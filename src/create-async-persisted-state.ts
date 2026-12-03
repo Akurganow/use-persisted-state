@@ -21,8 +21,13 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
   // Whether the record has taken a value, shown or not; set by `onTake`, which the shared hook's `takeValue`
   // calls.
   hasTakenValue: boolean
+  // Updates that wait for storage and have not settled yet. A live count, only ever compared with 0.
+  updatesWaiting: number
+  // Report checks and loads begun and not yet settled: the reads `isSuperseded` judges. A live count, only
+  // ever compared with 0.
+  readsPending: number
   // The four numbers below only grow. Work in flight compares them with what it saw when it began (see
-  // `beginRead`), so starting new work never has to clear a mark that earlier work in the same commit raised.
+  // `readStartOf`), so starting new work never has to clear a mark that earlier work in the same commit raised.
   // Sets that act on this record (see `findSetterTarget`), each numbered by this count when it is made.
   setsMade: number
   // The number of the latest set that has a value. Sets get their values in the order they were made.
@@ -32,9 +37,7 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
   // Report checks begun for this record, each numbered by this count when it begins.
   reportChecksBegun: number
   // The number of the latest report check whose report the record took.
-  lastTakenReportNumber: number
-  // Updates that wait for storage and have not settled yet. A live count, only ever compared with 0.
-  updatesWaiting: number
+  lastTakenCheckNumber: number
   // Opened by the visit's run effect and ended by its cleanup: on unmount, on a key change, when
   // `<Activity>` hides the hook, and when StrictMode runs the effects again. Unset until that effect runs,
   // and for good on a visit React discards.
@@ -98,8 +101,31 @@ interface ReadStart {
   readonly reportChecksBegun: number
 }
 
-function beginRead<T>(record: AsyncKeyRecord<T>): ReadStart {
+/** Notes what `record` holds as a read begins, for `isSuperseded` to compare once the read settles. */
+function readStartOf<T>(record: AsyncKeyRecord<T>): ReadStart {
   return { run: record.run, setsMade: record.setsMade, reportChecksBegun: record.reportChecksBegun }
+}
+
+/** A report check: what the record held as it began, and its number. */
+interface ReportCheck {
+  readonly start: ReadStart
+  readonly checkNumber: number
+}
+
+function beginReportCheck<T>(record: AsyncKeyRecord<T>): ReportCheck {
+  const start = readStartOf(record)
+
+  record.reportChecksBegun += 1
+  record.readsPending += 1
+
+  return { start, checkNumber: record.reportChecksBegun }
+}
+
+/** Ends `check`; when its report is taken, every check begun before it yields (see `isSuperseded`). */
+function settleReportCheck<T>(record: AsyncKeyRecord<T>, check: ReportCheck, isTaken: boolean): void {
+  record.readsPending -= 1
+
+  if (isTaken) record.lastTakenCheckNumber = check.checkNumber
 }
 
 /**
@@ -118,13 +144,21 @@ function isSuperseded<T>(record: AsyncKeyRecord<T>, start: ReadStart): boolean {
   // at its turn. Either way the read sees what that set stored, or what storage held if its write failed.
   if (record.lastValuedSetNumber > start.setsMade) return true
 
-  // A report whose check began after the read began describes a later change: a backend reports changes in
-  // the order they happen. A check begun earlier can settle later, with an older report.
-  return record.lastTakenReportNumber > start.reportChecksBegun
+  // A report check begun after this read began issued its own read later. It took its report only after
+  // finding that report still in storage, so what it took is no older than what this read saw. A check
+  // begun earlier can settle later, with an older read.
+  return record.lastTakenCheckNumber > start.reportChecksBegun
 }
 
-/** What a report check does with the entry it read: apply the report, drop it, or read again. */
-type ReportDecision = 'apply' | 'drop' | 'recheck'
+/** Whether `source` is the stored item the record already holds. */
+function holdsStoredItem<T>(record: AsyncKeyRecord<T>, source: ValueSource): boolean {
+  const current = record.valueSource.current
+
+  return source.from === 'storage' && current.from === 'storage' && current.serialized === source.serialized
+}
+
+/** What a report check does with the entry it read: take the report, drop it, or read again. */
+type ReportDecision = 'take' | 'drop' | 'recheck'
 
 /**
  * What a report check that a visit began, and that has just read `entry`, does with the report. A report can
@@ -148,14 +182,9 @@ function decideReport<T>(
   // Storage has moved past this report; the change that moved it is reported in turn.
   if (!holdsReportedState(record.key, entry, source)) return 'drop'
 
-  const current = record.valueSource.current
-
-  // An earlier report may have applied this item already; decoding it again changes its identity.
-  if (source.from === 'storage' && current.from === 'storage' && current.serialized === source.serialized) {
-    return 'drop'
-  }
-
-  return 'apply'
+  // Taken even when the record already holds this item: storage confirmed it, so checks begun earlier
+  // must yield to it.
+  return 'take'
 }
 
 export default function createAsyncPersistedState<S extends AsyncStorage>(
@@ -214,8 +243,9 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       setsMade: 0,
       lastValuedSetNumber: 0,
       reportChecksBegun: 0,
-      lastTakenReportNumber: 0,
+      lastTakenCheckNumber: 0,
       updatesWaiting: 0,
+      readsPending: 0,
       run: undefined,
     }
   }
@@ -226,13 +256,12 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
    *   `lastValuedSetNumber` to the new count.
    * - `waitingUpdates.persistWaiting`: `setsMade` and `updatesWaiting` at call time. At the update's turn,
    *   once it has a value, `lastValuedSetNumber` to its number, and `hasTakenValue` if the record takes the
-   *   value (see `persistWaiting`). `updatesWaiting` drops back once the write settles. An update that fails
-   *   before it has a value moves neither `lastValuedSetNumber` nor `hasTakenValue`.
+   *   value (see `persistWaiting`). `updatesWaiting` drops back once its queued operation settles, written
+   *   or not. An update that fails before it has a value moves neither `lastValuedSetNumber` nor
+   *   `hasTakenValue`.
    * - `persistUncommitted`: none of them. No record this visit holds gets the value, so no load or report
    *   check of this visit has to yield to it.
-   * A load or a report check yields to a set made after it began that has a value, and to a report whose
-   * check began after it (see `isSuperseded`). A report check also reads again while an update set after it
-   * began still waits (see `decideReport`).
+   * What a load or a report check yields to: see `isSuperseded` and `decideReport`.
    */
   const persist = <T>(target: AsyncKeyRecord<T>, value: T): Promise<void> => {
     target.setsMade += 1
@@ -328,26 +357,34 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     // Applied only while storage still holds what the report describes; see `decideReport`.
     const applyReportedValue = useCallback(
       (reportedValue: T, source: ValueSource): void => {
-        // Taken once, before this check is numbered, and kept across its reads.
-        const start = beginRead(visitRecord)
+        // Every write rewrites the whole entry, so most reports leave this item as the record holds it. With no
+        // report check or load in flight there is nothing older for such a report to overtake, so it needs no
+        // read.
+        if (visitRecord.readsPending === 0 && holdsStoredItem(visitRecord, source)) return
 
-        visitRecord.reportChecksBegun += 1
-
-        const checkNumber = visitRecord.reportChecksBegun
+        const check = beginReportCheck(visitRecord)
 
         const checkReport = (): void => {
           readEntry().then(
             entry => {
-              const decision = decideReport(visitRecord, start, entry, source)
+              const decision = decideReport(visitRecord, check.start, entry, source)
 
               if (decision === 'recheck') {
                 checkReport()
-              } else if (decision === 'apply') {
-                visitRecord.lastTakenReportNumber = checkNumber
-                applyVisitValue(reportedValue, source)
+
+                return
               }
+
+              // Decoding an item the record already holds again would only change its identity.
+              const isNew = decision === 'take' && !holdsStoredItem(visitRecord, source)
+
+              settleReportCheck(visitRecord, check, decision === 'take')
+
+              if (isNew) applyVisitValue(reportedValue, source)
             },
             (err: unknown) => {
+              settleReportCheck(visitRecord, check, false)
+
               // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
               console.error("use-persisted-state: Can't read value from storage", err)
             },
@@ -373,25 +410,22 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     // Subscribed before the load: effects run in declaration order, and reading first would lose writes in
     // between. The `initialValue` passed now, not the record's: a removal resets the hook to what its
     // consumer passes at that time.
-    useStorageHandler<T>(
-      visitRecord.key,
-      safeStorageKey,
-      applyReportedValue,
-      storage,
-      initialValue,
-      visitRecord.valueSource,
-    )
+    // No `valueSource`: the handler would skip a report of the item the hook holds, and this hook decides
+    // that itself, since such a report can still have to overtake a check or load in flight.
+    useStorageHandler<T>(visitRecord.key, safeStorageKey, applyReportedValue, storage, initialValue)
 
     useEffect(() => {
-      const start = beginRead(visitRecord)
+      const start = readStartOf(visitRecord)
+
+      visitRecord.readsPending += 1
 
       const loadPersistedValue = async (): Promise<void> => {
         try {
           const entry = await readEntry()
 
           // Unlike a report check, the load never reads again. An update still waiting was set after the
-          // load began, so its value, if it gets one, is shown at its turn; if it fails, the load's value
-          // stands.
+          // load began, so its value, if it gets one, is shown at its turn. If it fails before it has a value,
+          // the load's value stands.
           if (isSuperseded(visitRecord, start)) return
 
           const persisted = readPersistedValue<T>(visitRecord.key, visitRecord.initialValue, entry)
@@ -400,6 +434,8 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
         } catch (err) {
           // Nothing awaits this load, so an unclaimed rejection would surface as an uncaught error.
           console.error("use-persisted-state: Can't read value from storage", err)
+        } finally {
+          visitRecord.readsPending -= 1
         }
       }
 
