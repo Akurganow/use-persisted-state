@@ -121,7 +121,8 @@ let lastRecordOrder = 0
 
 /**
  * The record a setter returned for `setterRecord` acts on, or `undefined` for a key other than the one the
- * hook has committed (one it has left, or is returning to), which it writes without showing.
+ * hook has committed (one it has left, or is returning to), which it writes without showing (see
+ * `persistUncommitted`).
  *
  * A record created after the committed one is the visit being committed, between its render and its commit
  * effect, as when a child's layout effect calls the setter in the commit that changes the key: the setter

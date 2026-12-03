@@ -38,8 +38,8 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
  * update waits, until its write settles, every later set waits behind it, so the record takes values, and
  * storage holds them, in the order the setters were called. A record React discarded takes nothing from a
  * set that waits (see `persistWaiting`), so its first take can only come from a plain value set while
- * nothing waits. After that nothing from its setter waits, and its next updater starts from the last value
- * it took, while its setter still acts on it (see `findSetterTarget`).
+ * nothing waits. While its setter still acts on it (see `findSetterTarget`), nothing from that setter waits
+ * after that, and its next updater starts from the last value it took.
  */
 function shouldWaitForStorage<T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean {
   return record.waitingCount > 0 || (record.takenCount === 0 && isFunction(newState))

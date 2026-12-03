@@ -127,14 +127,14 @@ listener registered.
     without an area still reach every adapter, as before. An event with no string key at all, such
     as a plain `new Event('storage')`, is ignored.
   - A key written again before the event arrived is not reported: the area holds a value for it.
-  - The adapters learn only from what they observe. A key this document writes, removes or clears
-    directly on `localStorage` or `sessionStorage`, bypassing the adapter, fires no event here, since
-    the browser fires `storage` only in other documents, so the change is not reported. After a
-    direct removal or clear, a later clear from another document still reports the key as removed,
-    though that clear removed nothing there. A hook on the key was still showing the value removed
-    behind its back, so the reset it gets is the one the direct removal never caused. The same
-    applies to a key another document removes while this adapter has no listeners, until something
-    reads that key through the adapter again.
+  - The adapters learn only from what they observe. The browser fires `storage` only in other
+    documents, so a key this document writes, removes or clears directly on `localStorage` or
+    `sessionStorage`, bypassing the adapter, fires no event here. The change is not reported. After a
+    direct removal or clear, until something reads that key through the adapter again, a later clear
+    from another document still reports the key as removed, though that clear removed nothing there.
+    A hook on the key was still showing the value removed behind its back, so the reset it gets is
+    the one the direct removal never caused. The same applies to a key another document removes
+    while this adapter has no listeners.
   - An adapter of your own over Web Storage has to translate a `null` key the same way; passing it
     through as a key named `"null"` leaves every hook showing values that are gone.
 - **Detection reads, and never writes.** The default export tells `Storage` and `AsyncStorage` apart
