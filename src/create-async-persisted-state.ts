@@ -22,6 +22,8 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
   // starting new work never has to clear a mark that something earlier in the same commit raised.
   appliedCount: number
   writeCount: number
+  // Updates queued to wait for storage that have not landed yet; while any waits, later sets wait too.
+  waitingCount: number
   // Opened by the visit's run effect and ended by its cleanup: on unmount, on a key change, when
   // `<Activity>` hides the hook, and when StrictMode runs the effects again.
   run: VisitRun | undefined
@@ -87,6 +89,14 @@ function isLoadStillCurrent<T>(
   return record.appliedCount === appliedBeforeLoad
 }
 
+/**
+ * Whether an update that waited for storage may still apply what it resolved. The run it was queued in, if
+ * the visit had one yet, must not have ended; its write lands either way.
+ */
+function isWaitingUpdateStillCurrent(run: VisitRun | undefined): boolean {
+  return run?.isActive ?? true
+}
+
 export default function createAsyncPersistedState<S extends AsyncStorage>(
   storageKey: string,
   storage: S,
@@ -106,7 +116,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
   }
 
   // Reads the entry behind every write queued before it and replaces it with what `toNewItem` makes of it,
-  // before any write queued after it starts.
+  // before any write queued after it starts. `toNewItem` may apply a value.
   const queueEntryWrite = (toNewItem: (entry: string | undefined) => string): Promise<void> => {
     const write = entryWrites.then(async () => {
       const persistedItem = await storage.get(safeStorageKey)
@@ -135,48 +145,67 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       valueSource: { current: INITIAL_SOURCE },
       appliedCount: 0,
       writeCount: 0,
+      waitingCount: 0,
       run: undefined,
     }
   }
 
-  // Counted on the record the write is for, which a report check of that record compares against.
+  /*
+   * What each route moves, on the record a setter acts on:
+   * - `persist`: the value applies at call time, which moves `appliedCount` (`onApply`); `writeCount` moves
+   *   at call time too.
+   * - `queuedUpdates.persist`: `writeCount` and `waitingCount` move at call time, `appliedCount` when the
+   *   value applies, at its turn in the queue, and `waitingCount` back once the write has landed or failed.
+   *   The value applies before `storage.set`, so what is shown follows the order setters were called in,
+   *   and a failing write keeps it, as everywhere else.
+   * - `persistUncommitted`: neither moves. No record this visit holds gets the value, so no load or report
+   *   check of this visit has to yield to it.
+   * A report check yields to a write counted after it started; a load yields to a value applied after it
+   * started.
+   */
   const persist = <T>(target: AsyncKeyRecord<T>, value: T): Promise<void> => {
     target.writeCount += 1
 
     return commitEntry<T>(target.key, value)
   }
 
-  // From the entry as it stands once the writes queued before it have landed. Being queued, a write the
-  // updater makes to another key lands after this one.
+  // Being queued, a write the updater makes to another key lands after this one.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
     queueEntryWrite(entry =>
       getNewItem<T>(record.key, entry, resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)),
     )
 
-  const persistUnresolved = <T>(
+  const persistWaiting = <T>(
     target: AsyncKeyRecord<T>,
     newState: React.SetStateAction<T>,
     apply: (value: T) => void,
   ): Promise<void> => {
-    target.writeCount += 1
+    const run = target.run
 
-    return queueEntryWrite(entry => {
+    target.writeCount += 1
+    target.waitingCount += 1
+
+    const write = queueEntryWrite(entry => {
       const newValue = resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
 
-      apply(newValue)
+      if (isWaitingUpdateStillCurrent(run)) apply(newValue)
 
       return getNewItem<T>(target.key, entry, newValue)
+    })
+
+    return write.finally(() => {
+      target.waitingCount -= 1
     })
   }
 
   const persistence = {
     persist,
     persistUncommitted,
-    persistUnresolved,
-    // A record has a value of its own once anything has been applied to it: a setter's, a report's or
-    // a load's value.
-    hasValue: (record: AsyncKeyRecord<unknown>): boolean => record.appliedCount > 0,
-    // Counted for every value applied, as both `hasValue` and the load rule need.
+    queuedUpdates: {
+      hasAppliedValue: (record: AsyncKeyRecord<unknown>): boolean => record.appliedCount > 0,
+      hasWaitingUpdate: (record: AsyncKeyRecord<unknown>): boolean => record.waitingCount > 0,
+      persist: persistWaiting,
+    },
     onApply: (record: AsyncKeyRecord<unknown>): void => {
       record.appliedCount += 1
     },

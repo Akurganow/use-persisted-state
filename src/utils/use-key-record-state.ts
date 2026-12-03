@@ -32,19 +32,31 @@ export interface KeyRecord<T> {
 
 type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 
-/** How a hook writes what its setters set. Each method returns what the setter returns. */
+/**
+ * For records that start without a value of their own: updates that wait for storage before they apply.
+ */
+export interface QueuedUpdates<R extends KeyRecord<unknown>, P> {
+  /** Whether a value has been applied to `record` since it was created. */
+  hasAppliedValue: (record: R) => boolean
+  /** Whether an update `persist` below queued for `record` has not applied yet. */
+  hasWaitingUpdate: (record: R) => boolean
+  /**
+   * Writes `newState` for `target` behind every write queued before it, resolved against what storage
+   * holds when its turn comes, and passes the result to `apply` before writing it.
+   */
+  persist: (target: R, newState: React.SetStateAction<ValueOf<R>>, apply: (value: ValueOf<R>) => void) => P
+}
+
+/**
+ * How a hook writes what its setters set. Each method returns what the setter returns. The object must keep
+ * its identity for as long as the hook is mounted; both hooks create one per factory.
+ */
 export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   /** Writes `value`, already applied to `target`. */
   persist: (target: R, value: ValueOf<R>) => P
   /** Writes an update for the key of `record`, which the hook has not committed, without showing it. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
-  /** For records that start without a value: whether `record` has had one applied yet. */
-  hasValue?: (record: R) => boolean
-  /**
-   * For records that start without a value: writes an updater for `target`, which has none yet, from what
-   * storage holds, passing the result to `apply` before it is written.
-   */
-  persistUnresolved?: (target: R, newState: React.SetStateAction<ValueOf<R>>, apply: (value: ValueOf<R>) => void) => P
+  queuedUpdates?: QueuedUpdates<R, P>
   /** Sees every record the hook applies a value to, right after the change. */
   onApply?: (record: R) => void
 }
@@ -56,7 +68,7 @@ export interface KeyRecordState<R extends KeyRecord<unknown>, P> {
   value: ValueOf<R>
   /** Applies a value to this visit's record. */
   applyVisitValue: (newValue: ValueOf<R>, source: ValueSource) => void
-  /** The setter for this visit, which acts for its key whenever it is called; see `findSetterTarget`. */
+  /** The setter for this visit: it writes its own key whenever it is called, and never shows another key. */
   setValue: (newState: React.SetStateAction<ValueOf<R>>) => P
 }
 
@@ -128,7 +140,7 @@ function findSetterTarget<R extends KeyRecord<unknown>>(setterRecord: R, committ
 /**
  * Follows `key` with one record per visit and commits a key change as an ordinary update, so a render React
  * discards changes nothing the hook shows. `createRecord` runs once per key visit, with the arguments of
- * the render that starts it. `persistence` may change between renders; a setter uses the latest one.
+ * the render that starts it. `persistence` must keep its identity.
  */
 export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
   key: string,
@@ -163,12 +175,6 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
   // the hook's own in that commit, or for the whole layout phase where the effect is passive (#991).
   const committedRecord = useRef(visitRecord)
 
-  const latestPersistence = useRef(persistence)
-
-  useIsomorphicLayoutEffect(() => {
-    latestPersistence.current = persistence
-  })
-
   // The key change is committed here, as an ordinary update, rather than set while rendering: React
   // keeps an update made during render only while nothing of lower priority is pending, and replays
   // later updates on a state that predates it. It is dispatched only while the state is behind the key, so
@@ -183,16 +189,19 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
     if (isStateBehindKey) dispatch({ kind: 'key', record: visitRecord, value: visitRecord.latestValue })
   }, [visitRecord, isStateBehindKey])
 
-  const applyValue = useCallback((target: R, newValue: ValueOf<R>, source: ValueSource): void => {
-    // The one place a record's value changes; the exported type keeps these fields read-only elsewhere.
-    const changed: { latestValue: ValueOf<R>; valueSource: { current: ValueSource } } = target
+  const applyValue = useCallback(
+    (target: R, newValue: ValueOf<R>, source: ValueSource): void => {
+      // The one place a record's value changes; the exported type keeps these fields read-only elsewhere.
+      const changed: { latestValue: ValueOf<R>; valueSource: { current: ValueSource } } = target
 
-    changed.latestValue = newValue
-    changed.valueSource.current = source
-    latestPersistence.current.onApply?.(target)
+      changed.latestValue = newValue
+      changed.valueSource.current = source
+      persistence.onApply?.(target)
 
-    dispatch({ kind: 'value', record: target, value: newValue })
-  }, [])
+      dispatch({ kind: 'value', record: target, value: newValue })
+    },
+    [persistence],
+  )
 
   const applyVisitValue = useCallback(
     (newValue: ValueOf<R>, source: ValueSource): void => applyValue(visitRecord, newValue, source),
@@ -201,15 +210,21 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
   const setValue = useCallback(
     (newState: React.SetStateAction<ValueOf<R>>): P => {
-      const { persist, persistUncommitted, hasValue, persistUnresolved } = latestPersistence.current
+      const { persist, persistUncommitted, queuedUpdates } = persistence
       const target = findSetterTarget(visitRecord, committedRecord.current)
 
       if (!target) return persistUncommitted(visitRecord, newState)
 
-      // A setter kept from another visit has no value of this visit to start from until one is applied;
-      // what storage holds is the base it had one render earlier, while it still took the path above.
-      if (target !== visitRecord && isFunction(newState) && hasValue && persistUnresolved && !hasValue(target)) {
-        return persistUnresolved(target, newState, resolved => applyValue(target, resolved, CALLER_SOURCE))
+      if (queuedUpdates) {
+        // Before the record has a value applied, it holds only its starting value, which is not what the
+        // key stores, so an updater, from whichever setter, waits for storage; a plain value needs no base.
+        // While such an update waits, every later set for the record waits behind it, so values apply in
+        // the order the setters were called.
+        const isBeforeApply = !queuedUpdates.hasAppliedValue(target)
+
+        if ((isBeforeApply && isFunction(newState)) || queuedUpdates.hasWaitingUpdate(target)) {
+          return queuedUpdates.persist(target, newState, resolved => applyValue(target, resolved, CALLER_SOURCE))
+        }
       }
 
       // Applied before it is written, so a failing write keeps the optimistic value, as the README promises.
@@ -219,7 +234,7 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
       return persist(target, newValue)
     },
-    [visitRecord, applyValue],
+    [visitRecord, applyValue, persistence],
   )
 
   return { visitRecord, value, applyVisitValue, setValue }
