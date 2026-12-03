@@ -2461,6 +2461,33 @@ describe('a setter kept while the key changes and changes back', () => {
     expect(stored[entryKey]).toBe('not json')
   })
 
+  test('rejects for an entry it cannot read when given a plain value, leaving the entry', async () => {
+    const { hook, stored } = mountRoundTripHook({ [entryKey]: JSON.stringify({ a: 1 }) })
+
+    await flushPendingWork()
+
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+
+    await flushPendingWork()
+
+    // A plain value needs no base, so the entry is first parsed by the write itself; that write must still
+    // reject rather than replace the entry it cannot read.
+    stored[entryKey] = 'not json'
+
+    let rejection: unknown
+
+    await act(async () => {
+      await Promise.resolve(keptSetter(5)).catch((err: unknown) => {
+        rejection = err
+      })
+    })
+
+    expect(rejection).toBeInstanceOf(Error)
+    expect(stored[entryKey]).toBe('not json')
+  })
+
   test('lands after the writes queued before it, so neither loses the other', async () => {
     const { hook, stored } = mountRoundTripHook({ [entryKey]: JSON.stringify({ a: 10 }) })
 
@@ -3484,7 +3511,8 @@ describe('an updater set during a render React discards, for the key the hook sh
 describe('an updater queued behind one that waits for storage', () => {
   test('starts from the value the earlier one took, though its write failed', async () => {
     // Fails if the queued updater starts from storage at its turn: the failed write left 10 there, so it
-    // would store and show 11 again instead of 12.
+    // would store and show 11 again instead of 12. The `1` holds the mount's load, so the record has taken
+    // nothing and both updaters wait.
     const entryKey = 'persisted_state_hook:queuedUpdater'
     const { asyncStorage, releaseReads, set, stored } = createFakeAsyncStorage(
       { [entryKey]: JSON.stringify({ a: 10 }) },
@@ -3515,6 +3543,7 @@ describe('an updater queued behind one that waits for storage', () => {
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
     expect(hook.result.current[0]).toBe(12)
 
+    // The held load yields to the values taken after it started.
     await act(async () => {
       releaseReads()
     })
@@ -3661,6 +3690,60 @@ describe('a set that waits for storage on an entry that cannot be read', () => {
     expect(await plainRejection).toBeInstanceOf(Error)
     expect(stored[entryKey]).toBe('not json')
   })
+
+  test('runs an updater queued behind a plain value on that value, then rejects, leaving the entry', async () => {
+    // Fails if the updater starts from storage once a value is taken: it would reject reading the entry
+    // without running, and the hook would keep showing 5. The load stays held until the end, so the plain
+    // value is the only value the record has taken when the updater's turn comes.
+    const { hook, pendingReadCount, releaseRead, releaseReads, stored, updaterRejection } =
+      await mountWithWaitingUpdater()
+    const secondUpdater = jest.fn((previous: number) => previous + 1)
+    let plainRejection: Promise<unknown> = Promise.resolve()
+    let secondRejection: Promise<unknown> = Promise.resolve()
+
+    act(() => {
+      plainRejection = Promise.resolve(hook.result.current[1](5)).catch((err: unknown) => err)
+      secondRejection = Promise.resolve(hook.result.current[1](secondUpdater)).catch((err: unknown) => err)
+    })
+
+    await flushPendingWork()
+
+    // Held: the load, then the read of whichever set's turn it is; each set reads only once the one ahead
+    // of it has settled, so that read is always next to the load.
+    const turnRead = 1
+
+    expect(pendingReadCount()).toBe(2)
+
+    await act(async () => {
+      releaseRead(turnRead)
+      await updaterRejection
+    })
+    await act(async () => {
+      releaseRead(turnRead)
+      await plainRejection
+    })
+
+    expect(hook.result.current[0]).toBe(5)
+
+    await act(async () => {
+      releaseRead(turnRead)
+      await secondRejection
+    })
+
+    expect(await updaterRejection).toBeInstanceOf(Error)
+    expect(await plainRejection).toBeInstanceOf(Error)
+    expect(await secondRejection).toBeInstanceOf(Error)
+    expect(secondUpdater).toHaveBeenCalledTimes(1)
+    expect(hook.result.current[0]).toBe(6)
+
+    // The held load yields to the values taken after it started.
+    await act(async () => {
+      releaseReads()
+    })
+
+    expect(hook.result.current[0]).toBe(6)
+    expect(stored[entryKey]).toBe('not json')
+  })
 })
 
 describe('a report checked while a setter kept from an earlier visit waits for storage', () => {
@@ -3700,21 +3783,25 @@ describe('a report checked while a setter kept from an earlier visit waits for s
     await flushPendingWork()
 
     // Held in this order: the return visit's load, the report check, the kept setter's read.
+    const reportCheck = 1
+
     expect(pendingReadCount()).toBe(3)
 
     // Settled while the kept setter's read is still held, so its write has not landed: only a write counted
-    // when the setter was called makes the check yield.
+    // when the setter was called makes the check yield, and the return visit still shows its initial value.
     await act(async () => {
-      releaseRead(1)
+      releaseRead(reportCheck)
     })
 
-    expect(hook.result.current[0]).not.toBe(12)
+    expect(hook.result.current[0]).toBe(0)
 
-    // Now the load, then the kept setter's read.
+    // The list has shifted: the load, then the kept setter's read.
+    const keptSetterRead = 1
+
     expect(pendingReadCount()).toBe(2)
 
     await act(async () => {
-      releaseRead(1)
+      releaseRead(keptSetterRead)
       await write
     })
     await act(async () => {

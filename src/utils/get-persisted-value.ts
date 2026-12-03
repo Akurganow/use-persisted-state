@@ -18,6 +18,21 @@ export interface PersistedValue<T> {
   source: ValueSource
 }
 
+/**
+ * The value `persisted` holds for `key`, or the one `getInitialValue` returns, which is called only when it
+ * holds nothing. Key presence decides, so a persisted `null` is not mistaken for an absence. A getter rather
+ * than the initial value itself, so a value the caller has already resolved is never called again.
+ */
+function resolveEntryValue<T>(persisted: PersistedEntry, key: string, getInitialValue: () => T): PersistedValue<T> {
+  if (hasOwnPersistedKey(persisted, key)) {
+    const value = persisted[key]
+
+    return { value: value as T, source: { from: 'storage', serialized: JSON.stringify(value) } }
+  }
+
+  return { value: getInitialValue(), source: INITIAL_SOURCE }
+}
+
 /** Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. */
 export function readPersistedValue<T>(key: string, initialValue: T | (() => T), persist?: string): PersistedValue<T> {
   let initialPersist: PersistedEntry
@@ -31,15 +46,11 @@ export function readPersistedValue<T>(key: string, initialValue: T | (() => T), 
     initialPersist = {}
   }
 
+  // Resolved whether or not the key is stored, as released versions do at mount. Resolving it only for an
+  // absent key would change when a consumer's initializer runs at mount, which is a separate decision.
   const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
 
-  if (hasOwnPersistedKey(initialPersist, key)) {
-    const value = initialPersist[key]
-
-    return { value: value as T, source: { from: 'storage', serialized: JSON.stringify(value) } }
-  }
-
-  return { value: resolvedInitialValue, source: INITIAL_SOURCE }
+  return resolveEntryValue<T>(initialPersist, key, () => resolvedInitialValue)
 }
 
 /** The value alone, for callers of the `lib/utils/get-persisted-value` path, which stays resolvable. */
@@ -48,9 +59,9 @@ export default function getPersistedValue<T>(key: string, initialValue: T | (() 
 }
 
 /**
- * What an update gives `key` when no value in memory can serve as its base: an updater starts from what
- * `entry` holds for the key, or from `initialValue` when it holds nothing. `initialValue` is resolved only
- * then, so a lazy initializer does not run for a key that is stored.
+ * What an update gives `key` when no value in memory can serve as its base: a plain value as it is, an
+ * updater started from what `entry` holds for the key, or from `initialValue` when it holds nothing.
+ * `initialValue` is resolved only then, so a lazy initializer does not run for a key that is stored.
  */
 export function resolveStoredUpdate<T>(
   key: string,
@@ -58,14 +69,12 @@ export function resolveStoredUpdate<T>(
   newState: React.SetStateAction<T>,
   entry: string | undefined,
 ): T {
-  // Not read through `readPersistedValue`: it treats an entry it cannot read as empty, as a mount must, and
-  // the updater would then run on the fallback before the write fails. A plain value is parsed for the same
-  // reason, so it fails as an updater does.
-  const persisted = parsePersistedEntry(entry)
-
   if (!isFunction(newState)) return newState
 
-  if (hasOwnPersistedKey(persisted, key)) return newState(persisted[key] as T)
+  // Not read through `readPersistedValue`: it treats an entry it cannot read as empty, as a mount must, and
+  // the updater would then run on the fallback before the write fails.
+  const persisted = parsePersistedEntry(entry)
+  const resolveInitialValue = (): T => (isFunction(initialValue) ? initialValue() : initialValue)
 
-  return newState(isFunction(initialValue) ? initialValue() : initialValue)
+  return newState(resolveEntryValue<T>(persisted, key, resolveInitialValue).value)
 }

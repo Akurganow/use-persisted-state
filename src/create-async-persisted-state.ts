@@ -36,14 +36,32 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
  * value, it holds only its starting value, which need not be what the key stores, so an updater, from
  * whichever setter, has nothing to start from and waits; a plain value needs no base. While an earlier
  * update waits, until its write settles, every later set waits behind it, so the record takes values, and
- * storage holds them, in the order the setters were called. At its turn, an updater that waited starts from
- * storage only if the record has still taken nothing (see `persistWaiting`). A record React discarded takes
- * nothing from a set that waits, so its first take can only come from a plain value set while nothing
- * waits. While its setter still acts on it (see `findSetterTarget`), nothing from that setter waits
- * after that, and its next updater starts from the last value it took.
+ * storage holds them, in the order the setters were called; see `resolveWaitingUpdate` for what one starts
+ * from at its turn. A record React discarded takes nothing from a set that waits, so its first take can only
+ * come from a plain value set while nothing waits. While its setter still acts on it (see
+ * `findSetterTarget`), nothing from that setter waits after that, and its next updater starts from the last
+ * value it took.
  */
 function shouldWaitForStorage<T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean {
   return record.waitingCount > 0 || (record.takenCount === 0 && isFunction(newState))
+}
+
+/**
+ * What a set that waited gives `record` at its turn, with `entry` read then. Storage is the base only until
+ * the record takes a value: an update queued ahead may have failed to write, or another writer's change may
+ * be unapplied, so storage need not hold what the hook has. From then on an updater starts from the last
+ * value the record took.
+ */
+function resolveWaitingUpdate<T>(
+  record: AsyncKeyRecord<T>,
+  newState: React.SetStateAction<T>,
+  entry: string | undefined,
+): T {
+  if (!isFunction(newState)) return newState
+
+  if (record.takenCount > 0) return newState(record.latestValue)
+
+  return resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)
 }
 
 /** Whether `entry` still holds what a storage report described for `key`. */
@@ -194,16 +212,10 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     target.waitingCount += 1
 
     const write = queueEntryWrite(entry => {
-      // An updater starts from storage only if the record has still taken nothing by its turn. Otherwise it
-      // starts from the last value taken, as on the route that applies at once: an update queued ahead of it
-      // may have failed to write, or another writer's change may not have been applied yet, so storage need
-      // not hold that value. A plain value is used even when the entry cannot be read, and `getNewItem` then
-      // rejects, as on the route that applies at once.
-      let newValue: T
-
-      if (!isFunction(newState)) newValue = newState
-      else if (target.takenCount > 0) newValue = newState(target.latestValue)
-      else newValue = resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
+      // Only an updater that starts from storage reads the entry. A plain value, or an updater on a value
+      // the record took, is used even when the entry cannot be read: the record takes it as below, and
+      // `getNewItem` then rejects, as on the route that applies at once.
+      const newValue = resolveWaitingUpdate<T>(target, newState, entry)
 
       // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed
       // again in between shows the value. By the state of the run:

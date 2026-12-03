@@ -1354,6 +1354,38 @@ describe('a setter kept while the key changes and changes back', () => {
     expect(stored[entryKey]).toBe('{not json')
   })
 
+  test('throws for an entry it cannot read when given a plain value, logging nothing and leaving it', () => {
+    // A plain value needs no base, so the entry is first parsed by the write itself; that write must still
+    // fail rather than replace the entry it cannot read.
+    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 2 }) })
+    const [useRoundTripState] = createPersistedState('roundTrip', fakeStorage)
+    const hook = renderHook(({ itemKey }) => useRoundTripState<number>(itemKey, 0), {
+      initialProps: { itemKey: 'a' },
+    })
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+
+    stored[entryKey] = '{not json'
+
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    let thrown: unknown
+
+    try {
+      act(() => {
+        keptSetter(5)
+      })
+    } catch (err) {
+      thrown = err
+    } finally {
+      consoleError.mockRestore()
+    }
+
+    expect(thrown).toBeInstanceOf(SyntaxError)
+    expect(consoleError).not.toHaveBeenCalled()
+    expect(stored[entryKey]).toBe('{not json')
+  })
+
   test('falls back to its own initial value once storage no longer holds its key', () => {
     // The value this setter last applied belongs to a visit the hook has left; storage, which no longer
     // holds `a`, is the truth, so the updater starts from the initial value given with `a`, not from 5.
@@ -1432,8 +1464,12 @@ describe('a lazy initial value of a key the hook has left', () => {
     expect(JSON.parse(stored[entryKey])).toEqual({ a: expected })
   })
 
-  test('runs for an updater when the key holds nothing', () => {
-    const { fakeStorage, stored } = createFakeSyncStorage()
+  test.each([
+    ['no entry', undefined, { a: 2 }],
+    ['an entry without the key', { z: 1 }, { z: 1, a: 2 }],
+  ])('runs for an updater when the key holds nothing (%s)', (_, entry, expected) => {
+    const entryKey = 'persisted_state_hook:leftLazyEmpty'
+    const { fakeStorage, stored } = createFakeSyncStorage(entry ? { [entryKey]: JSON.stringify(entry) } : {})
     const [useLeftLazyState] = createPersistedState('leftLazyEmpty', fakeStorage)
     const initializeA = jest.fn(() => 1)
     const hook = renderHook(({ itemKey }) => useLeftLazyState<number>(itemKey, initialValueFor(itemKey, initializeA)), {
@@ -1449,7 +1485,7 @@ describe('a lazy initial value of a key the hook has left', () => {
     })
 
     expect(initializeA).toHaveBeenCalledTimes(1)
-    expect(JSON.parse(stored['persisted_state_hook:leftLazyEmpty'])).toEqual({ a: 2 })
+    expect(JSON.parse(stored[entryKey])).toEqual(expected)
   })
 })
 
