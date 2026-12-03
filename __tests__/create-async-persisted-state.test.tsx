@@ -2688,6 +2688,9 @@ describe('an update that waits for storage, for a visit that has ended or never 
 
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 11 })
 
+    // Unreported, so only a setter that reads storage would see it.
+    stored[entryKey] = JSON.stringify({ a: 30 })
+
     await act(async () => {
       await keptSetter(previous => previous + 1)
     })
