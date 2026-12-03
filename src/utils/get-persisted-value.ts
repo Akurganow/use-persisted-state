@@ -1,4 +1,6 @@
+import type React from 'react'
 import { isFunction } from '@plq/is'
+import getNewValue from './get-new-value'
 import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
 
 /**
@@ -44,4 +46,21 @@ export function readPersistedValue<T>(key: string, initialValue: T | (() => T), 
 /** The value alone, for callers of the `lib/utils/get-persisted-value` path, which stays resolvable. */
 export default function getPersistedValue<T>(key: string, initialValue: T | (() => T), persist?: string): T {
   return readPersistedValue<T>(key, initialValue, persist).value
+}
+
+/**
+ * What an update gives `key` when no value in memory can serve as its base: an updater starts from what
+ * `entry` holds for the key, or from `initialValue` when it holds nothing.
+ */
+export function resolveStoredUpdate<T>(
+  key: string,
+  initialValue: T | (() => T),
+  newState: React.SetStateAction<T>,
+  entry: string | undefined,
+): T {
+  // Parsed first: `readPersistedValue` treats an entry it cannot read as empty, as a mount must, logs it,
+  // and the updater would then run on the fallback before the write fails.
+  parsePersistedEntry(entry)
+
+  return getNewValue<T>(newState, readPersistedValue<T>(key, initialValue, entry).value)
 }

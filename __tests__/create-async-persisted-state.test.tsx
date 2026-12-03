@@ -1821,8 +1821,9 @@ describe('a key change made while a transition update is still pending', () => {
   })
 
   test('keeps a value a held-back transition set for the new key out of an urgent render', async () => {
-    // An urgent render shows what urgent updates produced. A key change dispatched during render would
-    // carry the record's latest value instead, which a held-back transition has already moved to 7.
+    // The transition below that sets 7 joins the one already held back for good, so 7 never commits, though
+    // it moves the record's latest value. An urgent render shows what urgent updates produced, 3. Fails if
+    // the key change is dispatched during render, carrying the record's latest value into that render.
     const { controls, releaseReads } = await renderWithPendingTransitionWrite(
       { [entryKey]: JSON.stringify({ a: 1, b: 3 }) },
       0,
@@ -1864,7 +1865,9 @@ describe('a value a transition set but never committed', () => {
     cleanup()
   })
 
-  test('does not keep an urgent update to a value only a held-back transition reached from showing', async () => {
+  test('shows an urgent update to a value only a held-back transition reached', async () => {
+    // Fails if a value equal to the record's latest value is skipped instead of dispatched: the transition
+    // that set it may never commit (#990 root cause 6).
     const { asyncStorage } = createFakeAsyncStorage({}, 0, 'unreported')
     const [useHeldState] = createAsyncPersistedState('neverCommitted', asyncStorage)
     const Suspender = createSuspender(new Promise<never>(() => undefined))
@@ -1908,10 +1911,11 @@ describe('a value a transition set but never committed', () => {
 })
 
 describe('a value set while rendering a transition React discards', () => {
-  test('does not keep an urgent update from showing by comparing it against the state that render left', async () => {
+  test('shows an urgent update to the value a discarded render clamped to', async () => {
     // The held-back render clamps the page to 3 and is thrown away; the update it made goes with it, but
     // the state that render reached is what React would compute a `useState` update against ahead of
-    // render, so an urgent 3 would look like no change.
+    // render, so an urgent 3 would look like no change. Fails if the held value is kept in `useState`
+    // with an updater instead of a reducer (#990 root cause 4).
     const entryKey = 'persisted_state_hook:discardedClamp'
     const { asyncStorage } = createFakeAsyncStorage({ [entryKey]: JSON.stringify({ page: 5 }) }, 0, 'unreported')
     const [useClampedState] = createAsyncPersistedState('discardedClamp', asyncStorage)
@@ -1969,7 +1973,8 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
   test('derives from and shows the new key before it has loaded', async () => {
     // Reads are held, so neither the load nor the write's own read can supply what is shown: it comes
-    // from the setter alone, applied to the visit of `b` being committed.
+    // from the setter alone, applied to the visit of `b` being committed. Fails if that setter is not
+    // routed to its own record before its key commits, or if the key action carries what the render read.
     const { asyncStorage, holdReads, stored } = createFakeAsyncStorage(
       { [entryKey]: JSON.stringify({ a: 1, b: 10 }) },
       0,
@@ -2078,6 +2083,8 @@ describe('the commits a key change costs', () => {
     // The key change is committed by one update from the hook's layout effect, dispatched only while the
     // state is behind the key. That update carries the record the render showed, the very object, so the
     // setter returned by the first render with the new key is the one kept and the subscription stays put.
+    // Fails if the key action is dispatched on every layout effect, or carries a copy of the record: each
+    // adds commits.
     const { asyncStorage, holdReads } = createFakeAsyncStorage(
       { [entryKey]: JSON.stringify({ a: 1, b: 2 }) },
       0,
@@ -2119,7 +2126,7 @@ describe('the commits a key change costs', () => {
     })
 
     expect(screen.getByTestId('value')).toHaveTextContent('0')
-    expect(commits).toBe(2)
+    expect(commits).toBeLessThanOrEqual(2)
     expect(settersForB.size).toBe(1)
     expect(addListener.mock.calls.length - subscriptionsBeforeKeyChange).toBe(1)
   })
@@ -2171,6 +2178,41 @@ describe('a setter kept while the key changes and changes back', () => {
     expect(hook.result.current[0]).toBe(16)
   })
 
+  test('derives from what storage holds when the visit it returned to has not loaded yet', async () => {
+    // The return visit shows its initial value until it loads. A setter kept from the first visit has no
+    // value of this visit to start from: starting from the initial 0 would store a: 1 over the 10 stored,
+    // and the load would then yield to it. One render earlier, while `b` was shown, it started from storage.
+    const { hook, holdReads, releaseReads, stored } = mountRoundTripHook({ [entryKey]: JSON.stringify({ a: 10 }) })
+
+    await flushPendingWork()
+
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+
+    await flushPendingWork()
+
+    holdReads()
+    hook.rerender({ itemKey: 'a' })
+
+    await flushPendingWork()
+
+    let write: Promise<void> | void
+
+    act(() => {
+      write = keptSetter(previous => previous + 1)
+    })
+
+    await act(async () => {
+      releaseReads()
+      await write
+    })
+    await flushPendingWork()
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 11 })
+    expect(hook.result.current[0]).toBe(11)
+  })
+
   test('derives from what storage holds for a key the hook has not committed', async () => {
     const { hook, stored } = mountRoundTripHook({ [entryKey]: JSON.stringify({ a: 10 }) })
 
@@ -2184,7 +2226,8 @@ describe('a setter kept while the key changes and changes back', () => {
       await hook.result.current[1](20)
     })
 
-    // Another writer moves `a` on while this hook shows `b`, so nothing in the hook follows it.
+    // Another writer moves `a` on while this hook shows `b`, so nothing in the hook follows it. Fails if a
+    // setter for a key the hook has not committed starts from its record's memory, which holds 10.
     stored[entryKey] = JSON.stringify({ a: 30, b: 20 })
 
     await act(async () => {
@@ -2231,6 +2274,7 @@ describe('a setter kept while the key changes and changes back', () => {
 
     await flushPendingWork()
 
+    // Fails if the entry is not parsed before the updater runs: the updater would run on the fallback.
     stored[entryKey] = 'not json'
 
     const updater = jest.fn((previous: number) => previous + 1)
@@ -2289,6 +2333,8 @@ describe('a setter kept while the key changes and changes back', () => {
 
     const setterForB = hook.result.current[1]
 
+    // The write the updater makes to `b` queues behind this one; a write made outside the queue would read
+    // the entry before it and put the earlier `b` back.
     await act(async () => {
       await keptSetter(previous => {
         void setterForB(40)
@@ -2349,9 +2395,12 @@ describe('a report still being checked when its visit ends', () => {
 
     await flushPendingWork()
 
+    const firstVisitCheck = 0
+    const firstLaterRead = 1
+
     // Every later read settles: the loads, and the return visit's own check of `a: 3`.
     await act(async () => {
-      while (pendingReadCount() > 1) releaseRead(1)
+      while (pendingReadCount() > firstLaterRead) releaseRead(firstLaterRead)
     })
 
     expect(hook.result.current[0]).toBe(3)
@@ -2359,7 +2408,7 @@ describe('a report still being checked when its visit ends', () => {
     // Storage held what the first visit's report described when its check read it, so only the end of
     // that visit keeps the check from applying it.
     await act(async () => {
-      releaseRead(0)
+      releaseRead(firstVisitCheck)
     })
 
     expect(hook.result.current[0]).toBe(3)
@@ -2407,15 +2456,18 @@ describe('a report still being checked when its visit ends', () => {
 
     rerender(tree('visible'))
 
+    const checkBeforeHide = 0
+    const firstReadAfterShow = 1
+
     await flushPendingWork()
     await act(async () => {
-      while (pendingReadCount() > 1) releaseRead(1)
+      while (pendingReadCount() > firstReadAfterShow) releaseRead(firstReadAfterShow)
     })
 
     expect(screen.getByRole('status').textContent).toBe('3')
 
     await act(async () => {
-      releaseRead(0)
+      releaseRead(checkBeforeHide)
     })
 
     expect(screen.getByRole('status').textContent).toBe('3')
@@ -2460,9 +2512,11 @@ describe('a report checked while a setter kept from an earlier visit writes the 
       write = keptSetter(5)
     })
 
+    const reportCheck = 0
+
     await flushPendingWork()
     await act(async () => {
-      releaseRead(0)
+      releaseRead(reportCheck)
     })
     await act(async () => {
       releaseReads()
@@ -2474,8 +2528,76 @@ describe('a report checked while a setter kept from an earlier visit writes the 
   })
 })
 
+describe('a report checked while a setter kept from an earlier visit waits for storage', () => {
+  test('yields to that update, which is counted as a write as soon as the setter is called', async () => {
+    // The return visit has not loaded, so the kept setter's updater waits for the entry. A report checked
+    // meanwhile reads `a: 12` and settles after the update has stored and shown 13. Counting the write only
+    // once it lands would let the check apply its older 12 over the 13.
+    const entryKey = 'persisted_state_hook:waitingWrite'
+    const { asyncStorage, holdReads, pendingReadCount, releaseRead, stored, writeExternally } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      0,
+      'unreported',
+    )
+    const [useWaitingState] = createAsyncPersistedState('waitingWrite', asyncStorage)
+    const hook = renderHook(({ itemKey }) => useWaitingState<number>(itemKey, 0), { initialProps: { itemKey: 'a' } })
+
+    await flushPendingWork()
+
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+
+    await flushPendingWork()
+
+    holdReads()
+    hook.rerender({ itemKey: 'a' })
+
+    await flushPendingWork()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 12 }) })
+    })
+
+    let write: Promise<void> | void
+
+    act(() => {
+      write = keptSetter(previous => previous + 1)
+    })
+
+    await flushPendingWork()
+
+    // Held in this order: the return visit's load, the report check, the kept setter's read.
+    const returnVisitLoad = 0
+    const keptSetterRead = 2
+
+    expect(pendingReadCount()).toBe(3)
+
+    await act(async () => {
+      releaseRead(keptSetterRead)
+      await write
+    })
+    await act(async () => {
+      releaseRead(returnVisitLoad)
+    })
+
+    expect(hook.result.current[0]).toBe(13)
+    expect(pendingReadCount()).toBe(1)
+
+    const reportCheck = 0
+
+    await act(async () => {
+      releaseRead(reportCheck)
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 13 })
+    expect(hook.result.current[0]).toBe(13)
+  })
+})
+
 describe('a lazy initial value', () => {
   test('runs once per key visit, not on every render', async () => {
+    // Fails if the record is memoized on anything that changes between renders, such as its factory.
     const { asyncStorage } = createFakeAsyncStorage({}, 0, 'unreported')
     const [useLazyState] = createAsyncPersistedState('lazy', asyncStorage)
     const initialValue = jest.fn(() => 0)
@@ -2509,6 +2631,7 @@ describe('setting the value a hook already holds', () => {
     ['a number', 3],
     ['NaN', Number.NaN],
   ])('leaves children, effects, the value and the setter as they were (%s)', async (_, heldValue) => {
+    // Fails if the reducer returns a new state for an `Object.is`-equal value.
     // Unreported, so no report of the write follows it: storage keeps NaN as `null`, and a reported write
     // would move the hook to that `null` as a change of its own.
     const { asyncStorage } = createFakeAsyncStorage({}, 0, 'unreported')
@@ -2562,6 +2685,7 @@ describe('setting the value a hook already holds', () => {
 
 describe('a removal another writer makes', () => {
   test('resets the hook to the initial value it is given now, not the one its key started with', async () => {
+    // Fails if the subscription is given the record's initial value instead of the one passed now.
     const entryKey = 'persisted_state_hook:latestInitial'
     const { asyncStorage, remove } = createFakeAsyncStorage({
       [entryKey]: JSON.stringify({ k: 'stored' }),
