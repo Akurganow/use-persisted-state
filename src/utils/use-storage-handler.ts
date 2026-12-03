@@ -1,11 +1,10 @@
 import type React from 'react'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { AsyncStorage, Storage, StorageChange } from '../@types/storage'
 import { isFunction } from '@plq/is'
 import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
 import { INITIAL_SOURCE, type ValueSource } from './get-persisted-value'
-
-const useIsomorphicLayoutEffect = typeof globalThis.window === 'undefined' ? useEffect : useLayoutEffect
+import useIsomorphicLayoutEffect from './use-isomorphic-layout-effect'
 
 // A stored `null` is a value, so absence needs a status of its own rather than a `null` value.
 type StoredValue<T> = { status: 'stored'; value: T; serialized: string } | { status: 'unavailable' }

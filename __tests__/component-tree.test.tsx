@@ -1,5 +1,5 @@
-import React, { Profiler, memo, useEffect, useState } from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import React, { Profiler, Suspense, memo, startTransition, useEffect, useState } from 'react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 
 import createPersistedState from '../src'
 import storage from '../src/storages/local-storage'
@@ -174,11 +174,11 @@ describe('a tree holding the hook', () => {
 
       expect(screen.getByTestId('value')).toHaveTextContent('6')
 
-      // A key change is the one thing this hook settles during render, by writing
-      // state and a ref from the render pass itself. StrictMode runs that pass
-      // twice and throws one away, so an adjustment that is not idempotent shows
-      // the previous key's value here — and the next write saves it over the new
-      // key's.
+      // StrictMode renders the key change twice. This checks the value shown after
+      // the key change and after the next write to `beta`, and what that write
+      // stores. React 18 also throws the first pass away with its state updates,
+      // which is where a key change recorded during render used to show the previous
+      // key's value; that part is verified only on a React 18 run.
       fireEvent.click(screen.getByTestId('swap'))
 
       expect(screen.getByTestId('value')).toHaveTextContent('50')
@@ -210,6 +210,126 @@ describe('a tree holding the hook', () => {
 
       expect(stillRegistered()).toHaveLength(0)
     })
+  })
+})
+
+/**
+ * A component that suspends by throwing `gate` until it settles. React 18 and 19 both support a thrown
+ * promise; `use()` exists only in 19, and the transition cases have to run on both.
+ */
+function createSuspender(gate: Promise<unknown>): () => null {
+  let isSettled = false
+  const markSettled = (): void => {
+    isSettled = true
+  }
+
+  gate.then(markSettled, markSettled)
+
+  return function Suspender(): null {
+    if (!isSettled) throw gate
+
+    return null
+  }
+}
+
+/**
+ * A transition that suspends keeps the committed tree on screen and throws away
+ * the render it was preparing. Whatever that render recorded outside React state
+ * survives it, describing a key that never committed.
+ *
+ * Mounts `Consumer` on `alpha` and starts a transition to `beta` that `gate`
+ * holds back until it settles.
+ */
+async function holdBackKeyChange(
+  Consumer: (props: { itemKey: string }) => React.ReactNode,
+  gate: Promise<unknown>,
+): Promise<void> {
+  const Suspender = createSuspender(gate)
+  let setItemKey: (itemKey: string) => void = () => undefined
+  // Counts the renders that reach the suspender; each suspends, as the gate has not settled by then.
+  let suspendedRenders = 0
+  const CountedSuspender = () => {
+    suspendedRenders += 1
+
+    return <Suspender />
+  }
+  const Parent = () => {
+    const [itemKey, setKey] = useState('alpha')
+
+    setItemKey = setKey
+
+    return (
+      <Suspense fallback={<span data-testid="fallback" />}>
+        <Consumer itemKey={itemKey} />
+        {itemKey === 'beta' && <CountedSuspender />}
+      </Suspense>
+    )
+  }
+
+  render(<Parent />)
+
+  await act(async () => {
+    startTransition(() => setItemKey('beta'))
+  })
+
+  // The transition has to have rendered `beta` and been held back, or nothing
+  // after this is about a render React discarded.
+  expect(suspendedRenders).toBeGreaterThan(0)
+  expect(screen.queryByTestId('fallback')).toBeNull()
+}
+
+describe('a key change in a render React discards', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  test('leaves the committed key to derive and write from its own value', async () => {
+    localStorage.setItem(entryKey, JSON.stringify({ alpha: 5, beta: 50 }))
+
+    await holdBackKeyChange(
+      ({ itemKey }) => {
+        const [count, setCount] = usePersistedState(itemKey, 0)
+
+        return (
+          <button type="button" data-testid="value" onClick={() => setCount(previous => previous + 1)}>
+            {count}
+          </button>
+        )
+      },
+      new Promise<never>(() => undefined),
+    )
+
+    expect(screen.getByTestId('value')).toHaveTextContent('5')
+
+    fireEvent.click(screen.getByTestId('value'))
+
+    expect(screen.getByTestId('value')).toHaveTextContent('6')
+    expect(JSON.parse(localStorage.__STORE__[entryKey])).toEqual({ alpha: 6, beta: 50 })
+  })
+
+  test('reads the new key once the transition it was held back by commits', async () => {
+    localStorage.setItem(entryKey, JSON.stringify({ alpha: 5, beta: 50 }))
+
+    let settle: () => void = () => undefined
+    const settles = new Promise<void>(resolve => {
+      settle = resolve
+    })
+
+    await holdBackKeyChange(({ itemKey }) => {
+      const [count] = usePersistedState(itemKey, 0)
+
+      return <span data-testid="value">{count}</span>
+    }, settles)
+
+    expect(screen.getByTestId('value')).toHaveTextContent('5')
+
+    // The retry starts again from the committed tree, so it must find the key
+    // change still pending, not marked as handled by the render it replaces.
+    await act(async () => {
+      settle()
+    })
+
+    expect(screen.getByTestId('value')).toHaveTextContent('50')
   })
 })
 
