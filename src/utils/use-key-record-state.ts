@@ -1,6 +1,5 @@
 import type React from 'react'
 import { useCallback, useMemo, useReducer, useRef } from 'react'
-import { isFunction } from '@plq/is'
 
 import useIsomorphicLayoutEffect from './use-isomorphic-layout-effect'
 import getNewValue from './get-new-value'
@@ -32,17 +31,14 @@ export interface KeyRecord<T> {
 
 type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 
-/**
- * For records that start without a value of their own: updates that wait for storage before they apply.
- */
-export interface QueuedUpdates<R extends KeyRecord<unknown>, P> {
-  /** Whether a value has been applied to `record` since it was created. */
-  hasAppliedValue: (record: R) => boolean
-  /** Whether an update `persist` below queued for `record` has not applied yet. */
-  hasWaitingUpdate: (record: R) => boolean
+/** For a backend where a set can have to wait for storage instead of applying at once. */
+export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
+  /** Whether `newState` for `target` waits for storage. */
+  waits: (target: R, newState: React.SetStateAction<ValueOf<R>>) => boolean
   /**
-   * Writes `newState` for `target` behind every write queued before it, resolved against what storage
-   * holds when its turn comes, and passes the result to `apply` before writing it.
+   * Writes `newState` for `target` behind every write queued before it, an updater resolved against what
+   * storage holds when its turn comes, and passes the result to `apply` before writing it, while the visit
+   * of `target` is still running.
    */
   persist: (target: R, newState: React.SetStateAction<ValueOf<R>>, apply: (value: ValueOf<R>) => void) => P
 }
@@ -56,7 +52,7 @@ export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   persist: (target: R, value: ValueOf<R>) => P
   /** Writes an update for the key of `record`, which the hook has not committed, without showing it. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
-  queuedUpdates?: QueuedUpdates<R, P>
+  waitingUpdates?: WaitingUpdates<R, P>
   /** Sees every record the hook applies a value to, right after the change. */
   onApply?: (record: R) => void
 }
@@ -210,21 +206,13 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
   const setValue = useCallback(
     (newState: React.SetStateAction<ValueOf<R>>): P => {
-      const { persist, persistUncommitted, queuedUpdates } = persistence
+      const { persist, persistUncommitted, waitingUpdates } = persistence
       const target = findSetterTarget(visitRecord, committedRecord.current)
 
       if (!target) return persistUncommitted(visitRecord, newState)
 
-      if (queuedUpdates) {
-        // Before the record has a value applied, it holds only its starting value, which is not what the
-        // key stores, so an updater, from whichever setter, waits for storage; a plain value needs no base.
-        // While such an update waits, every later set for the record waits behind it, so values apply in
-        // the order the setters were called.
-        const isBeforeApply = !queuedUpdates.hasAppliedValue(target)
-
-        if ((isBeforeApply && isFunction(newState)) || queuedUpdates.hasWaitingUpdate(target)) {
-          return queuedUpdates.persist(target, newState, resolved => applyValue(target, resolved, CALLER_SOURCE))
-        }
+      if (waitingUpdates?.waits(target, newState)) {
+        return waitingUpdates.persist(target, newState, resolved => applyValue(target, resolved, CALLER_SOURCE))
       }
 
       // Applied before it is written, so a failing write keeps the optimistic value, as the README promises.

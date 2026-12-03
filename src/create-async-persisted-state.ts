@@ -22,11 +22,23 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
   // starting new work never has to clear a mark that something earlier in the same commit raised.
   appliedCount: number
   writeCount: number
-  // Updates queued to wait for storage that have not landed yet; while any waits, later sets wait too.
+  // Updates that wait for storage, each counted from the call until its write settles.
   waitingCount: number
   // Opened by the visit's run effect and ended by its cleanup: on unmount, on a key change, when
-  // `<Activity>` hides the hook, and when StrictMode runs the effects again.
+  // `<Activity>` hides the hook, and when StrictMode runs the effects again. Unset until that effect runs,
+  // and for good on a visit React discards.
   run: VisitRun | undefined
+}
+
+/**
+ * Whether a set for `record` waits for storage instead of applying at once. Until a value has been applied
+ * to the record, it holds only its starting value, which is not what the key stores, so an updater, from
+ * whichever setter, has nothing to start from and waits; a plain value needs no base. While an earlier
+ * update waits, until its write settles, every later set waits behind it, so values apply in the order the
+ * setters were called.
+ */
+function shouldWaitForStorage<T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean {
+  return record.waitingCount > 0 || (record.appliedCount === 0 && isFunction(newState))
 }
 
 /** Whether `entry` still holds what a storage report described for `key`. */
@@ -59,7 +71,8 @@ function isReportStillCurrent<T>(
   entry: string | undefined,
   source: ValueSource,
 ): boolean {
-  // The run the check started in: once it has ended, the hook no longer listens for this record.
+  // The run the check started in, always set: the run effect is declared before the subscription. Once it
+  // has ended, the hook no longer listens for this record.
   if (!run?.isActive) return false
 
   // `writeCount`: a write issued after the read was queued is newer than anything the read could confirm.
@@ -80,21 +93,26 @@ function isLoadStillCurrent<T>(
   run: VisitRun | undefined,
   appliedBeforeLoad: number,
 ): boolean {
-  // The run the load started in: a load from an earlier run, such as one started before `<Activity>` hid
-  // the hook, can settle after the current one with an older snapshot.
+  // The run the load started in, always set: the run effect is declared before the load. A load from an
+  // earlier run, such as one started before `<Activity>` hid the hook, can settle after the current one
+  // with an older snapshot.
   if (!run?.isActive) return false
 
   // `appliedCount`: a value applied after the load began is newer than what it read; one applied before
-  // it, such as a child's mount effect setting a value in the same commit, is already part of that read.
+  // it, such as a plain value a child's mount effect sets in the same commit, is already part of that
+  // read. An updater set there waits for storage, so it applies after the read, and the load yields to it.
   return record.appliedCount === appliedBeforeLoad
 }
 
 /**
- * Whether an update that waited for storage may still apply what it resolved. The run it was queued in, if
- * the visit had one yet, must not have ended; its write lands either way.
+ * Whether an update that waited for storage may apply what it resolved, at its turn: only while the visit of
+ * `record` is running. The run can be unset then, before the visit's run effect, as when the update was
+ * set by a render or a layout effect of the commit that starts the visit, or for good, on a visit React
+ * discarded. Such an update applies nothing: a visit that goes on to run starts its load behind the write,
+ * and shows what it wrote. Its write lands either way.
  */
-function isWaitingUpdateStillCurrent(run: VisitRun | undefined): boolean {
-  return run?.isActive ?? true
+function isWaitingUpdateStillCurrent<T>(record: AsyncKeyRecord<T>): boolean {
+  return record.run?.isActive ?? false
 }
 
 export default function createAsyncPersistedState<S extends AsyncStorage>(
@@ -154,12 +172,13 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
    * What each route moves, on the record a setter acts on:
    * - `persist`: the value applies at call time, which moves `appliedCount` (`onApply`); `writeCount` moves
    *   at call time too.
-   * - `queuedUpdates.persist`: `writeCount` and `waitingCount` move at call time, `appliedCount` when the
-   *   value applies, at its turn in the queue, and `waitingCount` back once the write has landed or failed.
-   *   The value applies before `storage.set`, so what is shown follows the order setters were called in,
-   *   and a failing write keeps it, as everywhere else.
-   * - `persistUncommitted`: neither moves. No record this visit holds gets the value, so no load or report
-   *   check of this visit has to yield to it.
+   * - `waitingUpdates.persist` (`persistWaiting`): `writeCount` and `waitingCount` move at call time. At its
+   *   turn in the queue the value applies, which moves `appliedCount`, only if the visit is running; see
+   *   `isWaitingUpdateStillCurrent`. `waitingCount` moves back once the write settles. The value applies
+   *   before `storage.set`, so what is shown follows the order setters were called in, and a failing write
+   *   keeps it, as everywhere else.
+   * - `persistUncommitted`: none of the three moves. No record this visit holds gets the value, so no load
+   *   or report check of this visit has to yield to it.
    * A report check yields to a write counted after it started; a load yields to a value applied after it
    * started.
    */
@@ -180,15 +199,17 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     newState: React.SetStateAction<T>,
     apply: (value: T) => void,
   ): Promise<void> => {
-    const run = target.run
-
     target.writeCount += 1
     target.waitingCount += 1
 
     const write = queueEntryWrite(entry => {
-      const newValue = resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
+      // Only an updater starts from storage. A plain value applies even on an entry that cannot be read,
+      // and `getNewItem` then rejects, as on the route that applies at once.
+      const newValue = isFunction(newState)
+        ? resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
+        : newState
 
-      if (isWaitingUpdateStillCurrent(run)) apply(newValue)
+      if (isWaitingUpdateStillCurrent(target)) apply(newValue)
 
       return getNewItem<T>(target.key, entry, newValue)
     })
@@ -201,11 +222,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
   const persistence = {
     persist,
     persistUncommitted,
-    queuedUpdates: {
-      hasAppliedValue: (record: AsyncKeyRecord<unknown>): boolean => record.appliedCount > 0,
-      hasWaitingUpdate: (record: AsyncKeyRecord<unknown>): boolean => record.waitingCount > 0,
-      persist: persistWaiting,
-    },
+    waitingUpdates: { waits: shouldWaitForStorage, persist: persistWaiting },
     onApply: (record: AsyncKeyRecord<unknown>): void => {
       record.appliedCount += 1
     },
