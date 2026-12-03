@@ -6,7 +6,13 @@ import useStorageHandler from './utils/use-storage-handler'
 import useKeyRecordState, { type KeyRecord } from './utils/use-key-record-state'
 import getNewItem from './utils/get-new-item'
 import parsePersistedEntry, { hasOwnPersistedKey } from './utils/parse-persisted-entry'
-import { INITIAL_SOURCE, readPersistedValue, resolveStoredUpdate, type ValueSource } from './utils/get-persisted-value'
+import {
+  INITIAL_SOURCE,
+  isSameStoredSource,
+  readPersistedValue,
+  resolveStoredUpdate,
+  type ValueSource,
+} from './utils/get-persisted-value'
 
 import type { AsyncStorage } from './@types/storage'
 import type { PersistedState, UsePersistedState } from './@types/hook'
@@ -14,13 +20,18 @@ import type { PersistedState, UsePersistedState } from './@types/hook'
 type VisitRun = { isActive: boolean }
 
 interface AsyncKeyRecord<T> extends KeyRecord<T> {
+  // Resolved at creation, because it is shown until the load lands.
   readonly initialValue: T
-  // Counters, not flags: work in flight compares them with what it saw when it started.
-  takenCount: number
+  // Bumped by each set made on this record; a report check compares it to drop a report a set overtook.
   writeCount: number
-  updatesWaiting: number
-  // Work a run began applies nothing once it has ended, as under a hidden `<Activity>` or after unmount.
+  // Counts sets queued on the waiting route; `shouldWait` reads it so later sets queue behind them.
+  waitingCount: number
+  // Opened by the load effect; work a run began applies nothing once it has ended (hidden or unmounted).
   run: VisitRun | undefined
+}
+
+function hasValue(record: KeyRecord<unknown>): boolean {
+  return record.takenCount > 0
 }
 
 /** Whether `entry` still holds what a storage report described for `key`. */
@@ -89,7 +100,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       valueSource: { current: INITIAL_SOURCE },
       takenCount: 0,
       writeCount: 0,
-      updatesWaiting: 0,
+      waitingCount: 0,
       run: undefined,
     }
   }
@@ -100,33 +111,35 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     return queueEntryWrite(entry => getNewItem<T>(target.key, entry, value))
   }
 
-  // Being queued, a write the updater makes to another key lands after this one.
+  // Being queued, a write the updater makes to another key lands after this one. No `writeCount`: no live
+  // record checks reports for a key the hook does not show.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
     queueEntryWrite(entry =>
       getNewItem<T>(record.key, entry, resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)),
     )
 
-  // An updater given before the hook has a value starts from storage, and later sets queue behind it.
+  // So an early updater cannot overwrite what storage holds, and sets stay in call order.
   // shortcut: a set queued behind a failed read is not shown, even one that needs no stored value; show it if asked.
   const persistWaiting = <T>(
     target: AsyncKeyRecord<T>,
     newState: React.SetStateAction<T>,
-    take: (value: T, shouldShow: boolean) => void,
+    settle: (value: T, shouldShow: boolean) => void,
   ): Promise<void> => {
     target.writeCount += 1
-    target.updatesWaiting += 1
+    target.waitingCount += 1
 
     return queueEntryWrite(entry => {
       const newValue =
-        target.takenCount > 0 && isFunction(newState)
+        hasValue(target) && isFunction(newState)
           ? newState(target.latestValue)
           : resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
 
-      if (target.run) take(newValue, target.run.isActive)
+      // Before the first run the load shows the value; taking it here would drop that load.
+      if (target.run) settle(newValue, target.run.isActive)
 
       return getNewItem<T>(target.key, entry, newValue)
     }).finally(() => {
-      target.updatesWaiting -= 1
+      target.waitingCount -= 1
     })
   }
 
@@ -135,11 +148,8 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     persistUncommitted,
     waitingUpdates: {
       shouldWait: <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean =>
-        record.updatesWaiting > 0 || (record.takenCount === 0 && isFunction(newState)),
+        record.waitingCount > 0 || (!hasValue(record) && isFunction(newState)),
       persistWaiting,
-    },
-    onTake: (record: AsyncKeyRecord<unknown>): void => {
-      record.takenCount += 1
     },
   }
 
@@ -168,14 +178,10 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
         readEntry().then(
           entry => {
             if (!run?.isActive || visitRecord.writeCount !== writeCount) return
+            // Storage has moved on, and the change that moved it brings its own report.
             if (!holdsReportedState(visitRecord.key, entry, source)) return
-
-            const current = visitRecord.valueSource.current
-
             // The handler's skip saw the source at arrival; another check may have applied the item since.
-            if (source.from === 'storage' && current.from === 'storage' && current.serialized === source.serialized) {
-              return
-            }
+            if (isSameStoredSource(visitRecord.valueSource.current, source)) return
 
             applyVisitValue(reportedValue, source)
           },
@@ -188,20 +194,9 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       [visitRecord, applyVisitValue],
     )
 
-    // Declared first, so the run is open before the subscription and the load start any work.
-    useEffect(() => {
-      const run: VisitRun = { isActive: true }
-
-      visitRecord.run = run
-
-      return () => {
-        run.isActive = false
-      }
-    }, [visitRecord])
-
-    // Subscribed before the load, or a write between the read and the subscription would be lost. A removal
-    // resets to the `initialValue` passed now, not the record's.
-    // shortcut: a report of the held item is skipped during a load; check it if a backend answers reads out of order.
+    // Subscribed before the load, or a write between the read and the subscription would be lost.
+    // A removal resets to the `initialValue` passed now, not the record's.
+    // shortcut: skipping a report equal to valueSource lets a load in flight show an older read; count loads if asked.
     useStorageHandler<T>(
       visitRecord.key,
       safeStorageKey,
@@ -212,7 +207,10 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     )
 
     useEffect(() => {
-      const { run, takenCount } = visitRecord
+      const run: VisitRun = { isActive: true }
+      const { takenCount } = visitRecord
+
+      visitRecord.run = run
 
       const loadPersistedValue = async (): Promise<void> => {
         try {
@@ -220,7 +218,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 
           // A value taken after the load began is newer than what it read.
           // shortcut: that value wins even if its write fails; the next change or load corrects it.
-          if (!run?.isActive || visitRecord.takenCount !== takenCount) return
+          if (!run.isActive || visitRecord.takenCount !== takenCount) return
 
           const persisted = readPersistedValue<T>(visitRecord.key, visitRecord.initialValue, entry)
 
@@ -232,6 +230,10 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       }
 
       loadPersistedValue()
+
+      return () => {
+        run.isActive = false
+      }
     }, [visitRecord, applyVisitValue])
 
     return [value, setPersistedState]

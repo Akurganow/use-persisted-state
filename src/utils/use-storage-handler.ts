@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import type { AsyncStorage, Storage, StorageChange } from '../@types/storage'
 import { isFunction } from '@plq/is'
 import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
-import { INITIAL_SOURCE, type ValueSource } from './get-persisted-value'
+import { INITIAL_SOURCE, isSameStoredSource, type ValueSource } from './get-persisted-value'
 import useIsomorphicLayoutEffect from './use-isomorphic-layout-effect'
 
 // A stored `null` is a value, so absence needs a status of its own rather than a `null` value.
@@ -46,13 +46,13 @@ function applyStoredEntry<T>(
 
   if (stored.status !== 'stored') return
 
-  const source = valueSource?.current
+  const reported: ValueSource = { from: 'storage', serialized: stored.serialized }
 
   // Every write rewrites the whole entry, so most changes leave this item as it was. Decoding it
   // again would hand consumers a new identity for the same value and wake every effect keyed on it.
-  if (source?.from === 'storage' && source.serialized === stored.serialized) return
+  if (isSameStoredSource(valueSource?.current, reported)) return
 
-  applyValue(stored.value, { from: 'storage', serialized: stored.serialized })
+  applyValue(stored.value, reported)
 }
 
 function createStorageHandler<T>(

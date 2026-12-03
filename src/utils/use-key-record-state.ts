@@ -8,10 +8,11 @@ import { CALLER_SOURCE, type ValueSource } from './get-persisted-value'
 /** What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields. */
 export interface KeyRecord<T> {
   readonly key: string
-  /** A function runs each time a write for an uncommitted key falls back to it. */
   readonly initialValue: T | (() => T)
   /** What updaters start from: it runs ahead of the screen while a transition holds a set back. */
   readonly latestValue: T
+  /** Bumped by every value the record takes; a load compares it to drop a read a newer value overtook. */
+  readonly takenCount: number
   /** Boxed because `useStorageHandler` reads it as a ref. */
   readonly valueSource: { readonly current: ValueSource }
 }
@@ -21,11 +22,11 @@ type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 /** For a backend where some sets wait for storage instead of applying at once. */
 export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
   shouldWait: (target: R, newState: React.SetStateAction<ValueOf<R>>) => boolean
-  /** Queues the write; `take` makes the record take the result, showing it only when `shouldShow`. */
+  /** Queues the write; `settle` makes the record take the result, showing it only when `shouldShow`. */
   persistWaiting: (
     target: R,
     newState: React.SetStateAction<ValueOf<R>>,
-    take: (value: ValueOf<R>, shouldShow: boolean) => void,
+    settle: (value: ValueOf<R>, shouldShow: boolean) => void,
   ) => P
 }
 
@@ -35,7 +36,6 @@ export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   /** Writes for a key the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
   waitingUpdates?: WaitingUpdates<R, P>
-  onTake?: (record: R) => void
 }
 
 export interface KeyRecordState<R extends KeyRecord<unknown>, P> {
@@ -67,6 +67,15 @@ function reduceHeldValue<R extends KeyRecord<unknown>>(current: HeldValue<R>, ac
   if (Object.is(current.value, action.value)) return current
 
   return { record: current.record, value: action.value }
+}
+
+function takeValue<R extends KeyRecord<unknown>>(target: R, newValue: ValueOf<R>, source: ValueSource): void {
+  // The only writer of the read-only value fields.
+  const changed: { latestValue: ValueOf<R>; valueSource: { current: ValueSource }; takenCount: number } = target
+
+  changed.latestValue = newValue
+  changed.valueSource.current = source
+  changed.takenCount += 1
 }
 
 // Records of one hook never share a number, so one module-wide counter orders them all.
@@ -115,25 +124,11 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
     if (isStateBehindKey) dispatch({ kind: 'key', record: visitRecord, value: visitRecord.latestValue })
   }, [visitRecord, isStateBehindKey])
 
-  const takeValue = useCallback(
-    (target: R, newValue: ValueOf<R>, source: ValueSource): void => {
-      const changed: { latestValue: ValueOf<R>; valueSource: { current: ValueSource } } = target
+  const applyValue = useCallback((target: R, newValue: ValueOf<R>, source: ValueSource): void => {
+    takeValue(target, newValue, source)
 
-      changed.latestValue = newValue
-      changed.valueSource.current = source
-      persistence.onTake?.(target)
-    },
-    [persistence],
-  )
-
-  const applyValue = useCallback(
-    (target: R, newValue: ValueOf<R>, source: ValueSource): void => {
-      takeValue(target, newValue, source)
-
-      dispatch({ kind: 'value', record: target, value: newValue })
-    },
-    [takeValue],
-  )
+    dispatch({ kind: 'value', record: target, value: newValue })
+  }, [])
 
   const applyVisitValue = useCallback(
     (newValue: ValueOf<R>, source: ValueSource): void => applyValue(visitRecord, newValue, source),
@@ -161,7 +156,7 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
       return persist(target, newValue)
     },
-    [visitRecord, applyValue, takeValue, persistence],
+    [visitRecord, applyValue, persistence],
   )
 
   return { visitRecord, value, applyVisitValue, setValue }

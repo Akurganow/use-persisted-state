@@ -21,7 +21,13 @@ export default function createPersistedState(storageKey: string, storage: Storag
   const createKeyRecord = <T>(key: string, initialValue: T | (() => T)): KeyRecord<T> => {
     const persisted = readPersistedValue<T>(key, initialValue, readEntry())
 
-    return { key, initialValue, latestValue: persisted.value, valueSource: { current: persisted.source } }
+    return {
+      key,
+      initialValue,
+      latestValue: persisted.value,
+      valueSource: { current: persisted.source },
+      takenCount: 0,
+    }
   }
 
   // Read after any updater ran, so a write the updater made to another key survives.
@@ -30,9 +36,7 @@ export default function createPersistedState(storageKey: string, storage: Storag
   }
 
   const persistUncommitted = <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>): void => {
-    const newValue = resolveStoredUpdate<T>(record.key, record.initialValue, newState, readEntry())
-
-    storage.set({ [safeStorageKey]: getNewItem<T>(record.key, readEntry(), newValue) })
+    persist(record, resolveStoredUpdate<T>(record.key, record.initialValue, newState, readEntry()))
   }
 
   const persistence = { persist, persistUncommitted }
