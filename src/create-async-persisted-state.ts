@@ -203,10 +203,10 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       //   again and a setter kept past unmount still acts on the record;
       // - unset: it takes nothing, and the record's next storage read comes behind this write: its load
       //   once its run opens, or an updater that waits because the record has taken nothing. A record React
-      //   discarded stays unset, and only a setter that escaped its render still reaches it (see
-      //   `findSetterTarget`). Until the record has taken a value, an updater from that setter waits for
-      //   storage and the record takes nothing from it, nor from a plain value queued behind it. After that,
-      //   the record takes every value the setter sets, so its next updater starts from the last of them.
+      //   discarded stays unset, so it takes nothing from a waiting set, a plain value queued behind an
+      //   updater included, and only a setter that escaped its render reaches it (see `findSetterTarget`).
+      //   Its first take can only come from a plain value set while nothing waits (see
+      //   `shouldWaitForStorage`); after that it takes every value like any record.
       const run = target.run
 
       if (run) take(newValue, run.isActive)

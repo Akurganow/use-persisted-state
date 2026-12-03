@@ -128,8 +128,9 @@ let lastRecordOrder = 0
  *
  * Such a setter acts on its discarded record while that record is newer than the committed one. A setter
  * that escaped a discarded mount is not newer: its committed record is its own, seeded in that render and
- * never moved, so the key check below returns it, and the setter acts on it for good. Which of its values
- * the record takes is up to the backend's `waitingUpdates`.
+ * never moved, so the key check below returns it, and the setter acts on it for good. Without
+ * `waitingUpdates` the record takes every value the setter sets; with it, `shouldWait` and `persistWaiting`
+ * decide which.
  *
  * A setter of the committed key, kept from any visit of it, acts on the committed record. One kept from an
  * earlier visit and called before the hook's commit effect runs, in the render or commit that returns to its
