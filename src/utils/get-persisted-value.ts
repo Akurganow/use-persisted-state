@@ -13,6 +13,11 @@ export const INITIAL_SOURCE: ValueSource = { from: 'initial' }
 
 export const CALLER_SOURCE: ValueSource = { from: 'caller' }
 
+/** The source of a value read from storage; its serialization is the item's identity. */
+export function storedSource(value: unknown): ValueSource {
+  return { from: 'storage', serialized: JSON.stringify(value) }
+}
+
 /** Whether both describe one stored item, so applying `reported` would only change the value's identity. */
 export function isSameStoredSource(current: ValueSource | undefined, reported: ValueSource): boolean {
   return current?.from === 'storage' && reported.from === 'storage' && current.serialized === reported.serialized
@@ -41,7 +46,7 @@ export function readPersistedValue<T>(key: string, initialValue: T | (() => T), 
   if (hasOwnPersistedKey(initialPersist, key)) {
     const value = initialPersist[key]
 
-    return { value: value as T, source: { from: 'storage', serialized: JSON.stringify(value) } }
+    return { value: value as T, source: storedSource(value) }
   }
 
   return { value: resolvedInitialValue, source: INITIAL_SOURCE }

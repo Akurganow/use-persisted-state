@@ -11,7 +11,7 @@ export interface KeyRecord<T> {
   readonly initialValue: T | (() => T)
   /** What updaters start from: it runs ahead of the screen while a transition holds a set back. */
   readonly latestValue: T
-  /** Bumped by every value the record takes; a load compares it to drop a read a newer value overtook. */
+  /** Bumped by every value the record takes, so work in flight can tell that a newer value overtook it. */
   readonly takenCount: number
   /** Boxed because `useStorageHandler` reads it as a ref. */
   readonly valueSource: { readonly current: ValueSource }
@@ -22,11 +22,11 @@ type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 /** For a backend where some sets wait for storage instead of applying at once. */
 export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
   shouldWait: (target: R, newState: React.SetStateAction<ValueOf<R>>) => boolean
-  /** Queues the write; `settle` makes the record take the result, showing it only when `shouldShow`. */
+  /** Queues the write; `onResolved` makes the record take the result, showing it only when `shouldShow`. */
   persistWaiting: (
     target: R,
     newState: React.SetStateAction<ValueOf<R>>,
-    settle: (value: ValueOf<R>, shouldShow: boolean) => void,
+    onResolved: (value: ValueOf<R>, shouldShow: boolean) => void,
   ) => P
 }
 
