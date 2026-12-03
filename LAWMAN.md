@@ -1,0 +1,74 @@
+---
+contract_version: 4
+---
+
+# Constitution of Akurganow/use-persisted-state
+
+## Read first
+
+- README.md
+- CONTRIBUTING.md
+- .agents/rules/project-overview.md
+- docs/packaging.md
+
+## Departments
+
+- abstractions: judged by .agents/rules/code-design-best-practices.md
+- proportion: judged by .agents/rules/code-quality.md
+- logic: judged by docs/storage-api.md
+- tests: judged by .agents/rules/testing.md
+- security: judged by SECURITY.md
+- dependencies: judged by .agents/rules/project-overview.md
+- text-residue: judged by .agents/rules/javascript-typescript-guidelines.md
+
+## Fence
+
+- Lint (`npm run lint`, Biome) runs on every push and pull request to main, on Linux, macOS and Windows: .github/workflows/main.yml
+- The type check of the tests (`npm run typecheck`), the unit tests (`npm run test`, Jest) and the same tests in random order (`npm run test:random`) run after lint on the same three systems: .github/workflows/main.yml
+- The build (`npm run build`, `tsc`) and the package check (`npm run check:package`: packed-tarball smoke matrix, wrapper declarations, publint, attw) run after the tests on the same three systems: .github/workflows/main.yml
+- The fence exercises React 19 only. A regression on an older React in the peer range passes it.
+- The fence does not compare the package check of the base revision with the changed one. A compatibility break of a path that scripts/smoke-consumer.mjs does not name passes it.
+- The fence does not run the release. A break in .release-it.js or scripts/publish-release.mjs shows only on the push to main: .github/workflows/release.yml
+
+## Regression proof
+
+- npm run lint
+- npm run typecheck
+- npm run test
+- npm run test:random
+- npm run build
+- npm run check:package
+
+## Not judged
+
+- package-lock.json
+- CHANGELOG.md
+
+## Execution
+
+- Run code only in a copy under the run directory. Never run it in the clone.
+- The tree expects the Node version named in .node-version.
+- The tree expects npm, as package-lock.json shows. Install with `npm ci --ignore-scripts`, as the workflow does.
+- `npm run check:package` needs `npm run build` first. It packs a tarball, installs it into a throwaway consumer and fetches publint and attw with npx.
+- Never run `npm run release`. A release publishes to npm.
+
+## Executor loads
+
+- .agents/rules/code-design-best-practices.md
+- .agents/rules/code-quality.md
+- .agents/rules/javascript-typescript-guidelines.md
+- .agents/rules/testing.md
+
+## Labels
+
+- `needs-human` (owner attention): Lawman cannot decide this issue alone. A person decides on it.
+- `bug`: Something isn't working
+- `enhancement`: New feature or request
+- `documentation`: Improvements or additions to documentation
+- `dependencies`: Pull requests that update a dependency file
+
+## Licenses
+
+reaches copies
+use non-commercial
+sources none
