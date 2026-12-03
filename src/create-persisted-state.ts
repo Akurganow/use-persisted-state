@@ -124,9 +124,10 @@ export default function createPersistedState(storageKey: string, storage: Storag
   /**
    * Writes a key other than the one the hook has committed (one it has left, or is returning to). No record
    * the hook holds is used for that key here, so an updater starts from what storage holds for it, or from
-   * the initial value given with it. Nothing set here is applied to what the hook shows; a kept setter that
-   * lands here in the render or commit that returns to its key is shown only once the hook reads the entry
-   * again as it subscribes (#991).
+   * the initial value given with it. As on the committed path, its result is merged into the entry read
+   * after the updater ran, so a write the updater made to another key survives. Nothing set here is applied
+   * to what the hook shows; a kept setter that lands here in the render or commit that returns to its key is
+   * shown only once the hook reads the entry again as it subscribes (#991).
    */
   const writeUncommittedKey = <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>): void => {
     const entry = readEntry()
@@ -136,8 +137,9 @@ export default function createPersistedState(storageKey: string, storage: Storag
     parsePersistedEntry(entry)
 
     const currentValue = readPersistedValue<T>(record.key, record.initialValue, entry).value
+    const newValue = getNewValue<T>(newState, currentValue)
 
-    storage.set({ [safeStorageKey]: getNewItem<T>(record.key, entry, getNewValue<T>(newState, currentValue)) })
+    storage.set({ [safeStorageKey]: getNewItem<T>(record.key, readEntry(), newValue) })
   }
 
   const usePersistedState = <T>(key: string, initialValue: T): UsePersistedState<T> => {

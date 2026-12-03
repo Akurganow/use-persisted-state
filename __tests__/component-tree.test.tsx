@@ -174,11 +174,11 @@ describe('a tree holding the hook', () => {
 
       expect(screen.getByTestId('value')).toHaveTextContent('6')
 
-      // StrictMode renders the key change twice. On React 19, which CI runs, this
-      // shows that the doubled render commits the new key once. React 18
-      // also throws the first pass away with its state updates, which is where a key
-      // change recorded during render used to show the previous key's value; that
-      // part is verified only on a React 18 run.
+      // StrictMode renders the key change twice. This checks the value shown after
+      // the key change and after the next write to `beta`, and what that write
+      // stores. React 18 also throws the first pass away with its state updates,
+      // which is where a key change recorded during render used to show the previous
+      // key's value; that part is verified only on a React 18 run.
       fireEvent.click(screen.getByTestId('swap'))
 
       expect(screen.getByTestId('value')).toHaveTextContent('50')
@@ -246,6 +246,13 @@ async function holdBackKeyChange(
 ): Promise<void> {
   const Suspender = createSuspender(gate)
   let setItemKey: (itemKey: string) => void = () => undefined
+  // Counts the renders that reach the suspender; each suspends, as the gate has not settled by then.
+  let suspendedRenders = 0
+  const CountedSuspender = () => {
+    suspendedRenders += 1
+
+    return <Suspender />
+  }
   const Parent = () => {
     const [itemKey, setKey] = useState('alpha')
 
@@ -254,7 +261,7 @@ async function holdBackKeyChange(
     return (
       <Suspense fallback={<span data-testid="fallback" />}>
         <Consumer itemKey={itemKey} />
-        {itemKey === 'beta' && <Suspender />}
+        {itemKey === 'beta' && <CountedSuspender />}
       </Suspense>
     )
   }
@@ -267,6 +274,7 @@ async function holdBackKeyChange(
 
   // The transition has to have rendered `beta` and been held back, or nothing
   // after this is about a render React discarded.
+  expect(suspendedRenders).toBeGreaterThan(0)
   expect(screen.queryByTestId('fallback')).toBeNull()
 }
 

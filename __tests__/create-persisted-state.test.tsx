@@ -298,6 +298,13 @@ function createSuspender(gate: Promise<unknown>): () => null {
 function renderWithHeldBackKeyChange(Consumer: (props: { itemKey: string }) => ReactNode) {
   const Suspender = createSuspender(new Promise<never>(() => undefined))
   let setItemKey: (itemKey: string) => void = () => undefined
+  // Counts the renders that reach the suspender; each suspends, as the gate has not settled by then.
+  let suspendedRenders = 0
+  const CountedSuspender = () => {
+    suspendedRenders += 1
+
+    return <Suspender />
+  }
   const Parent = () => {
     const [itemKey, setKey] = useState('alpha')
 
@@ -306,7 +313,7 @@ function renderWithHeldBackKeyChange(Consumer: (props: { itemKey: string }) => R
     return (
       <Suspense fallback={<span data-testid="fallback" />}>
         <Consumer itemKey={itemKey} />
-        {itemKey === 'beta' && <Suspender />}
+        {itemKey === 'beta' && <CountedSuspender />}
       </Suspense>
     )
   }
@@ -321,6 +328,7 @@ function renderWithHeldBackKeyChange(Consumer: (props: { itemKey: string }) => R
 
       // The transition has to have rendered `beta` and been held back, or nothing after this is about a
       // render React discarded.
+      expect(suspendedRenders).toBeGreaterThan(0)
       expect(screen.queryByTestId('fallback')).toBeNull()
     },
   }
@@ -1282,6 +1290,33 @@ describe('a setter kept while the key changes and changes back', () => {
 
     expect(readStored()).toEqual({ a: 31, b: 20 })
     expect(hook.result.current[0]).toBe(20)
+  })
+
+  test('keeps a write to another key made while its updater runs for a key the hook has not committed', () => {
+    // The updater starts from the entry read before it runs, but its result is merged into the entry as it
+    // stands afterwards, as a setter of the committed key does; merging into the earlier read would put
+    // back the value `b` held before the updater wrote it.
+    const { hook, readStored } = mountRoundTripHook('silent')
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+
+    act(() => {
+      hook.result.current[1](20)
+    })
+
+    const setterForB = hook.result.current[1]
+
+    act(() => {
+      keptSetter(previous => {
+        setterForB(40)
+
+        return previous + 1
+      })
+    })
+
+    expect(readStored()).toEqual({ a: 11, b: 40 })
+    expect(hook.result.current[0]).toBe(40)
   })
 
   test('throws for an entry it cannot read before calling the updater, logging nothing and leaving it', () => {
