@@ -9,8 +9,8 @@ import { CALLER_SOURCE, type ValueSource } from './get-persisted-value'
  * What a hook knows about one visit to a key. A record is created by each render whose memoized factory
  * runs: at mount, on a key change, and when React drops the memo cache.
  *
- * `latestValue` and `valueSource` change only when the hook takes a value, shown or not: one a setter sets, or
- * one the hook applies to its visit. Before its key commits, a pending record is reached only by setters of its
+ * `latestValue` and `valueSource` change only when the record takes a value, shown or not: one a setter sets,
+ * or one the hook loads or is reported for its visit. Before its key commits, a pending record is reached only by setters of its
  * own render and of its commit, though a transition started from that commit can still move its value
  * (#995).
  */
@@ -23,7 +23,7 @@ export interface KeyRecord<T> {
    * resolved it once.
    */
   readonly initialValue: T | (() => T)
-  /** The last value set or applied; updater functions resolve against it, not the render closure's. */
+  /** The last value the record took; updater functions resolve against it, not the render closure's. */
   readonly latestValue: T
   /** Boxed because `useStorageHandler` reads it as a ref. */
   readonly valueSource: { readonly current: ValueSource }
@@ -37,13 +37,14 @@ export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
   shouldWait: (target: R, newState: React.SetStateAction<ValueOf<R>>) => boolean
   /**
    * Writes `newState` for `target` behind every write queued before it, an updater resolved against what
-   * storage holds when its turn comes. Before writing, it passes the result to `apply`, which makes it the
-   * latest value of `target` and shows it only when `shouldShow` is true; the write is made either way.
+   * storage holds when its turn comes. Before writing, when `target` is to take the result, it passes the
+   * result to `take`, which makes it the latest value of `target` and shows it only when `shouldShow` is true.
+   * The write is made either way.
    */
   persistWaiting: (
     target: R,
     newState: React.SetStateAction<ValueOf<R>>,
-    apply: (value: ValueOf<R>, shouldShow: boolean) => void,
+    take: (value: ValueOf<R>, shouldShow: boolean) => void,
   ) => P
 }
 
@@ -52,13 +53,13 @@ export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
  * its identity for as long as the hook is mounted; both hooks create one per factory.
  */
 export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
-  /** Writes `value`, already applied to `target`. */
+  /** Writes `value`, which `target` has already taken and shows. */
   persist: (target: R, value: ValueOf<R>) => P
   /** Writes an update for the key of `record`, which the hook has not committed, without showing it. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
   waitingUpdates?: WaitingUpdates<R, P>
-  /** Sees every record the hook takes a value for, shown or not, right after the change. */
-  onApply?: (record: R) => void
+  /** Called with each record right after it takes a value. */
+  onTake?: (record: R) => void
 }
 
 export interface KeyRecordState<R extends KeyRecord<unknown>, P> {
@@ -66,7 +67,7 @@ export interface KeyRecordState<R extends KeyRecord<unknown>, P> {
   visitRecord: R
   /** What the hook shows. It can lag `visitRecord.latestValue` while a transition holds a set back. */
   value: ValueOf<R>
-  /** Applies a value to this visit's record. */
+  /** Makes this visit's record take a value, and shows it. */
   applyVisitValue: (newValue: ValueOf<R>, source: ValueSource) => void
   /** The setter for this visit: it writes its own key whenever it is called, and never shows another key. */
   setValue: (newState: React.SetStateAction<ValueOf<R>>) => P
@@ -163,8 +164,8 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
   const [state, dispatch] = useReducer(reduceHeldValue<R>, keyRecord, toHeldValue<R>)
 
   // Until the key change commits, the state still holds the previous key, and the render shows the new
-  // key's record with the value last applied to it: the record's starting value, or one a setter called
-  // during this very render applied, as React's pattern of adjusting state while rendering does. Once
+  // key's record with the value it last took: the record's starting value, or one a setter called during
+  // this very render set, as React's pattern of adjusting state while rendering does. Once
   // caught up, the record comes from `state`, not the memo.
   const isStateBehindKey = state.record.key !== key
   const { record: visitRecord, value } = isStateBehindKey ? toHeldValue<R>(keyRecord) : state
@@ -197,7 +198,7 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
       changed.latestValue = newValue
       changed.valueSource.current = source
-      persistence.onApply?.(target)
+      persistence.onTake?.(target)
     },
     [persistence],
   )

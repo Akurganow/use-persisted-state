@@ -3242,6 +3242,79 @@ describe('an update that waits for storage while its visit is paused or run agai
     expect(screen.getByTestId('value')).toHaveTextContent('12')
   })
 
+  test.each([
+    ['while it is shown', false],
+    ['while <Activity> hides the hook', true],
+  ])(
+    'shows a value whose turn comes after <Activity> has hidden the hook and shown it again, set %s',
+    async (_, isSetWhileHidden) => {
+      // Every read is held, so both updates wait and their turns come after the hook is shown again, on the
+      // same record with a new run. Fails if an update reads its record's run when it is set rather than at
+      // its turn: it would find the first run ended, take the value without showing it, and the reload, which
+      // started before that turn, would yield to it, leaving 0 shown while storage holds 22.
+      const { asyncStorage, holdReads, releaseReads, stored } = createFakeAsyncStorage(
+        { [entryKey]: JSON.stringify({ a: 10 }) },
+        0,
+        'unreported',
+      )
+      const [usePausedState] = createAsyncPersistedState('pausedVisit', asyncStorage)
+      let setter: UsePersistedState<number>[1] = async () => undefined
+      const Holder = () => {
+        const [count, setCount] = usePausedState<number>('a', 0)
+
+        setter = setCount
+
+        return <span data-testid="value">{count}</span>
+      }
+      const view = (mode: 'visible' | 'hidden') => (
+        <React.Activity mode={mode}>
+          <Holder />
+        </React.Activity>
+      )
+
+      holdReads()
+
+      const { rerender } = render(view('visible'))
+
+      await flushPendingWork()
+
+      const writes: (Promise<void> | void)[] = []
+
+      act(() => {
+        writes.push(setter(previous => previous + 1))
+      })
+
+      if (!isSetWhileHidden) {
+        act(() => {
+          writes.push(setter(previous => previous * 2))
+        })
+      }
+
+      act(() => {
+        rerender(view('hidden'))
+      })
+
+      if (isSetWhileHidden) {
+        act(() => {
+          writes.push(setter(previous => previous * 2))
+        })
+      }
+
+      act(() => {
+        rerender(view('visible'))
+      })
+
+      await act(async () => {
+        releaseReads()
+        await Promise.all(writes)
+      })
+      await flushPendingWork()
+
+      expect(JSON.parse(stored[entryKey])).toEqual({ a: 22 })
+      expect(screen.getByTestId('value')).toHaveTextContent('22')
+    },
+  )
+
   test('shows a value whose turn comes after StrictMode has run the effects again', async () => {
     // StrictMode ends the first run of the effects and opens a second on the same record. Fails if the
     // visit's run is opened only once: the turn would find it ended and show nothing, and the second load
