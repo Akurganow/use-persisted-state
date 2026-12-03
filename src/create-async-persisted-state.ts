@@ -21,7 +21,7 @@ import type { PersistedState, UsePersistedState } from './@types/hook'
 type VisitRun = { isActive: boolean }
 
 interface AsyncKeyRecord<T> extends KeyRecord<T> {
-  // Resolved at creation, because it is shown until the load lands. Passed on wrapped: it may itself be a function.
+  // Resolved at creation, because it is shown until the load lands; pass it wrapped, since it may be a function.
   readonly initialValue: T
   // Bumped by each set made on this record; a report check compares it to drop a report a set overtook.
   writeCount: number
