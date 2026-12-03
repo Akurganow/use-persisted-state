@@ -11,22 +11,25 @@ import { INITIAL_SOURCE, readPersistedValue, resolveStoredUpdate, type ValueSour
 import type { AsyncStorage } from './@types/storage'
 import type { PersistedState, UsePersistedState } from './@types/hook'
 
-/** A run of a visit's passive effects; work it started applies nothing once it has ended. */
+/** A run of a visit's passive effects; work it began applies nothing once it has ended. */
 type VisitRun = { isActive: boolean }
 
 /** A key record with what asynchronous work needs to tell whether it is still current. */
 interface AsyncKeyRecord<T> extends KeyRecord<T> {
   // Resolved once, so the visit and its fallbacks agree on it.
   readonly initialValue: T
-  // Counters rather than flags: work in flight compares them with what it saw when it started, so
-  // starting new work never has to clear a mark that something earlier in the same commit raised.
+  // Numbers that only grow, rather than flags. Work in flight compares them with what it saw when it began.
+  // Starting new work then never has to clear a mark that something earlier in the same commit raised.
   // Values the record has taken, shown or not; moved by `onTake`, which the shared hook's `takeValue` calls.
   takenCount: number
-  // Sets made through the record's setters, each numbered by this count when it is made.
-  setCount: number
-  // The number of the latest set that has a value. A record's sets get their values in the order they
-  // were made: while one waits, every later set waits behind it.
-  lastValuedSet: number
+  // Reports the record has taken, a subset of `takenCount`.
+  reportsTaken: number
+  // Sets that act on this record (see `findSetterTarget`), each numbered by this count when it is made.
+  setsMade: number
+  // The number of the latest set that has a value. Sets get their values in the order they were made.
+  // The waiting route enforces that: while one waits, every later set waits behind it (see
+  // `shouldWaitForStorage`).
+  lastValuedSetNumber: number
   // Updates that wait for storage, each counted from the call until its write settles.
   waitingCount: number
   // Opened by the visit's run effect and ended by its cleanup: on unmount, on a key change, when
@@ -108,10 +111,11 @@ function decideReport<T>(
 
   // A set made after the check began that has a value is newer than anything the check read. A set made
   // before it, whenever it gets its value, was queued ahead of the check's first read.
-  if (record.lastValuedSet > setsBeforeCheck) return 'drop'
+  if (record.lastValuedSetNumber > setsBeforeCheck) return 'drop'
 
-  // An update still waiting now was set after this read was queued, so after the check began. It may
-  // yet get a value newer than the report, or fail without one; read again behind it.
+  // An update still waiting now was set after this read was queued, so after the check began. An earlier
+  // one drops the count inside its queued operation, before this read starts (see `queueEntryWrite`). The
+  // update may yet get a value newer than the report, or fail without one. Read again behind it.
   if (record.waitingCount > 0) return 'recheck'
 
   // Storage has moved past this report; the change that moved it is reported in turn.
@@ -127,20 +131,27 @@ function decideReport<T>(
   return 'apply'
 }
 
-/** Whether a load a visit started, whose read was queued behind the writes before it, is still one to apply. */
-function isLoadStillCurrent<T>(record: AsyncKeyRecord<T>, run: VisitRun | undefined, takenBeforeLoad: number): boolean {
-  // The run the load started in. It is always set, since the run effect is declared before the load; the
-  // optional check is only for the type. A load from an earlier run, such as one started before
+/** Whether a load a visit began, whose read was queued behind the writes before it, is still one to apply. */
+function isLoadStillCurrent<T>(
+  record: AsyncKeyRecord<T>,
+  run: VisitRun | undefined,
+  setsBeforeLoad: number,
+  reportsBeforeLoad: number,
+): boolean {
+  // The run the load began in. It is always set, since the run effect is declared before the load; the
+  // optional check is only for the type. A load from an earlier run, such as one begun before
   // `<Activity>` hid the hook, can settle after the current one with an older snapshot.
   if (!run?.isActive) return false
 
-  // `takenCount`: a value taken after the load began is newer than what it read; one taken before it, such
-  // as a plain value a child's mount effect sets in the same commit, is already part of that read. An
-  // updater set there waits for storage: its write is queued before the load starts, and the load reads
-  // behind it. Its turn therefore comes either after the load began, when the value it takes moves
-  // `takenCount` and the load yields, or before the run opens, when it takes nothing and the load reads what
-  // it wrote; see `persistWaiting`.
-  return record.takenCount === takenBeforeLoad
+  // A set made after the load began that has a value is newer than what the load read. A set made before
+  // it, such as one from a child's mount effect in the same commit, is queued ahead of the load's read.
+  // That holds whenever the set gets its value. A plain value is taken at once; an updater waits and takes
+  // its value at its turn. Either way the load reads what that set stored, or what storage held if its
+  // write failed.
+  if (record.lastValuedSetNumber > setsBeforeLoad) return false
+
+  // A report taken after the load began comes from a read queued no earlier than the load's.
+  return record.reportsTaken === reportsBeforeLoad
 }
 
 export default function createAsyncPersistedState<S extends AsyncStorage>(
@@ -162,12 +173,18 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
   }
 
   // Reads the entry behind every write queued before it and replaces it with what `toNewItem` makes of it,
-  // before any write queued after it starts. `toNewItem` may make a record take a value.
-  const queueEntryWrite = (toNewItem: (entry: string | undefined) => string): Promise<void> => {
+  // before any write queued after it starts. `toNewItem` may make a record take a value. `onSettled` runs
+  // inside the operation once its write has settled either way. What it changes is then in place before
+  // anything queued behind the operation starts.
+  const queueEntryWrite = (toNewItem: (entry: string | undefined) => string, onSettled?: () => void): Promise<void> => {
     const write = entryWrites.then(async () => {
-      const persistedItem = await storage.get(safeStorageKey)
+      try {
+        const persistedItem = await storage.get(safeStorageKey)
 
-      await storage.set({ [safeStorageKey]: toNewItem(persistedItem[safeStorageKey]) })
+        await storage.set({ [safeStorageKey]: toNewItem(persistedItem[safeStorageKey]) })
+      } finally {
+        onSettled?.()
+      }
     })
 
     // The chain must outlive a failed write; the rejection still reaches the caller through `write`.
@@ -190,8 +207,9 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       latestValue: resolvedInitialValue,
       valueSource: { current: INITIAL_SOURCE },
       takenCount: 0,
-      setCount: 0,
-      lastValuedSet: 0,
+      reportsTaken: 0,
+      setsMade: 0,
+      lastValuedSetNumber: 0,
       waitingCount: 0,
       run: undefined,
     }
@@ -199,20 +217,21 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 
   /*
    * What each route moves, on the record a setter acts on:
-   * - `persist`: at call time, `setCount`, and `lastValuedSet` to the new count; `takenCount` (`onTake`)
-   *   just before.
-   * - `waitingUpdates.persistWaiting`: `setCount` and `waitingCount` at call time; at the update's turn,
-   *   once it has a value, `lastValuedSet` to its number, and `takenCount` if the record takes the value
-   *   (see `persistWaiting`); `waitingCount` back once the write settles. An update that fails before it has
-   *   a value moves neither `lastValuedSet` nor `takenCount`.
+   * - `persist`: `takenCount` (`onTake`) just before the call. At call time, `setsMade`, and
+   *   `lastValuedSetNumber` to the new count.
+   * - `waitingUpdates.persistWaiting`: `setsMade` and `waitingCount` at call time. At the update's turn,
+   *   once it has a value, `lastValuedSetNumber` to its number, and `takenCount` if the record takes the
+   *   value (see `persistWaiting`). `waitingCount` drops back once the write settles. An update that fails
+   *   before it has a value moves neither `lastValuedSetNumber` nor `takenCount`.
    * - `persistUncommitted`: none of them. No record this visit holds gets the value, so no load or report
    *   check of this visit has to yield to it.
-   * A report check yields to a set made after it began that has a value, and reads again while an update
-   * set after it began still waits (see `decideReport`); a load yields to a value taken after it began.
+   * A report check yields to a set made after it began that has a value. It reads again while an update set
+   * after it began still waits (see `decideReport`). A load yields to such a set too, and to a report taken
+   * after it began (see `isLoadStillCurrent`).
    */
   const persist = <T>(target: AsyncKeyRecord<T>, value: T): Promise<void> => {
-    target.setCount += 1
-    target.lastValuedSet = target.setCount
+    target.setsMade += 1
+    target.lastValuedSetNumber = target.setsMade
 
     return commitEntry<T>(target.key, value)
   }
@@ -228,39 +247,43 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     newState: React.SetStateAction<T>,
     take: (value: T, shouldShow: boolean) => void,
   ): Promise<void> => {
-    target.setCount += 1
+    target.setsMade += 1
     target.waitingCount += 1
 
-    const setNumber = target.setCount
-    const write = queueEntryWrite(entry => {
-      // Only an updater that starts from storage needs the entry for its value. A plain value, or an updater
-      // on a value the record took, is used even when the entry cannot be read: the record takes it as below,
-      // and `getNewItem` then rejects, as on the route that applies at once.
-      const newValue = resolveWaitingUpdate<T>(target, newState, entry)
+    const setNumber = target.setsMade
 
-      // Marked only once the update has a value. An updater that throws, or an entry it cannot start from,
-      // leaves no value. A report that storage still holds must not yield to such an update.
-      target.lastValuedSet = setNumber
+    return queueEntryWrite(
+      entry => {
+        // Only an updater that starts from storage needs the entry for its value. A plain value, or an updater
+        // on a value the record took, is used even when the entry cannot be read: the record takes it as below,
+        // and `getNewItem` then rejects, as on the route that applies at once.
+        const newValue = resolveWaitingUpdate<T>(target, newState, entry)
 
-      // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed
-      // again in between shows the value. By the state of the run:
-      // - open: the record takes the value and shows it;
-      // - ended (see `run`): it takes the value without showing it, since `<Activity>` can show the visit
-      //   again and a setter kept past unmount still acts on the record;
-      // - unset: it takes nothing, and the record's next storage read comes behind this write: its load
-      //   once its run opens, or an updater that waits because the record has taken nothing. A record React
-      //   discarded stays unset, so it takes nothing from a waiting set, a plain value queued behind an
-      //   updater included, and only a setter that escaped its render reaches it (see `findSetterTarget`).
-      const run = target.run
+        // Marked only once the update has a value. An updater that throws, or an entry it cannot start from,
+        // leaves no value. A report that storage still holds must not yield to such an update.
+        target.lastValuedSetNumber = setNumber
 
-      if (run) take(newValue, run.isActive)
+        // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed
+        // again in between shows the value. By the state of the run:
+        // - open: the record takes the value and shows it;
+        // - ended (see `run`): it takes the value without showing it, since `<Activity>` can show the visit
+        //   again and a setter kept past unmount still acts on the record;
+        // - unset: it takes nothing, and the record's next storage read comes behind this write: its load
+        //   once its run opens, or an updater that waits because the record has taken nothing. A record React
+        //   discarded stays unset, so it takes nothing from a waiting set, a plain value queued behind an
+        //   updater included, and only a setter that escaped its render reaches it (see `findSetterTarget`).
+        const run = target.run
 
-      return getNewItem<T>(target.key, entry, newValue)
-    })
+        if (run) take(newValue, run.isActive)
 
-    return write.finally(() => {
-      target.waitingCount -= 1
-    })
+        return getNewItem<T>(target.key, entry, newValue)
+      },
+      () => {
+        // Inside the operation, so a report check reading behind it finds the count already dropped (see
+        // `decideReport`).
+        target.waitingCount -= 1
+      },
+    )
   }
 
   const persistence = {
@@ -301,15 +324,19 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     const applyReportedValue = useCallback(
       (reportedValue: T, source: ValueSource): void => {
         const run = visitRecord.run
-        const setsBeforeCheck = visitRecord.setCount
+        const setsBeforeCheck = visitRecord.setsMade
 
         const checkReport = (): void => {
           readEntry().then(
             entry => {
               const decision = decideReport(visitRecord, run, setsBeforeCheck, entry, source)
 
-              if (decision === 'recheck') checkReport()
-              else if (decision === 'apply') applyVisitValue(reportedValue, source)
+              if (decision === 'recheck') {
+                checkReport()
+              } else if (decision === 'apply') {
+                visitRecord.reportsTaken += 1
+                applyVisitValue(reportedValue, source)
+              }
             },
             (err: unknown) => {
               // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
@@ -348,13 +375,14 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 
     useEffect(() => {
       const run = visitRecord.run
-      const takenBeforeLoad = visitRecord.takenCount
+      const setsBeforeLoad = visitRecord.setsMade
+      const reportsBeforeLoad = visitRecord.reportsTaken
 
       const loadPersistedValue = async (): Promise<void> => {
         try {
           const entry = await readEntry()
 
-          if (!isLoadStillCurrent(visitRecord, run, takenBeforeLoad)) return
+          if (!isLoadStillCurrent(visitRecord, run, setsBeforeLoad, reportsBeforeLoad)) return
 
           const persisted = readPersistedValue<T>(visitRecord.key, visitRecord.initialValue, entry)
 
