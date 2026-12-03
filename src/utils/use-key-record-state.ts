@@ -55,7 +55,11 @@ export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
 export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   /** Writes `value`, which `target` has already taken. */
   persist: (target: R, value: ValueOf<R>) => P
-  /** Writes an update for the key of `record`, which the hook has not committed, without showing it. */
+  /**
+   * Writes an update for the key of `record`, which the hook has not committed, without showing it. An
+   * updater resolves against what storage holds for that key, or against the `initialValue` of `record`
+   * when nothing is stored.
+   */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
   waitingUpdates?: WaitingUpdates<R, P>
   /** Called with each record right after it takes a value. */
