@@ -855,11 +855,15 @@ describe("a report from the previous key's subscription after the key changed", 
     localStorage.clear()
   })
 
-  test('does not replace what the new key shows', () => {
-    localStorage.setItem(entryKey, JSON.stringify({ a: 1, b: 10 }))
+  // A report about `a` must not reach `b`. With `b` stored, the hook's read as it subscribes to `b` would put
+  // the stored value back over a stray report, so only the case with nothing stored for `b` shows a report
+  // that leaked: a lingering listener applying it to the record committed for `b`.
+  test.each([
+    ['stored', { a: 1, b: 10 }, '10'],
+    ['not stored', { a: 1 }, '0'],
+  ])('does not replace what the new key shows (b %s)', (_, entry, shownForB) => {
+    localStorage.setItem(entryKey, JSON.stringify(entry))
 
-    // `b` holds what it read from storage, so reading the entry again as it subscribes to `b` finds
-    // nothing new and cannot cover a report that reached it.
     const [useLateReportState] = createPersistedState('lateReport', storage)
     const Holder = ({ itemKey }: { itemKey: string }) => {
       const [count] = useLateReportState(itemKey, 0)
@@ -891,7 +895,136 @@ describe("a report from the previous key's subscription after the key changed", 
     rerender(<Tree itemKey="b" />)
 
     // The report is about `a`, a key this hook has left; `b` keeps what it holds.
-    expect(screen.getByTestId('value')).toHaveTextContent('10')
+    expect(screen.getByTestId('value')).toHaveTextContent(shownForB)
+  })
+})
+
+/**
+ * React's pattern of adjusting state while rendering calls a setter during the render that changes the
+ * key. The hook shows the new key from that render on, so the value set there has to be what it shows.
+ */
+describe('a setter called while rendering the key change', () => {
+  const entryKey = 'persisted_state_hook:renderPhase'
+
+  beforeEach(() => {
+    cleanup()
+  })
+
+  test('shows the value it sets, so a clamp in render settles in one write', () => {
+    // Showing the new key's read instead, while the change is pending, keeps the clamp's condition true
+    // and the component re-rendering until React gives up.
+    const { fakeStorage, stored, set } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ 'page:b': 9 }) })
+    const [useRenderPhaseState] = createPersistedState('renderPhase', fakeStorage)
+    let renders = 0
+    const Pager = ({ list }: { list: string }) => {
+      renders += 1
+
+      const [page, setPage] = useRenderPhaseState(`page:${list}`, 1)
+
+      if (page > 3) setPage(3)
+
+      return <span data-testid="value">{page}</span>
+    }
+
+    const { rerender } = render(<Pager list="a" />)
+
+    renders = 0
+    set.mockClear()
+
+    rerender(<Pager list="b" />)
+
+    expect(screen.getByTestId('value')).toHaveTextContent('3')
+    expect(JSON.parse(stored[entryKey])).toEqual({ 'page:b': 3 })
+    expect(set).toHaveBeenCalledTimes(1)
+    expect(renders).toBeLessThanOrEqual(4)
+  })
+
+  test('commits only the value set while rendering, not the read it replaced', () => {
+    // A guard on the previous key resets the draft as the key changes; no commit may show the new key's
+    // stored draft first.
+    const { fakeStorage } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ 'draft:b': 'old b draft' }) })
+    const [useRenderPhaseState] = createPersistedState('renderPhase', fakeStorage)
+    const committed: string[] = []
+    const Child = ({ itemKey, draft }: { itemKey: string; draft: string }) => {
+      useEffect(() => {
+        committed.push(`${itemKey}=${draft}`)
+      }, [itemKey, draft])
+
+      return null
+    }
+    const Editor = ({ itemKey }: { itemKey: string }) => {
+      const [previousKey, setPreviousKey] = useState(itemKey)
+      const [draft, setDraft] = useRenderPhaseState(`draft:${itemKey}`, '')
+
+      if (previousKey !== itemKey) {
+        setPreviousKey(itemKey)
+        setDraft('')
+      }
+
+      return <Child itemKey={itemKey} draft={draft} />
+    }
+
+    const { rerender } = render(<Editor itemKey="a" />)
+
+    committed.length = 0
+
+    rerender(<Editor itemKey="b" />)
+
+    expect(committed).toEqual(['b='])
+  })
+
+  test('keeps the clamped value of a key change a transition holds back out of urgent renders', async () => {
+    // The record shown while a key change is pending belongs to the render that carries the change, so an
+    // urgent render, which shows the committed key, never shows what a setter set on it.
+    const { fakeStorage, stored } = createFakeSyncStorage({
+      [entryKey]: JSON.stringify({ 'page:a': 1, 'page:b': 9 }),
+    })
+    const [useRenderPhaseState] = createPersistedState('renderPhase', fakeStorage)
+    let settle: () => void = () => undefined
+    const Suspender = createSuspender(
+      new Promise<void>(resolve => {
+        settle = resolve
+      }),
+    )
+    let setList: (list: string) => void = () => undefined
+    let setTick: (tick: number) => void = () => undefined
+    const Pager = () => {
+      const [list, setListState] = useState('a')
+      const [tick, setTickState] = useState(0)
+      const [page, setPage] = useRenderPhaseState(`page:${list}`, 1)
+
+      setList = setListState
+      setTick = setTickState
+
+      if (page > 3) setPage(3)
+
+      return (
+        <>
+          <span data-testid="value">{`${page}|${tick}`}</span>
+          <Suspense fallback={<span data-testid="fallback" />}>{list === 'b' && <Suspender />}</Suspense>
+        </>
+      )
+    }
+
+    render(<Pager />)
+
+    await act(async () => {
+      startTransition(() => setList('b'))
+    })
+
+    await act(async () => {
+      setTick(1)
+    })
+
+    expect(screen.queryByTestId('fallback')).toBeNull()
+    expect(screen.getByTestId('value')).toHaveTextContent('1|1')
+
+    await act(async () => {
+      settle()
+    })
+
+    expect(screen.getByTestId('value')).toHaveTextContent('3|1')
+    expect(JSON.parse(stored[entryKey])).toEqual({ 'page:a': 1, 'page:b': 3 })
   })
 })
 
