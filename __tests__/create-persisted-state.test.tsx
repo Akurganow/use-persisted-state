@@ -829,11 +829,13 @@ describe('a setter called from a layout effect in the commit that changes the ke
     ['a child', 'child' as const],
     ['an earlier sibling', 'earlier sibling' as const],
   ])('stores and shows the same value when a setter kept from an earlier visit is called from %s', (_, caller) => {
-    // Whichever value it starts from, the write lands and the hook shows what was stored once it reads
-    // the entry again as it subscribes to `a`, within the same commit.
+    // The write lands, from the value shown (2) or, while #991 stands, from what storage holds (51), and
+    // the hook shows what was stored once it reads the entry again as it subscribes to `a`, within the
+    // same commit.
     const { stored } = callKeptSetterOnReturn(caller)
     const { a: storedForA, b: storedForB } = JSON.parse(stored[entryKey])
 
+    expect([2, 51]).toContain(storedForA)
     expect(storedForB).toBe(10)
     expect(screen.getByTestId('value')).toHaveTextContent(String(storedForA))
   })
@@ -841,7 +843,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
   // The known gap (#991), asserted as the contract it should meet and expected to fail: a layout effect that
   // runs before the hook's own, a descendant's or an earlier sibling's, calls the kept setter while the hook
   // still records `b` as committed, and the visit of `a` being committed is one the setter cannot know, so
-  // it starts from what storage holds (51) instead of the value shown (1).
+  // it starts from what storage holds (50) instead of the value shown (1).
   test.failing.each([
     ['a child', 'child' as const],
     ['an earlier sibling', 'earlier sibling' as const],
