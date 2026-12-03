@@ -23,7 +23,7 @@ type VisitRun = { isActive: boolean }
 interface AsyncKeyRecord<T> extends KeyRecord<T> {
   // Resolved at creation, because it is shown until the load lands; pass it wrapped, since it may be a function.
   readonly initialValue: T
-  // Bumped by each set made on this record; a report check compares it to drop a report a set overtook.
+  // Bumped by each set that takes a value; a report check compares it to drop a report a set overtook.
   writeCount: number
   // Counts sets queued on the waiting route; `shouldWait` reads it so later sets queue behind them.
   waitingCount: number
@@ -135,6 +135,8 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     return queueEntryWrite(entry => {
       const newValue = resolveStoredUpdate<T>(target.key, () => target.initialValue, newState, entry)
 
+      // Counted once it has a value, so a report checked meanwhile still applies if the updater throws.
+      target.writeCount += 1
       // A record that has not run may be from a discarded render; taking nothing keeps its later updaters waiting.
       if (target.run) onResolved(newValue, target.run.isActive)
 
@@ -171,7 +173,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 
     // A report can arrive after newer writes have landed, so it applies only while storage still holds it.
     // shortcut: report checks assume the backend answers reads in call order; number the checks if one does not.
-    // shortcut: a set applied at once drops a report under check, even if it fails; the next change or load corrects it.
+    // shortcut: a set with a value drops a report under check, even if its write fails; the next change or load corrects it.
     const applyReportedValue = useCallback(
       (reportedValue: T, source: ValueSource): void => {
         const { run, writeCount } = visitRecord

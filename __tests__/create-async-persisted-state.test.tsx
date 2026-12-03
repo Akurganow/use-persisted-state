@@ -2299,12 +2299,20 @@ describe('a waiting update whose read fails', () => {
   })
 })
 
-describe('a waiting updater that throws', () => {
-  test('leaves a report checked meanwhile to apply', async () => {
-    const { entryKey, heldReadCount, holdReads, releaseReads, writeExternally, usePersistedState } = setupAsync(
-      { a: 10 },
-      { ownChanges: 'unreported' },
-    )
+describe('a report checked while an updater waits for storage', () => {
+  test.each([
+    [
+      'applies if the updater throws',
+      (): number => {
+        throw new Error('updater failed')
+      },
+      20,
+      expect.any(Error),
+    ],
+    ['gives way to the value the updater takes', (previous: number) => previous + 1, 21, undefined],
+  ])('%s', async (_, updater, expected, outcome) => {
+    const { entryKey, heldReadCount, holdReads, readEntry, releaseReads, writeExternally, usePersistedState } =
+      setupAsync({ a: 10 }, { ownChanges: 'unreported' })
 
     holdReads()
 
@@ -2318,23 +2326,21 @@ describe('a waiting updater that throws', () => {
 
     await flushPendingWork()
 
-    const rejection = startWrite(() =>
-      hook.result.current[1](() => {
-        throw new Error('updater failed')
-      }),
-    ).catch((err: unknown) => err)
+    const settled = startWrite(() => hook.result.current[1](updater)).catch((err: unknown) => err)
 
     await flushPendingWork()
 
-    // The load, the report check, then the updater's turn.
+    // Held: the load, the report check and the updater's read; released together below.
     expect(heldReadCount()).toBe(3)
 
     await act(async () => {
       releaseReads()
+      await settled
     })
 
-    expect(await rejection).toBeInstanceOf(Error)
-    expect(hook.result.current[0]).toBe(20)
+    expect(await settled).toEqual(outcome)
+    expect(readEntry()).toEqual({ a: expected })
+    expect(hook.result.current[0]).toBe(expected)
   })
 })
 
