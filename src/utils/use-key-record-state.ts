@@ -126,12 +126,10 @@ let lastRecordOrder = 0
  * from the record, and the key action carries it into the state. The rule is approximate: a setter from a
  * render React discarded that escapes through a ref is newer as well (#992).
  *
- * On a backend with waiting updates, such a setter acts on its discarded record while that record is newer
- * than the committed one. The record takes each value the setter sets while no update for the record waits,
- * so the setter's next updater starts from the last of them, not from storage; before the first, its
- * updaters wait for storage. A setter that escaped a discarded mount is not newer: its committed record is
- * its own, seeded in that render and never moved, so the key check below returns it, and the setter acts on
- * it for good.
+ * Such a setter acts on its discarded record while that record is newer than the committed one. A setter
+ * that escaped a discarded mount is not newer: its committed record is its own, seeded in that render and
+ * never moved, so the key check below returns it, and the setter acts on it for good. Which of its values
+ * the record takes is up to the backend's `waitingUpdates`.
  *
  * A setter of the committed key, kept from any visit of it, acts on the committed record. One kept from an
  * earlier visit and called before the hook's commit effect runs, in the render or commit that returns to its
