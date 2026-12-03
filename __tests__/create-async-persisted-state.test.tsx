@@ -1027,6 +1027,42 @@ describe('a key change before the new key has loaded', () => {
     expect(result.current[0]).toBe(20)
     expect(rendered.filter(value => value !== 20)).toEqual([])
   })
+
+  test('shows the new key initial value from the first render with that key', async () => {
+    const { asyncStorage, holdReads, releaseReads } = createFakeAsyncStorage(
+      { 'persisted_state_hook:firstRender': JSON.stringify({ a: 1 }) },
+      0,
+      'unreported',
+    )
+    const [useFirstRenderState] = createAsyncPersistedState('firstRender', asyncStorage)
+    const shown: string[] = []
+    const Child = ({ itemKey, value }: { itemKey: string; value: number }) => {
+      useLayoutEffect(() => {
+        shown.push(`${itemKey}=${value}`)
+      }, [itemKey, value])
+
+      return null
+    }
+    const Parent = ({ itemKey }: { itemKey: string }) => {
+      const [value] = useFirstRenderState<number>(itemKey, 0)
+
+      return <Child itemKey={itemKey} value={value} />
+    }
+    const { rerender } = render(<Parent itemKey="a" />)
+
+    await flushPendingWork()
+
+    holdReads()
+    rerender(<Parent itemKey="b" />)
+
+    await flushPendingWork()
+
+    expect(shown).toEqual(['a=0', 'a=1', 'b=0'])
+
+    await act(async () => {
+      releaseReads()
+    })
+  })
 })
 
 describe('a value set in the commit that starts the load', () => {

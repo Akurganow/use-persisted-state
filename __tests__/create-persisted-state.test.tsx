@@ -268,6 +268,31 @@ describe('changing key', () => {
     expect(result.current[0]).toBe(20)
     expect(rendered.filter(value => value !== 20)).toEqual([])
   })
+
+  test('shows the new key stored value from the first render with that key', () => {
+    const { fakeStorage } = createFakeSyncStorage({
+      'persisted_state_hook:firstRender': JSON.stringify({ a: 1, b: 2 }),
+    })
+    const [useFirstRenderState] = createPersistedState('firstRender', fakeStorage)
+    const shown: string[] = []
+    const Child = ({ itemKey, value }: { itemKey: string; value: number }) => {
+      useLayoutEffect(() => {
+        shown.push(`${itemKey}=${value}`)
+      }, [itemKey, value])
+
+      return null
+    }
+    const Parent = ({ itemKey }: { itemKey: string }) => {
+      const [value] = useFirstRenderState<number>(itemKey, 0)
+
+      return <Child itemKey={itemKey} value={value} />
+    }
+    const { rerender } = render(<Parent itemKey="a" />)
+
+    rerender(<Parent itemKey="b" />)
+
+    expect(shown).toEqual(['a=1', 'b=2'])
+  })
 })
 
 /**

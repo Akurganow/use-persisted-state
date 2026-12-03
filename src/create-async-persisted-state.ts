@@ -113,7 +113,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     return queueEntryWrite(entry => getNewItem<T>(target.key, entry, value))
   }
 
-  // Queued behind earlier writes; no writeCount, since the reducer now holds another key and drops this record's reports.
+  // Queued behind earlier writes; no writeCount: the hook has committed another key, so the reducer drops this record's reports.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
     queueEntryWrite(entry =>
       getNewItem<T>(record.key, entry, resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)),
