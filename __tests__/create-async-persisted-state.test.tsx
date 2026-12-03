@@ -3048,6 +3048,51 @@ describe('an updater set during a render React discards, for the key the hook sh
   })
 })
 
+describe('an updater given before the load, whose turn comes after the load applied', () => {
+  test('starts from what storage holds at its turn, not from the value the load read', async () => {
+    const entryKey = 'persisted_state_hook:loadedThenWritten'
+    const { asyncStorage, heldRead, holdReads, releaseReads, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      0,
+      'unreported',
+    )
+    const [useLoadedState] = createAsyncPersistedState('loadedThenWritten', asyncStorage)
+
+    holdReads()
+
+    const hook = renderHook(() => useLoadedState<number>('a', 0))
+    const sibling = renderHook(() => useLoadedState<number>('a', 0))
+
+    await flushPendingWork()
+
+    const load = heldRead(0)
+    let siblingWrite: Promise<void> | void = Promise.resolve()
+    let write: Promise<void> | void = Promise.resolve()
+
+    act(() => {
+      siblingWrite = sibling.result.current[1](20)
+    })
+    act(() => {
+      write = hook.result.current[1](previous => previous + 1)
+    })
+
+    await act(async () => {
+      load.release()
+    })
+
+    expect(hook.result.current[0]).toBe(10)
+
+    await act(async () => {
+      releaseReads()
+      await siblingWrite
+      await write
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 21 })
+    expect(hook.result.current[0]).toBe(21)
+  })
+})
+
 describe('an updater queued behind one that waits for storage', () => {
   test('starts from the value the earlier one took, though its write failed', async () => {
     // The `1` holds the mount's load, so the record has taken nothing and both updaters wait.
