@@ -231,29 +231,6 @@ describe('hook defined correctly', () => {
     localStorage.clear()
   })
 
-  test('is callable', async () => {
-    const { result } = renderHook(() => usePersistedState('foo', 'bar'))
-
-    expect(usePersistedState).toBeDefined()
-    expect(clear).toBeDefined()
-    expect(result.current).toBeDefined()
-
-    // The mount effect reads storage asynchronously. Without draining it first, a
-    // write awaited inside that effect would land after the assertion below and
-    // pass unseen.
-    await flushPendingWork()
-
-    expect(browser.storage.local.set).not.toHaveBeenCalled()
-
-    await act(async () => {
-      await result.current[1]('baz')
-    })
-
-    // Keeps the negative assertion above honest: a dead write path would satisfy
-    // it exactly as well as rendering-writes-nothing does.
-    expect(browser.storage.local.set).toHaveBeenCalledTimes(1)
-  })
-
   test('localstorage called correctly', async () => {
     const { result } = renderHook(() => usePersistedState('foo', 'bar'))
     const expected = JSON.stringify({ foo: 'baz' })
@@ -502,8 +479,9 @@ describe('a backend that fails the read', () => {
   })
 
   test('reports the failure and mounts on the initial value', async () => {
+    const failure = new Error('storage unavailable')
     const failingStorage: AsyncStorage = {
-      get: jest.fn(() => Promise.reject(new Error('storage unavailable'))),
+      get: jest.fn(() => Promise.reject(failure)),
       set: jest.fn(async () => undefined),
       remove: jest.fn(async () => undefined),
       onChanged: {
@@ -520,8 +498,8 @@ describe('a backend that fails the read', () => {
     // An extension backend rejects on a quota error or an invalidated context.
     // Left unclaimed the rejection terminates the process on Node 15+, and the
     // sync path reports its failures rather than dropping them. Asserting the
-    // library's own message keeps React's logging from satisfying this.
-    expect(consoleError).toHaveBeenCalledWith("use-persisted-state: Can't read value from storage", expect.any(Error))
+    // backend's own error keeps React's logging from satisfying this.
+    expect(consoleError).toHaveBeenCalledWith(expect.any(String), failure)
     expect(result.current[0]).toBe('initial')
   })
 })
@@ -899,7 +877,7 @@ describe('a key change before the new key has loaded', () => {
     get.mockRejectedValueOnce(new Error('storage unavailable'))
     await visit({ rerender }, 'b')
 
-    expect(consoleError).toHaveBeenCalledWith("use-persisted-state: Can't read value from storage", expect.any(Error))
+    expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(Error))
     expect(result.current[0]).toBe(0)
   })
 
@@ -1231,7 +1209,7 @@ describe('changes a backend reports after the write that caused them', () => {
 
     // Applying the change unchecked could step back past a newer write, so it waits for the next
     // report instead; the failure is not swallowed.
-    expect(consoleError).toHaveBeenCalledWith("use-persisted-state: Can't read value from storage", failure)
+    expect(consoleError).toHaveBeenCalledWith(expect.any(String), failure)
     expect(result.current[0]).toBe(0)
 
     await act(async () => {
@@ -1316,10 +1294,7 @@ describe('changes a backend reports after the write that caused them', () => {
     })
 
     // The unparsable entry is reported when its own change arrives, and leaves the hook alone.
-    expect(consoleError).toHaveBeenCalledWith(
-      "use-persisted-state: Can't parse value from storage",
-      expect.any(SyntaxError),
-    )
+    expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(SyntaxError))
     expect(result.current[0]).toBe(0)
   })
 

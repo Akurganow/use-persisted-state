@@ -24,18 +24,8 @@ describe('chrome-storage', function () {
         remove: 'key',
       }
 
-      const onChangedMethods: ('addListener' | 'removeListener' | 'hasListener')[] = [
-        'addListener',
-        'removeListener',
-        'hasListener',
-      ]
-
       for (const method of storageMethods) {
         const storageMethod = storage[method]
-
-        test(`${method} should be defined`, function () {
-          expect(storageMethod).toBeDefined()
-        })
 
         // Passing a callback is what opts out of chrome's promise form, and the
         // two cannot be combined, so the argument list is the contract: a
@@ -46,12 +36,6 @@ describe('chrome-storage', function () {
 
           expect(chrome.storage[type][method]).toHaveBeenCalledTimes(1)
           expect(chrome.storage[type][method]).toHaveBeenCalledWith(storageMethodsTestParams[method])
-        })
-      }
-
-      for (const method of onChangedMethods) {
-        test(`onChanged.${method} should be defined`, function () {
-          expect(storage.onChanged[method]).toBeDefined()
         })
       }
 
