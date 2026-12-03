@@ -134,11 +134,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     target.waitingCount += 1
 
     return queueEntryWrite(entry => {
-      // A value a load or report applied is an older read of this entry; only a set made here is newer.
-      const newValue =
-        target.valueSource.current.from === 'caller' && isFunction(newState)
-          ? newState(target.latestValue)
-          : resolveStoredUpdate<T>(target.key, () => target.initialValue, newState, entry)
+      const newValue = resolveStoredUpdate<T>(target.key, () => target.initialValue, newState, entry)
 
       // A record that has not run may be from a discarded render; its updaters must keep starting from storage.
       if (target.run) onResolved(newValue, target.run.isActive)
