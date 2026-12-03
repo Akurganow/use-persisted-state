@@ -262,8 +262,10 @@ rendering](#server-side-rendering)). The extension adapters report every change 
 made it, on their own schedule. The web storage adapters report their own writes as they make them, and
 other documents' changes through the `storage` event; a write made directly to `localStorage` or
 `sessionStorage` in the same document is not reported (see the [Storage API contract
-notes](docs/storage-api.md#contract-notes)). A custom adapter that reports only other writers' changes
-works too.
+notes](docs/storage-api.md#contract-notes)). A custom adapter may report only other writers' changes. A
+hook on it still shows its own sets and applies the changes it reports. Other hooks on the same key in
+the same document do not see that hook's writes. `clear()` empties storage but does not reset mounted
+hooks.
 
 An asynchronous backend can report a change after newer writes have already landed — extension
 storage reports each write on its own schedule, possibly after the write's promise has settled. So

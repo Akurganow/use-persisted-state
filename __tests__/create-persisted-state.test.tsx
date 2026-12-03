@@ -1344,13 +1344,17 @@ describe('a setter kept while the key changes and changes back', () => {
       })
     } catch (err) {
       thrown = err
+    }
+
+    // Asserted before the restore, which clears the calls the spy recorded.
+    try {
+      expect(consoleError).not.toHaveBeenCalled()
     } finally {
       consoleError.mockRestore()
     }
 
     expect(thrown).toBeInstanceOf(SyntaxError)
     expect(updater).not.toHaveBeenCalled()
-    expect(consoleError).not.toHaveBeenCalled()
     expect(stored[entryKey]).toBe('{not json')
   })
 
@@ -1377,12 +1381,16 @@ describe('a setter kept while the key changes and changes back', () => {
       })
     } catch (err) {
       thrown = err
+    }
+
+    // Asserted before the restore, which clears the calls the spy recorded.
+    try {
+      expect(consoleError).not.toHaveBeenCalled()
     } finally {
       consoleError.mockRestore()
     }
 
     expect(thrown).toBeInstanceOf(SyntaxError)
-    expect(consoleError).not.toHaveBeenCalled()
     expect(stored[entryKey]).toBe('{not json')
   })
 

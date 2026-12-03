@@ -99,7 +99,7 @@ function isReportStillCurrent<T>(
   // for this record.
   if (!run?.isActive) return false
 
-  // `writeCount`: a write issued after the read was queued is newer than anything the read could confirm.
+  // `writeCount`: a write counted after the read was queued is newer than anything the read could confirm.
   if (record.writeCount !== writesBeforeRead) return false
 
   // Storage has moved past this report; the change that moved it is reported in turn.
@@ -183,13 +183,14 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
   /*
    * What each route moves, on the record a setter acts on:
    * - `persist`: `takenCount` (`onTake`) and `writeCount` move at call time.
-   * - `waitingUpdates.persistWaiting`: `writeCount` and `waitingCount` move at call time; `takenCount` at
-   *   the update's turn, if the record takes the value (see `persistWaiting`); `waitingCount` moves back once
-   *   the write settles.
+   * - `waitingUpdates.persistWaiting`: `waitingCount` moves at call time and back once the write settles;
+   *   `writeCount` at the update's turn, once it has a value, and `takenCount` then if the record takes it
+   *   (see `persistWaiting`). An update that fails before it has a value moves neither, since it writes
+   *   nothing.
    * - `persistUncommitted`: none of the three moves. No record this visit holds gets the value, so no load
    *   or report check of this visit has to yield to it.
-   * A report check yields to a write counted after it started; a load yields to a value taken after it
-   * started.
+   * A report check yields to a write counted after it started, and waits for a waiting update to settle
+   * (see `applyReportedValue`); a load yields to a value taken after it started.
    */
   const persist = <T>(target: AsyncKeyRecord<T>, value: T): Promise<void> => {
     target.writeCount += 1
@@ -208,7 +209,6 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     newState: React.SetStateAction<T>,
     take: (value: T, shouldShow: boolean) => void,
   ): Promise<void> => {
-    target.writeCount += 1
     target.waitingCount += 1
 
     const write = queueEntryWrite(entry => {
@@ -216,6 +216,10 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       // on a value the record took, is used even when the entry cannot be read: the record takes it as below,
       // and `getNewItem` then rejects, as on the route that applies at once.
       const newValue = resolveWaitingUpdate<T>(target, newState, entry)
+
+      // Counted only now: an updater that throws, or an entry it cannot start from, writes nothing, and a
+      // report that storage still holds must not yield to it.
+      target.writeCount += 1
 
       // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed
       // again in between shows the value. By the state of the run:
@@ -278,17 +282,30 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
         const run = visitRecord.run
         const writesBeforeRead = visitRecord.writeCount
 
-        readEntry().then(
-          entry => {
-            if (isReportStillCurrent(visitRecord, run, writesBeforeRead, entry, source)) {
-              applyVisitValue(reportedValue, source)
-            }
-          },
-          (err: unknown) => {
-            // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
-            console.error("use-persisted-state: Can't read value from storage", err)
-          },
-        )
+        const checkReport = (): void => {
+          readEntry().then(
+            entry => {
+              // An update still waiting was set after this read was queued, and counts as a write only once
+              // it has a value. It may yet take one newer than the report, or fail and write nothing, so
+              // read again behind it and decide then.
+              if (run?.isActive && visitRecord.writeCount === writesBeforeRead && visitRecord.waitingCount > 0) {
+                checkReport()
+
+                return
+              }
+
+              if (isReportStillCurrent(visitRecord, run, writesBeforeRead, entry, source)) {
+                applyVisitValue(reportedValue, source)
+              }
+            },
+            (err: unknown) => {
+              // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
+              console.error("use-persisted-state: Can't read value from storage", err)
+            },
+          )
+        }
+
+        checkReport()
       },
       [visitRecord, applyVisitValue],
     )

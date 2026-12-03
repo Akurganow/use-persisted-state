@@ -3747,10 +3747,10 @@ describe('a set that waits for storage on an entry that cannot be read', () => {
 })
 
 describe('a report checked while a setter kept from an earlier visit waits for storage', () => {
-  test('yields to that update, which is counted as a write as soon as the setter is called', async () => {
+  test('yields to that update, deciding only once the update has settled', async () => {
     // The return visit has not loaded, so the kept setter's updater waits for the entry. A report checked
-    // meanwhile reads `a: 12` and settles while that update's read is still held. Counting the write only
-    // once it lands would let the check apply 12, which the update is about to replace with 13.
+    // meanwhile reads `a: 12` and settles while that update's read is still held. Deciding then would apply
+    // 12, which the update is about to replace with 13.
     const entryKey = 'persisted_state_hook:waitingWrite'
     const { asyncStorage, holdReads, pendingReadCount, releaseRead, releaseReads, stored, writeExternally } =
       createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) }, 0, 'unreported')
@@ -3787,8 +3787,8 @@ describe('a report checked while a setter kept from an earlier visit waits for s
 
     expect(pendingReadCount()).toBe(3)
 
-    // Settled while the kept setter's read is still held, so its write has not landed: only a write counted
-    // when the setter was called makes the check yield, and the return visit still shows its initial value.
+    // Settled while the kept setter's read is still held, so the update has no value yet: the check reads
+    // again behind it, and the return visit still shows its initial value.
     await act(async () => {
       releaseRead(reportCheck)
     })
@@ -3810,6 +3810,112 @@ describe('a report checked while a setter kept from an earlier visit waits for s
 
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 13 })
     expect(hook.result.current[0]).toBe(13)
+  })
+})
+
+describe('a report checked around a waiting update that fails before it takes a value', () => {
+  // Mounts with the load held, so the record has taken nothing and an updater waits. The load read `a: 10`;
+  // another writer then stores 12, and the hook starts checking its report.
+  const mountWithReportedChange = async (entryName: string) => {
+    const entryKey = `persisted_state_hook:${entryName}`
+    const fake = createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) }, 1, 'immediate')
+    const [useReportedState] = createAsyncPersistedState(entryName, fake.asyncStorage)
+    const hook = renderHook(() => useReportedState<number>('a', 0))
+
+    await flushPendingWork()
+
+    fake.holdReads()
+
+    return { ...fake, entryKey, hook }
+  }
+
+  const setFailingUpdater = (hook: { result: { current: UsePersistedState<number> } }): Promise<unknown> => {
+    let rejection: Promise<unknown> = Promise.resolve()
+
+    act(() => {
+      rejection = Promise.resolve(
+        hook.result.current[1](() => {
+          throw new Error('updater failed')
+        }),
+      ).catch((err: unknown) => err)
+    })
+
+    return rejection
+  }
+
+  // Fails if the update counts as a write before it has a value: the check yields to a write that never
+  // happens, and the hook keeps the load's stale 10 while storage holds 12.
+  test.each([
+    ['settles while the update still waits', 'whileWaiting', [1, 1]],
+    ['settles after the update has failed', 'afterFailing', [2, 1]],
+  ])('is applied when it %s', async (_, entryName, releaseOrder) => {
+    const { entryKey, hook, pendingReadCount, releaseRead, releaseReads, stored, writeExternally } =
+      await mountWithReportedChange(entryName)
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 12 }) })
+    })
+
+    await flushPendingWork()
+
+    const rejection = setFailingUpdater(hook)
+
+    await flushPendingWork()
+
+    // Held in this order: the load, the report check, the update's read. Each release below names the
+    // position of the read it settles in the list as it stands then.
+    expect(pendingReadCount()).toBe(3)
+
+    for (const position of releaseOrder) {
+      await act(async () => {
+        releaseRead(position)
+      })
+    }
+
+    expect(await rejection).toBeInstanceOf(Error)
+
+    // Whatever the check read again behind the update, then the load, which yields to the value taken.
+    await act(async () => {
+      releaseReads()
+    })
+    await flushPendingWork()
+
+    expect(hook.result.current[0]).toBe(12)
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
+  })
+
+  test('is applied when it starts after the update was set', async () => {
+    // Fails if a failed update takes back a write it counted: a check that started after the set would see
+    // the count fall and drop a report storage still holds.
+    const { entryKey, hook, pendingReadCount, releaseRead, releaseReads, writeExternally } =
+      await mountWithReportedChange('afterSet')
+    const rejection = setFailingUpdater(hook)
+
+    await flushPendingWork()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 12 }) })
+    })
+
+    await flushPendingWork()
+
+    // Held: the load, then the update's read; the check reads only behind the update.
+    const updateRead = 1
+
+    expect(pendingReadCount()).toBe(2)
+
+    await act(async () => {
+      releaseRead(updateRead)
+    })
+
+    expect(await rejection).toBeInstanceOf(Error)
+
+    await act(async () => {
+      releaseReads()
+    })
+    await flushPendingWork()
+
+    expect(hook.result.current[0]).toBe(12)
   })
 })
 
