@@ -1362,6 +1362,34 @@ describe('a setter kept while the key changes and changes back', () => {
     expect(JSON.parse(stored['persisted_state_hook:roundTripInitial'])).toEqual({ a: 101 })
     expect(hook.result.current[0]).toBe(200)
   })
+
+  test('throws for an entry it cannot read before calling the updater, logging nothing and leaving it', () => {
+    const { hook, silentEntries } = mountRoundTripHook('silent')
+    const keptSetter = hook.result.current[1]
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    const updater = jest.fn((previous: number) => previous + 1)
+    let thrown: unknown
+
+    hook.rerender({ itemKey: 'b' })
+    silentEntries[entryKey] = '{not json'
+
+    try {
+      try {
+        act(() => {
+          keptSetter(updater)
+        })
+      } catch (err) {
+        thrown = err
+      }
+
+      expect(thrown).toBeInstanceOf(Error)
+      expect(updater).not.toHaveBeenCalled()
+      expect(consoleError).not.toHaveBeenCalled()
+      expect(silentEntries[entryKey]).toBe('{not json')
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
 })
 
 describe('a lazy initial value of a key the hook has left', () => {
@@ -1391,6 +1419,26 @@ describe('a lazy initial value of a key the hook has left', () => {
 
     expect(initializeA).not.toHaveBeenCalled()
     expect(JSON.parse(stored[entryKey])).toEqual({ a: expected })
+  })
+
+  test('runs for an updater when the key holds nothing', () => {
+    const { fakeStorage, stored } = createFakeSyncStorage()
+    const [useLeftLazyState] = createPersistedState('leftLazyEmpty', fakeStorage)
+    const initializeA = jest.fn(() => 1)
+    const hook = renderHook(({ itemKey }) => useLeftLazyState<number>(itemKey, initialValueFor(itemKey, initializeA)), {
+      initialProps: { itemKey: 'a' },
+    })
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+    initializeA.mockClear()
+
+    act(() => {
+      keptSetter(previous => previous + 1)
+    })
+
+    expect(initializeA).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(stored['persisted_state_hook:leftLazyEmpty'])).toEqual({ a: 2 })
   })
 })
 

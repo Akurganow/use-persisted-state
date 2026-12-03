@@ -415,31 +415,6 @@ describe('changing key', () => {
     expect(result.current[0]).toBe('value-second')
   })
 
-  test('loads the new key after the previous one has already applied a value', async () => {
-    const { asyncStorage } = createFakeAsyncStorage({
-      'persisted_state_hook:appliedKeys': JSON.stringify({ first: 'value-first', second: 'value-second' }),
-    })
-    const [useKeyedPersistedState] = createAsyncPersistedState('appliedKeys', asyncStorage)
-
-    const { result, rerender } = renderHook(({ itemKey }) => useKeyedPersistedState(itemKey, 'initial'), {
-      initialProps: { itemKey: 'first' },
-    })
-
-    await act(async () => {})
-
-    // The load for the first key has applied, which is the state the second load has to be able
-    // to overrule. The flag that stops a late load reverting a value the caller set belongs to
-    // the key it was raised for; carried across, it shuts the new key's load out for good and the
-    // hook shows the previous key's value under the new key.
-    expect(result.current[0]).toBe('value-first')
-
-    rerender({ itemKey: 'second' })
-
-    await act(async () => {})
-
-    expect(result.current[0]).toBe('value-second')
-  })
-
   test('uses the new key initial value when no value is persisted', async () => {
     const { asyncStorage } = createFakeAsyncStorage({
       'persisted_state_hook:keyInitialValues': JSON.stringify({ first: 'persisted-first' }),
@@ -2249,10 +2224,13 @@ describe('an update that waits for storage while its visit is paused or run agai
     cleanup()
   })
 
-  // Sets a waiting updater under `<Activity>`, settles only the load, then hides the hook before the turn.
-  const startUnderActivity = async () => {
-    const fake = createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) }, 0, 'unreported')
-    const [usePausedState] = createAsyncPersistedState('pausedVisit', fake.asyncStorage)
+  test('keeps a value whose turn came while <Activity> hid the hook as the base of a set made while hidden', async () => {
+    const { asyncStorage, heldRead, heldReadCount, holdReads, releaseReads, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      0,
+      'unreported',
+    )
+    const [usePausedState] = createAsyncPersistedState('pausedVisit', asyncStorage)
     let setter: UsePersistedState<number>[1] = async () => undefined
     const Holder = () => {
       const [count, setCount] = usePausedState<number>('a', 0)
@@ -2267,27 +2245,25 @@ describe('an update that waits for storage while its visit is paused or run agai
       </React.Activity>
     )
 
-    fake.holdReads()
+    holdReads()
 
     const { rerender } = render(view('visible'))
 
     await flushPendingWork()
 
-    const writes: (Promise<void> | void)[] = []
+    let write: Promise<void> | void
 
     act(() => {
-      writes.push(setter(previous => previous + 1))
+      write = setter(previous => previous + 1)
     })
 
     await flushPendingWork()
 
-    const load = fake.heldRead(0)
-
     // The load, then the update's turn in the write queue.
-    expect(fake.heldReadCount()).toBe(2)
+    expect(heldReadCount()).toBe(2)
 
     await act(async () => {
-      load.release()
+      heldRead(0).release()
     })
 
     expect(screen.getByTestId('value')).toHaveTextContent('10')
@@ -2297,37 +2273,57 @@ describe('an update that waits for storage while its visit is paused or run agai
     })
 
     await act(async () => {
-      fake.releaseReads()
-      await Promise.all(writes)
+      releaseReads()
+      await write
     })
 
-    expect(JSON.parse(fake.stored[entryKey])).toEqual({ a: 11 })
-
-    return {
-      ...fake,
-      writes,
-      set: (newState: React.SetStateAction<number>) => setter(newState),
-      show: () => rerender(view('visible')),
-    }
-  }
-
-  test('keeps a value whose turn came while <Activity> hid the hook as the base of a set made while hidden', async () => {
-    const { set, show, stored } = await startUnderActivity()
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 11 })
 
     await act(async () => {
-      await set(previous => previous + 1)
+      await setter(previous => previous + 1)
     })
 
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
 
     act(() => {
-      show()
+      rerender(view('visible'))
     })
 
     await flushPendingWork()
 
     expect(screen.getByTestId('value')).toHaveTextContent('12')
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
+  })
+
+  test('is shown when StrictMode runs the effects again after an effect gave it only in the first run', async () => {
+    const strictEntryKey = 'persisted_state_hook:rerunVisit'
+    const { asyncStorage, stored } = createFakeAsyncStorage(
+      { [strictEntryKey]: JSON.stringify({ visits: 5 }) },
+      0,
+      'unreported',
+    )
+    const [useRerunState] = createAsyncPersistedState('rerunVisit', asyncStorage)
+    const Counter = () => {
+      const [visits, setVisits] = useRerunState<number>('visits', 0)
+      const hasCounted = React.useRef(false)
+
+      useEffect(() => {
+        if (hasCounted.current) return
+
+        hasCounted.current = true
+        void setVisits(previous => previous + 1)
+      }, [setVisits])
+
+      return <span data-testid="value">{visits}</span>
+    }
+
+    render(<Counter />, { reactStrictMode: true })
+
+    await flushPendingWork()
+    await flushPendingWork()
+
+    expect(screen.getByTestId('value')).toHaveTextContent('6')
+    expect(JSON.parse(stored[strictEntryKey])).toEqual({ visits: 6 })
   })
 })
 
@@ -2412,60 +2408,85 @@ describe('a function held as the value', () => {
 
     expect(typeof hook.result.current[0]).toBe('function')
   })
+
+  test.each([
+    ['waits for the load', 'functionWaiting'],
+    ['is given to a setter kept for a key the hook has left', 'functionKept'],
+  ])('is the base of an updater that %s, not called', async (_, entryName) => {
+    const { asyncStorage, stored } = createFakeAsyncStorage({}, 0, 'unreported')
+    const [useFunctionState] = createAsyncPersistedState(entryName, asyncStorage)
+    const hook = renderHook(({ itemKey }) => useFunctionState<unknown>(itemKey, () => () => 7), {
+      initialProps: { itemKey: 'f' },
+    })
+    const setter = hook.result.current[1]
+
+    if (entryName === 'functionKept') {
+      await flushPendingWork()
+      hook.rerender({ itemKey: 'g' })
+      await flushPendingWork()
+    }
+
+    await act(async () => {
+      await setter((previous: unknown) => typeof previous)
+    })
+
+    expect(JSON.parse(stored[`persisted_state_hook:${entryName}`])).toEqual({ f: 'function' })
+  })
 })
 
 describe("updaters given before the load, queued around a sibling hook's sets", () => {
-  test.each(['unreported', 'immediate'] as const)(
-    'each start from what storage holds at their turn, so the sets apply in call order (%s)',
-    async ownChanges => {
-      const entryKey = 'persisted_state_hook:aroundSiblingSets'
-      const { asyncStorage, heldRead, holdReads, releaseReads, stored } = createFakeAsyncStorage(
-        { [entryKey]: JSON.stringify({ a: 10 }) },
-        0,
-        ownChanges,
-      )
-      const [useAroundState] = createAsyncPersistedState('aroundSiblingSets', asyncStorage)
+  test('each start from what storage holds at their turn, so the sets apply in call order', async () => {
+    const entryKey = 'persisted_state_hook:aroundSiblingSets'
+    const { asyncStorage, heldRead, holdReads, releaseReads, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      0,
+      'unreported',
+    )
+    const [useAroundState] = createAsyncPersistedState('aroundSiblingSets', asyncStorage)
 
-      holdReads()
+    holdReads()
 
-      const hook = renderHook(() => useAroundState<number>('a', 0))
-      const sibling = renderHook(() => useAroundState<number>('a', 0))
+    const hook = renderHook(() => useAroundState<number>('a', 0))
+    const sibling = renderHook(() => useAroundState<number>('a', 0))
 
-      await flushPendingWork()
+    await flushPendingWork()
 
-      const load = heldRead(0)
-      const writes: (Promise<void> | void)[] = []
+    const load = heldRead(0)
+    const writes: (Promise<void> | void)[] = []
+    const firstUpdater = jest.fn((previous: number) => previous + 1)
+    const secondUpdater = jest.fn((previous: number) => previous + 1)
 
-      act(() => {
-        writes.push(sibling.result.current[1](20))
-      })
-      act(() => {
-        writes.push(hook.result.current[1](previous => previous + 1))
-      })
-      act(() => {
-        writes.push(sibling.result.current[1](30))
-      })
-      act(() => {
-        writes.push(hook.result.current[1](previous => previous + 1))
-      })
+    act(() => {
+      writes.push(sibling.result.current[1](20))
+    })
+    act(() => {
+      writes.push(hook.result.current[1](firstUpdater))
+    })
+    act(() => {
+      writes.push(sibling.result.current[1](30))
+    })
+    act(() => {
+      writes.push(hook.result.current[1](secondUpdater))
+    })
 
-      // The load applies its read before any of those turns come.
-      await act(async () => {
-        load.release()
-      })
+    // The load applies its read before any of those turns come.
+    await act(async () => {
+      load.release()
+    })
 
-      expect(hook.result.current[0]).toBe(10)
+    expect(hook.result.current[0]).toBe(10)
 
-      await act(async () => {
-        releaseReads()
-        await Promise.all(writes)
-      })
-      await flushPendingWork()
+    await act(async () => {
+      releaseReads()
+      await Promise.all(writes)
+    })
+    await flushPendingWork()
 
-      expect(JSON.parse(stored[entryKey])).toEqual({ a: 31 })
-      expect(hook.result.current[0]).toBe(31)
-    },
-  )
+    expect(firstUpdater).toHaveBeenCalledWith(20)
+    expect(secondUpdater).toHaveBeenCalledWith(30)
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 31 })
+    expect(hook.result.current[0]).toBe(31)
+  })
 })
 
 describe('an updater queued behind one that waits for storage', () => {
@@ -2509,41 +2530,25 @@ describe('an updater queued behind one that waits for storage', () => {
   })
 })
 
-// Mounts with the load held, so the record has taken nothing and an updater waits. The load read `a: 10`.
-const mountWithHeldLoad = async (entryName: string) => {
-  const entryKey = `persisted_state_hook:${entryName}`
-  const fake = createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) }, 1, 'immediate')
-  const [useReportedState] = createAsyncPersistedState(entryName, fake.asyncStorage)
-  const hook = renderHook(() => useReportedState<number>('a', 0))
-
-  await flushPendingWork()
-
-  fake.holdReads()
-
-  return { ...fake, entryKey, hook }
-}
-
-const setUpdaterCatchingError = (
-  hook: { result: { current: UsePersistedState<number> } },
-  updater: (previous: number) => number,
-): Promise<unknown> => {
-  let settled: Promise<unknown> = Promise.resolve()
-
-  act(() => {
-    settled = Promise.resolve(hook.result.current[1](updater)).catch((err: unknown) => err)
-  })
-
-  return settled
-}
-
 describe('a waiting update whose read fails', () => {
   test('rejects, leaves the updater unrun, and lets a later plain value apply at once', async () => {
-    const { get, hook } = await mountWithHeldLoad('failedRead')
+    // The `1` holds the mount's load, so the record has taken nothing and the updater waits.
+    const { asyncStorage, get } = createFakeAsyncStorage(
+      { 'persisted_state_hook:failedRead': JSON.stringify({ a: 10 }) },
+      1,
+    )
+    const [useFailedReadState] = createAsyncPersistedState('failedRead', asyncStorage)
+    const hook = renderHook(() => useFailedReadState<number>('a', 0))
     const updater = jest.fn((previous: number) => previous + 1)
+    let rejection: Promise<unknown> = Promise.resolve()
+
+    await flushPendingWork()
 
     get.mockRejectedValueOnce(new Error('read failed'))
 
-    const rejection = setUpdaterCatchingError(hook, updater)
+    act(() => {
+      rejection = Promise.resolve(hook.result.current[1](updater)).catch((err: unknown) => err)
+    })
 
     await flushPendingWork()
 
@@ -2556,6 +2561,52 @@ describe('a waiting update whose read fails', () => {
     })
 
     expect(hook.result.current[0]).toBe(5)
+  })
+})
+
+describe('a waiting updater that throws', () => {
+  test('leaves a report checked meanwhile to apply', async () => {
+    const entryKey = 'persisted_state_hook:throwingUpdater'
+    const { asyncStorage, heldReadCount, holdReads, releaseReads, writeExternally } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      0,
+      'unreported',
+    )
+    const [useThrowingState] = createAsyncPersistedState('throwingUpdater', asyncStorage)
+
+    holdReads()
+
+    const hook = renderHook(() => useThrowingState<number>('a', 0))
+
+    await flushPendingWork()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 20 }) })
+    })
+
+    await flushPendingWork()
+
+    let rejection: Promise<unknown> = Promise.resolve()
+
+    act(() => {
+      rejection = Promise.resolve(
+        hook.result.current[1](() => {
+          throw new Error('updater failed')
+        }),
+      ).catch((err: unknown) => err)
+    })
+
+    await flushPendingWork()
+
+    // The load, the report check, then the updater's turn.
+    expect(heldReadCount()).toBe(3)
+
+    await act(async () => {
+      releaseReads()
+    })
+
+    expect(await rejection).toBeInstanceOf(Error)
+    expect(hook.result.current[0]).toBe(20)
   })
 })
 

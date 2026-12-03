@@ -130,13 +130,12 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     newState: React.SetStateAction<T>,
     onResolved: (value: T, shouldShow: boolean) => void,
   ): Promise<void> => {
-    target.writeCount += 1
     target.waitingCount += 1
 
     return queueEntryWrite(entry => {
       const newValue = resolveStoredUpdate<T>(target.key, () => target.initialValue, newState, entry)
 
-      // A record that has not run may be from a discarded render; its updaters must keep starting from storage.
+      // A record that has not run may be from a discarded render; taking nothing keeps its later updaters waiting.
       if (target.run) onResolved(newValue, target.run.isActive)
 
       return getNewItem<T>(target.key, entry, newValue)
@@ -172,7 +171,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 
     // A report can arrive after newer writes have landed, so it applies only while storage still holds it.
     // shortcut: report checks assume the backend answers reads in call order; number the checks if one does not.
-    // shortcut: any set made during a check drops the report, even one that fails; the next change or load corrects it.
+    // shortcut: a set applied at once drops a report under check, even if it fails; the next change or load corrects it.
     const applyReportedValue = useCallback(
       (reportedValue: T, source: ValueSource): void => {
         const { run, writeCount } = visitRecord
