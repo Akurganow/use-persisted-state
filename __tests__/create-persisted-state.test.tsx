@@ -1113,9 +1113,10 @@ describe('the commits a key change costs', () => {
 
   test('are one to mount and two to change the key, with the record and its setter kept', () => {
     // The key change is committed by one update from the hook's layout effect, which is dispatched only
-    // around a key change: dispatching it on every commit would add a commit to each mount and each key
-    // change. That update carries the record the render showed, the very object, so the setter returned by
-    // the first render with the new key is the one kept after the commit and the subscription stays put.
+    // while the state is behind the key: dispatching it on every commit would add a commit to each mount and
+    // each key change. That update carries the record the render showed, the very object, so the setter
+    // returned by the first render with the new key is the one kept after the commit and the subscription
+    // stays put.
     const { fakeStorage } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 2 }) })
     const [useCommitState] = createPersistedState('commits', fakeStorage)
     const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
@@ -1153,6 +1154,53 @@ describe('the commits a key change costs', () => {
     expect(commits).toBe(2)
     expect(settersForB.size).toBe(1)
     expect(addListener.mock.calls.length - subscriptionsBeforeKeyChange).toBe(1)
+  })
+})
+
+describe('a key change made before the state caught up with the previous one', () => {
+  const entryKey = 'persisted_state_hook:secondKeyChange'
+
+  beforeEach(() => {
+    cleanup()
+  })
+
+  test('is committed, so the setter for the newest key changes what the hook shows', () => {
+    // The parent's layout effect turns `b` into `c` in the commit that brought `b`, after the hook's own
+    // layout effect dispatched `b`. The state is behind the key on both renders, so only the record the
+    // render shows tells the hook's effect that `c` still has to be committed.
+    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 2, c: 3 }) })
+    const [useSecondKeyState] = createPersistedState('secondKeyChange', fakeStorage)
+    let setter: UsePersistedState<number>[1] = () => undefined
+    const Holder = ({ itemKey }: { itemKey: string }) => {
+      const [value, setValue] = useSecondKeyState(itemKey, 0)
+
+      setter = setValue
+
+      return <span data-testid="value">{`${itemKey}:${value}`}</span>
+    }
+    const Parent = ({ requestedKey }: { requestedKey: string }) => {
+      const [redirectedKey, setRedirectedKey] = useState<string>()
+      const itemKey = redirectedKey ?? requestedKey
+
+      useLayoutEffect(() => {
+        if (itemKey === 'b') setRedirectedKey('c')
+      }, [itemKey])
+
+      return <Holder itemKey={itemKey} />
+    }
+
+    const { rerender } = render(<Parent requestedKey="a" />)
+
+    rerender(<Parent requestedKey="b" />)
+
+    expect(screen.getByTestId('value')).toHaveTextContent('c:3')
+
+    act(() => {
+      setter(30)
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 1, b: 2, c: 30 })
+    expect(screen.getByTestId('value')).toHaveTextContent('c:30')
   })
 })
 
