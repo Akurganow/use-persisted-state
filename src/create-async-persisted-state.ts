@@ -35,8 +35,8 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
  * Whether a set for `record` waits for storage instead of applying at once. Until the record has taken a
  * value, it holds only its starting value, which need not be what the key stores, so an updater, from
  * whichever setter, has nothing to start from and waits; a plain value needs no base. While an earlier
- * update waits, until its write settles, every later set waits behind it, so values apply in the order the
- * setters were called.
+ * update waits, until its write settles, every later set waits behind it, so the record takes values, and
+ * storage holds them, in the order the setters were called.
  */
 function shouldWaitForStorage<T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean {
   return record.waitingCount > 0 || (record.takenCount === 0 && isFunction(newState))
@@ -99,7 +99,9 @@ function isLoadStillCurrent<T>(record: AsyncKeyRecord<T>, run: VisitRun | undefi
   // `takenCount`: a value taken after the load began is newer than what it read; one taken before it, such
   // as a plain value a child's mount effect sets in the same commit, is already part of that read. An
   // updater set there waits for storage: its write is queued before the load starts, and the load reads
-  // behind it; see `persistWaiting`.
+  // behind it. Its turn therefore comes either after the load began, when the value it takes moves
+  // `takenCount` and the load yields, or before the run opens, when it takes nothing and the load reads what
+  // it wrote; see `persistWaiting`.
   return record.takenCount === takenBeforeLoad
 }
 
@@ -188,8 +190,8 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     target.waitingCount += 1
 
     const write = queueEntryWrite(entry => {
-      // Only an updater starts from storage. A plain value is taken even from an entry that cannot be read,
-      // and `getNewItem` then rejects, as on the route that applies at once.
+      // Only an updater starts from storage. A plain value is used even when the entry cannot be read, and
+      // `getNewItem` then rejects, as on the route that applies at once.
       const newValue = isFunction(newState)
         ? resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
         : newState
@@ -197,13 +199,12 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed
       // again in between shows the value. By the state of the run:
       // - open: the record takes the value and shows it;
-      // - ended, or closed while `<Activity>` hides the hook: it takes the value without showing it, since
-      //   `<Activity>` can show the visit again and a setter kept past unmount still acts on the record;
-      // - unset: it takes nothing. Nothing has read storage for the record yet, so whatever reads it next
-      //   reads behind this write: its load, once its run opens, or a later updater, which waits for storage
-      //   because the record has taken nothing. A record React discarded stays unset, and only a setter that
-      //   escaped its render reaches it (see `findSetterTarget`). The exception is a plain value that setter
-      //   sets: the record takes it at once, and the setter's next updater starts from it, not from storage.
+      // - ended (on unmount, on a key change, or while `<Activity>` hides the hook): it takes the value without
+      //   showing it, since `<Activity>` can show the visit again and a setter kept past unmount still acts on
+      //   the record;
+      // - unset: it takes nothing; whatever reads storage for the record next, its load once its run opens or
+      //   an updater that waits because the record has taken nothing, reads behind this write. A record React
+      //   discarded stays unset; see `findSetterTarget` for the setter that still reaches it.
       const run = target.run
 
       if (run) take(newValue, run.isActive)

@@ -10,9 +10,9 @@ import { CALLER_SOURCE, type ValueSource } from './get-persisted-value'
  * runs: at mount, on a key change, and when React drops the memo cache.
  *
  * `latestValue` and `valueSource` change only when the record takes a value, shown or not: one a setter sets,
- * or one the hook loads or is reported for its visit. Before its key commits, a pending record is reached only by setters of its
- * own render and of its commit, though a transition started from that commit can still move its value
- * (#995).
+ * or one the hook loads or receives in a report for its visit. Before its key commits, a pending record is
+ * reached only by setters of its own render and of its commit, though a transition started from that commit
+ * can still move its value (#995).
  */
 export interface KeyRecord<T> {
   readonly key: string
@@ -53,7 +53,7 @@ export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
  * its identity for as long as the hook is mounted; both hooks create one per factory.
  */
 export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
-  /** Writes `value`, which `target` has already taken and shows. */
+  /** Writes `value`, which `target` has already taken. */
   persist: (target: R, value: ValueOf<R>) => P
   /** Writes an update for the key of `record`, which the hook has not committed, without showing it. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
@@ -126,6 +126,12 @@ let lastRecordOrder = 0
  * from the record, and the key action carries it into the state. The rule is approximate: a setter from a
  * render React discarded that escapes through a ref is newer as well (#992).
  *
+ * Such a setter acts on its discarded record for as long as that record is newer than the committed one: a
+ * plain value it sets while none of its own updates waits is taken, and its next updater starts from it, not
+ * from storage. Once the hook commits a newer record, the setter reaches that record if it is of the setter's
+ * key, and otherwise writes its key as uncommitted, from storage. A setter that escaped a discarded mount
+ * compares against its own committed record, which never moves, so it acts on its discarded record for good.
+ *
  * A setter of the committed key, kept from any visit of it, acts on the committed record. One kept from an
  * earlier visit and called before the hook's commit effect runs, in the render or commit that returns to its
  * key, still finds the previous key committed (#991).
@@ -165,8 +171,8 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
   // Until the key change commits, the state still holds the previous key, and the render shows the new
   // key's record with the value it last took: the record's starting value, or one a setter called during
-  // this very render set, as React's pattern of adjusting state while rendering does. Once
-  // caught up, the record comes from `state`, not the memo.
+  // this very render set, as React's pattern of adjusting state while rendering does. Once caught up, the
+  // record comes from `state`, not the memo.
   const isStateBehindKey = state.record.key !== key
   const { record: visitRecord, value } = isStateBehindKey ? toHeldValue<R>(keyRecord) : state
 
