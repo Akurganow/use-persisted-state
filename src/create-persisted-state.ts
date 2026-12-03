@@ -13,8 +13,10 @@ import { CALLER_SOURCE, readPersistedValue, type ValueSource } from './utils/get
 
 /**
  * What a hook knows about one visit to a key: each key change creates a new record, read from storage
- * once. Its fields change only outside render. `initialValue` is kept as given, a function included, so
- * that a fallback for this key resolves it afresh, as the read did, instead of reusing that one result.
+ * once, during the render that changes the key. After that, `latestValue` and `valueSource` change through
+ * the record's setters and reports, which may run while rendering only for a setter the consumer calls in
+ * the render that owns the record. `initialValue` is kept as given, a function included, so that a
+ * fallback for this key resolves it afresh, as the read did, instead of reusing that one result.
  */
 interface KeyRecord<T> {
   key: string
@@ -38,8 +40,9 @@ type HeldAction<T> = { kind: 'key' | 'value'; record: KeyRecord<T>; value: T }
 
 /**
  * A key action brings the record of the render that committed it with the value last set or reported for
- * it. A value lands only on the key the state holds, whichever visit's setter sent it. Neither depends on
- * an update made during render, so React may rebase both over a pending lower-priority update.
+ * it, and is dispatched from the hook's layout effect, never while rendering, so React keeps it when it
+ * rebases over a pending lower-priority update. A value lands only on the key the state holds, whichever
+ * visit's setter sent it.
  */
 function reduceHeldValue<T>(current: HeldValue<T>, action: HeldAction<T>): HeldValue<T> {
   if (action.kind === 'key') return { record: action.record, value: action.value }
@@ -47,8 +50,9 @@ function reduceHeldValue<T>(current: HeldValue<T>, action: HeldAction<T>): HeldV
   // Dropped for any key but the one the state holds:
   // 1. a setter returned for a key this hook has moved away from must not reach what the new key shows;
   // 2. nor may a late report from that key's subscription;
-  // 3. a value for a key the hook is moving to, set before the key commit, is shown from its record while
-  //    the change is pending and travels with the key action the hook's layout effect dispatches.
+  // 3. a value for a key the hook is moving to, set before the key commit, travels with the key action
+  //    the hook's layout effect dispatches. Its dispatch is not wasted: when the setter runs while
+  //    rendering, it is what makes React run that render again, which then shows the value from the record.
   if (action.record.key !== current.record.key) return current
 
   // Returning the same state is what lets React skip rendering children and running effects.
@@ -67,8 +71,8 @@ type SetterTarget<T> = { kind: 'pending' | 'committed' | 'uncommitted'; record: 
  *   a ref is newer as well (#992).
  * - `committed`: the committed record, for a setter of the committed key, kept from any visit of it.
  * - `uncommitted`: the setter's own record, for a key the hook has not committed. A setter kept from an
- *   earlier visit and called from a child's layout effect in the commit that returns to its key lands here
- *   too, as the hook still records the previous key (#991).
+ *   earlier visit and called, in the commit that returns to its key, from the layout effect of a
+ *   descendant or an earlier sibling lands here too, as the hook still records the previous key (#991).
  */
 function findSetterTarget<T>(setterRecord: KeyRecord<T>, committed: KeyRecord<T>): SetterTarget<T> {
   if (setterRecord.seq > committed.seq) return { kind: 'pending', record: setterRecord }
@@ -106,7 +110,7 @@ export default function createPersistedState(storageKey: string, storage: Storag
     }
   }
 
-  const holdRecord = <T>(record: KeyRecord<T>): HeldValue<T> => ({ record, value: record.latestValue })
+  const toHeldValue = <T>(record: KeyRecord<T>): HeldValue<T> => ({ record, value: record.latestValue })
 
   /**
    * Writes a key the hook has not committed. Nothing in memory follows that key, so an updater starts
@@ -130,17 +134,19 @@ export default function createPersistedState(storageKey: string, storage: Storag
     // its record with it.
     // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with its key only; consumers pass inline objects that are new on every render.
     const keyRecord = useMemo(() => createKeyRecord(key, initialValue), [key])
-    const [state, dispatch] = useReducer(reduceHeldValue<T>, keyRecord, holdRecord)
+    const [state, dispatch] = useReducer(reduceHeldValue<T>, keyRecord, toHeldValue)
 
     // Until the key change commits, the state still holds the previous key, and the render shows the new
     // key's record with the value last applied to it: the read, or one a setter called during this very
-    // render applied, as React's pattern of adjusting state while rendering does. Only setters of this
-    // render and of its commit reach that record before the key commits. `shownRecord.key` is always the
-    // `key` passed in.
+    // render applied, as React's pattern of adjusting state while rendering does. Before the key commits,
+    // that record is reached only by setters of this render and of its commit, though a transition started
+    // from that commit can still move its value (#995). `shownRecord.key` is always the `key` passed in.
     const isKeyChangePending = state.record.key !== key
-    const { record: shownRecord, value } = isKeyChangePending ? holdRecord(keyRecord) : state
+    const { record: shownRecord, value } = isKeyChangePending ? toHeldValue(keyRecord) : state
 
-    // The record of the last render React committed, which a setter called later acts through.
+    // The record of the last render React committed, which a setter called later acts through. Set in the
+    // hook's layout effect, it leads the state until the render that effect causes, and lags it for layout
+    // effects that run earlier in the same commit (#991).
     const committedRecord = useRef(shownRecord)
 
     // The key change is committed here, as an ordinary update, rather than set while rendering: React
@@ -168,8 +174,8 @@ export default function createPersistedState(storageKey: string, storage: Storag
 
     const setPersistedState = useCallback(
       (newState: React.SetStateAction<T>): void => {
-        // `shownRecord` is the setter's record: the one of the render that returned it.
-        const target = findSetterTarget(shownRecord, committedRecord.current)
+        const setterRecord = shownRecord
+        const target = findSetterTarget(setterRecord, committedRecord.current)
 
         if (target.kind === 'uncommitted') {
           writeUncommittedKey(target.record, newState)
@@ -177,9 +183,10 @@ export default function createPersistedState(storageKey: string, storage: Storag
           return
         }
 
-        // `pending` and `committed` act alike: the value is applied to the target record. For a pending one
-        // the reducer drops it; the render shows it from the record until the key action carries it into
-        // the state.
+        // `pending` and `committed` act alike: the value is applied to the target record and dispatched. For
+        // a pending one the reducer drops the value, but the dispatch still makes React run again a render
+        // that called this setter, which then shows the value from the record; the key action later carries
+        // it into the state.
         const newValue = getNewValue<T>(newState, target.record.latestValue)
 
         applyValue(target.record, newValue, CALLER_SOURCE)

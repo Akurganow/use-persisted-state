@@ -774,7 +774,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
   // Mounts on `a`, moves to `b` and back to `a`, where `caller` moves `a` on silently and then calls the
   // setter the first visit of `a` returned, from its layout effect.
-  const callKeptSetterOnReturn = (caller: 'ancestor' | 'child') => {
+  const callKeptSetterOnReturn = (caller: 'child' | 'earlier sibling' | 'later sibling') => {
     const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 10 }) })
     const [useLayoutCallState] = createPersistedState('layoutCall', fakeStorage)
     let keptSetter: UsePersistedState<number>[1] | undefined
@@ -800,44 +800,52 @@ describe('a setter called from a layout effect in the commit that changes the ke
         </>
       )
     }
-    const Ancestor = ({ itemKey, shouldCall }: { itemKey: string; shouldCall: boolean }) => (
+    const Siblings = ({ itemKey, shouldCall }: { itemKey: string; shouldCall: boolean }) => (
       <>
+        {caller === 'earlier sibling' && <CallKept shouldCall={shouldCall} />}
         <Holder itemKey={itemKey} shouldCall={shouldCall} />
-        {caller === 'ancestor' && <CallKept shouldCall={shouldCall} />}
+        {caller === 'later sibling' && <CallKept shouldCall={shouldCall} />}
       </>
     )
 
-    const { rerender } = render(<Ancestor itemKey="a" shouldCall={false} />)
+    const { rerender } = render(<Siblings itemKey="a" shouldCall={false} />)
 
-    rerender(<Ancestor itemKey="b" shouldCall={false} />)
-    rerender(<Ancestor itemKey="a" shouldCall />)
+    rerender(<Siblings itemKey="b" shouldCall={false} />)
+    rerender(<Siblings itemKey="a" shouldCall />)
 
     return { stored }
   }
 
-  test('derives what a setter kept from an earlier visit sets from an ancestor from the value shown', () => {
-    const { stored } = callKeptSetterOnReturn('ancestor')
+  test('derives what a setter kept from an earlier visit sets from a later sibling from the value shown', () => {
+    const { stored } = callKeptSetterOnReturn('later sibling')
 
-    // The hook committed `a` again, showing 1, before the ancestor's layout effect ran.
+    // The hook committed `a` again, showing 1, before the later sibling's layout effect ran.
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 2, b: 10 })
     expect(screen.getByTestId('value')).toHaveTextContent('2')
   })
 
-  test('stores and shows the same value when a setter kept from an earlier visit is called from a child', () => {
+  test.each([
+    ['a child', 'child' as const],
+    ['an earlier sibling', 'earlier sibling' as const],
+  ])('stores and shows the same value when a setter kept from an earlier visit is called from %s', (_, caller) => {
     // Whichever value it starts from, the write lands and the hook shows what was stored once it reads
     // the entry again as it subscribes to `a`, within the same commit.
-    const { stored } = callKeptSetterOnReturn('child')
+    const { stored } = callKeptSetterOnReturn(caller)
     const { a: storedForA, b: storedForB } = JSON.parse(stored[entryKey])
 
     expect(storedForB).toBe(10)
     expect(screen.getByTestId('value')).toHaveTextContent(String(storedForA))
   })
 
-  // The known gap, asserted as the contract it should meet and expected to fail: the hook still records
-  // `b` as committed when the child calls the kept setter, and the visit of `a` being committed is one the
-  // setter cannot know, so it starts from what storage holds (51) instead of the value shown (1).
-  test.failing('derives what a setter kept from an earlier visit sets from a child from the value shown', () => {
-    const { stored } = callKeptSetterOnReturn('child')
+  // The known gap (#991), asserted as the contract it should meet and expected to fail: a layout effect that
+  // runs before the hook's own, a descendant's or an earlier sibling's, calls the kept setter while the hook
+  // still records `b` as committed, and the visit of `a` being committed is one the setter cannot know, so
+  // it starts from what storage holds (51) instead of the value shown (1).
+  test.failing.each([
+    ['a child', 'child' as const],
+    ['an earlier sibling', 'earlier sibling' as const],
+  ])('derives what a setter kept from an earlier visit sets from %s from the value shown', (_, caller) => {
+    const { stored } = callKeptSetterOnReturn(caller)
 
     expect(JSON.parse(stored[entryKey])).toEqual({ a: 2, b: 10 })
   })
@@ -937,6 +945,38 @@ describe('a setter called while rendering the key change', () => {
     expect(JSON.parse(stored[entryKey])).toEqual({ 'page:b': 3 })
     expect(set).toHaveBeenCalledTimes(1)
     expect(renders).toBeLessThanOrEqual(4)
+  })
+
+  test('commits only the clamped value, though nothing else in the component updates', () => {
+    // The setter's dispatch is what makes React run the render again: the reducer drops the value, as the
+    // state still holds the previous key, but the render that follows shows it from the record. Without
+    // that dispatch the render commits the stored 9 first; the clamp test above cannot tell, as another
+    // update in its own render would re-run it anyway.
+    const { fakeStorage } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ 'page:b': 9 }) })
+    const [useRenderPhaseState] = createPersistedState('renderPhase', fakeStorage)
+    const committed: number[] = []
+    const Child = ({ page }: { page: number }) => {
+      useEffect(() => {
+        committed.push(page)
+      }, [page])
+
+      return null
+    }
+    const Pager = ({ list }: { list: string }) => {
+      const [page, setPage] = useRenderPhaseState(`page:${list}`, 1)
+
+      if (page > 3) setPage(3)
+
+      return <Child page={page} />
+    }
+
+    const { rerender } = render(<Pager list="a" />)
+
+    committed.length = 0
+
+    rerender(<Pager list="b" />)
+
+    expect(committed).toEqual([3])
   })
 
   test('commits only the value set while rendering, not the read it replaced', () => {
