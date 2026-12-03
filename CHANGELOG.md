@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.0.0](https://github.com/Akurganow/use-persisted-state/compare/v1.4.10...v2.0.0) (2026-12-03)
+
+### ⚠ BREAKING CHANGES
+
+* the sync hook restores the contract that it follows
+  its current key, with these observable changes: each key change costs
+  one extra commit; setting an unchanged value calls the component
+  function once, where it cost no call before; a setter kept for a key
+  the hook has not committed resolves against storage and the
+  `initialValue` given with that key; a setter kept from an earlier visit
+  and called from a descendant's or an earlier sibling's layout effect,
+  in the commit that returns to its key, can store a different value than
+  on 1.4.x ([#991](https://github.com/Akurganow/use-persisted-state/issues/991)).
+
+### Bug Fixes
+
+* keep the sync hook on its committed key across discarded renders and stale setters ([#990](https://github.com/Akurganow/use-persisted-state/issues/990)) ([a8b61d0](https://github.com/Akurganow/use-persisted-state/commit/a8b61d0437e76b772e32739fe2cd062c876780c4)), references [991-#997](https://github.com/991-/issues/997) [#991](https://github.com/Akurganow/use-persisted-state/issues/991)
+
 ## [1.4.10](https://github.com/Akurganow/use-persisted-state/compare/v1.4.9...v1.4.10) (2026-12-02)
 
 ### Bug Fixes
