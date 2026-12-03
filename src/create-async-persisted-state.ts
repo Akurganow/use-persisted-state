@@ -21,7 +21,7 @@ import type { PersistedState, UsePersistedState } from './@types/hook'
 type VisitRun = { isActive: boolean }
 
 interface AsyncKeyRecord<T> extends KeyRecord<T> {
-  // Resolved at creation, because it is shown until the load lands.
+  // Resolved at creation, because it is shown until the load lands. Passed on wrapped: it may itself be a function.
   readonly initialValue: T
   // Bumped by each set made on this record; a report check compares it to drop a report a set overtook.
   writeCount: number
@@ -116,7 +116,11 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
   // Queued behind earlier writes; no writeCount: the hook has committed another key, so the reducer drops this record's reports.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
     queueEntryWrite(entry =>
-      getNewItem<T>(record.key, entry, resolveStoredUpdate<T>(record.key, record.initialValue, newState, entry)),
+      getNewItem<T>(
+        record.key,
+        entry,
+        resolveStoredUpdate<T>(record.key, () => record.initialValue, newState, entry),
+      ),
     )
 
   // So an early updater cannot overwrite what storage holds, and sets stay in call order.
@@ -134,7 +138,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       const newValue =
         target.valueSource.current.from === 'caller' && isFunction(newState)
           ? newState(target.latestValue)
-          : resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
+          : resolveStoredUpdate<T>(target.key, () => target.initialValue, newState, entry)
 
       // A record that has not run may be from a discarded render; its updaters must keep starting from storage.
       if (target.run) onResolved(newValue, target.run.isActive)
@@ -222,7 +226,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
           // shortcut: that value wins even if its write fails; the next change or load corrects it.
           if (!run.isActive || visitRecord.takenCount !== takenCount) return
 
-          const persisted = readPersistedValue<T>(visitRecord.key, visitRecord.initialValue, entry)
+          const persisted = readPersistedValue<T>(visitRecord.key, () => visitRecord.initialValue, entry)
 
           applyVisitValue(persisted.value, persisted.source)
         } catch (err) {

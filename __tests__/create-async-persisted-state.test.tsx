@@ -3048,6 +3048,57 @@ describe('an updater set during a render React discards, for the key the hook sh
   })
 })
 
+describe('a function held as the value', () => {
+  test('is the base of an updater given before the load, not called', async () => {
+    const entryKey = 'persisted_state_hook:functionValue'
+    const { asyncStorage, stored } = createFakeAsyncStorage({}, 0, 'unreported')
+    const [useFunctionState] = createAsyncPersistedState('functionValue', asyncStorage)
+    const hook = renderHook(() => useFunctionState<unknown>('f', () => () => 7))
+    let write: Promise<void> | void = Promise.resolve()
+
+    act(() => {
+      write = hook.result.current[1]((previous: unknown) => (typeof previous === 'function' ? 42 : -1))
+    })
+
+    await act(async () => {
+      await write
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ f: 42 })
+  })
+
+  test('is the base of an updater given to a setter kept for a key the hook has left', async () => {
+    const entryKey = 'persisted_state_hook:functionKept'
+    const { asyncStorage, stored } = createFakeAsyncStorage({}, 0, 'unreported')
+    const [useFunctionState] = createAsyncPersistedState('functionKept', asyncStorage)
+    const hook = renderHook(({ itemKey }) => useFunctionState<unknown>(itemKey, () => () => 7), {
+      initialProps: { itemKey: 'f' },
+    })
+
+    await flushPendingWork()
+
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'g' })
+
+    await act(async () => {
+      await keptSetter((previous: unknown) => (typeof previous === 'function' ? 42 : -1))
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ f: 42 })
+  })
+
+  test('stays the shown value once a load finds nothing stored', async () => {
+    const { asyncStorage } = createFakeAsyncStorage({}, 0, 'unreported')
+    const [useFunctionState] = createAsyncPersistedState('functionLoad', asyncStorage)
+    const hook = renderHook(() => useFunctionState<unknown>('f', () => () => 7))
+
+    await flushPendingWork()
+
+    expect(typeof hook.result.current[0]).toBe('function')
+  })
+})
+
 describe('an updater given before the load, whose turn comes after the load applied', () => {
   test('starts from what storage holds at its turn, not from the value the load read', async () => {
     const entryKey = 'persisted_state_hook:loadedThenWritten'
@@ -3585,6 +3636,8 @@ describe('a lazy initial value', () => {
     expect(hook.result.current[0]).toBe(0)
 
     await flushPendingWork()
+
+    expect(hook.result.current[0]).toBe(0)
 
     hook.rerender({ itemKey: 'a', tick: 1 })
     hook.rerender({ itemKey: 'a', tick: 2 })
