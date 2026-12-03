@@ -47,17 +47,18 @@ export default function getPersistedValue<T>(key: string, initialValue: T | (() 
   return readPersistedValue<T>(key, initialValue, persist).value
 }
 
-/** What an update gives `key` when no value in memory can serve as its base: an updater starts from `entry`. */
+/** An update with no base in memory; unlike `readPersistedValue`, a broken entry throws and `initialValue` stays lazy. */
 export function resolveStoredUpdate<T>(
   key: string,
   initialValue: T | (() => T),
   newState: React.SetStateAction<T>,
   entry: string | undefined,
 ): T {
-  // Parsed first: `readPersistedValue` reads a broken entry as empty, and the write must fail instead.
-  parsePersistedEntry(entry)
+  if (!isFunction(newState)) return newState
 
-  const currentValue = readPersistedValue<T>(key, initialValue, entry).value
+  const persisted = parsePersistedEntry(entry)
 
-  return isFunction(newState) ? newState(currentValue) : newState
+  if (hasOwnPersistedKey(persisted, key)) return newState(persisted[key] as T)
+
+  return newState(isFunction(initialValue) ? initialValue() : initialValue)
 }
