@@ -36,9 +36,10 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
  * value, it holds only its starting value, which need not be what the key stores, so an updater, from
  * whichever setter, has nothing to start from and waits; a plain value needs no base. While an earlier
  * update waits, until its write settles, every later set waits behind it, so the record takes values, and
- * storage holds them, in the order the setters were called. A record React discarded takes nothing from a
- * set that waits (see `persistWaiting`), so its first take can only come from a plain value set while
- * nothing waits. While its setter still acts on it (see `findSetterTarget`), nothing from that setter waits
+ * storage holds them, in the order the setters were called. At its turn, an updater that waited starts from
+ * storage only if the record has still taken nothing (see `persistWaiting`). A record React discarded takes
+ * nothing from a set that waits, so its first take can only come from a plain value set while nothing
+ * waits. While its setter still acts on it (see `findSetterTarget`), nothing from that setter waits
  * after that, and its next updater starts from the last value it took.
  */
 function shouldWaitForStorage<T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean {
@@ -193,11 +194,16 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     target.waitingCount += 1
 
     const write = queueEntryWrite(entry => {
-      // Only an updater starts from storage. A plain value is used even when the entry cannot be read, and
-      // `getNewItem` then rejects, as on the route that applies at once.
-      const newValue = isFunction(newState)
-        ? resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
-        : newState
+      // An updater starts from storage only if the record has still taken nothing by its turn. Otherwise it
+      // starts from the last value taken, as on the route that applies at once: an update queued ahead of it
+      // may have failed to write, or another writer's change may not have been applied yet, so storage need
+      // not hold that value. A plain value is used even when the entry cannot be read, and `getNewItem` then
+      // rejects, as on the route that applies at once.
+      let newValue: T
+
+      if (!isFunction(newState)) newValue = newState
+      else if (target.takenCount > 0) newValue = newState(target.latestValue)
+      else newValue = resolveStoredUpdate<T>(target.key, target.initialValue, newState, entry)
 
       // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed
       // again in between shows the value. By the state of the run:

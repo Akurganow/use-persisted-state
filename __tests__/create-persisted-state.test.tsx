@@ -1400,6 +1400,59 @@ describe('a setter kept while the key changes and changes back', () => {
   })
 })
 
+describe('a lazy initial value of a key the hook has left', () => {
+  // The public type takes `T`, but the hook resolves a function given as the initial value, as `useState`
+  // does; the record keeps it unresolved for writes to a key the hook has left.
+  const initialValueFor = (itemKey: string, initializeA: () => number): number =>
+    (itemKey === 'a' ? initializeA : 0) as unknown as number
+
+  // Fails if a set for that key resolves the initializer before it knows the key holds nothing: the spy
+  // would run although storage holds `a`.
+  test.each([
+    ['a plain value', 15, 15],
+    ['an updater', (previous: number) => previous + 1, 11],
+  ])('does not run for %s when the key is stored', (_, newState, expected) => {
+    const entryKey = 'persisted_state_hook:leftLazy'
+    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) })
+    const [useLeftLazyState] = createPersistedState('leftLazy', fakeStorage)
+    const initializeA = jest.fn(() => 1)
+    const hook = renderHook(({ itemKey }) => useLeftLazyState<number>(itemKey, initialValueFor(itemKey, initializeA)), {
+      initialProps: { itemKey: 'a' },
+    })
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+    initializeA.mockClear()
+
+    act(() => {
+      keptSetter(newState)
+    })
+
+    expect(initializeA).not.toHaveBeenCalled()
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: expected })
+  })
+
+  test('runs for an updater when the key holds nothing', () => {
+    const { fakeStorage, stored } = createFakeSyncStorage()
+    const [useLeftLazyState] = createPersistedState('leftLazyEmpty', fakeStorage)
+    const initializeA = jest.fn(() => 1)
+    const hook = renderHook(({ itemKey }) => useLeftLazyState<number>(itemKey, initialValueFor(itemKey, initializeA)), {
+      initialProps: { itemKey: 'a' },
+    })
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b' })
+    initializeA.mockClear()
+
+    act(() => {
+      keptSetter(previous => previous + 1)
+    })
+
+    expect(initializeA).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(stored['persisted_state_hook:leftLazyEmpty'])).toEqual({ a: 2 })
+  })
+})
+
 describe('a value another tab writes back', () => {
   const [usePersistedState] = createPersistedState('writtenBack', storage)
   const entryKey = 'persisted_state_hook:writtenBack'

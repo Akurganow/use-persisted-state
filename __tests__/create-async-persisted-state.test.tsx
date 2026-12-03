@@ -3481,6 +3481,98 @@ describe('an updater set during a render React discards, for the key the hook sh
   })
 })
 
+describe('an updater queued behind one that waits for storage', () => {
+  test('starts from the value the earlier one took, though its write failed', async () => {
+    // Fails if the queued updater starts from storage at its turn: the failed write left 10 there, so it
+    // would store and show 11 again instead of 12.
+    const entryKey = 'persisted_state_hook:queuedUpdater'
+    const { asyncStorage, releaseReads, set, stored } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      1,
+      'unreported',
+    )
+    const [useQueuedState] = createAsyncPersistedState('queuedUpdater', asyncStorage)
+    const hook = renderHook(() => useQueuedState<number>('a', 0))
+
+    await flushPendingWork()
+
+    set.mockRejectedValueOnce(new Error('quota exceeded'))
+
+    let firstWrite: Promise<unknown> = Promise.resolve()
+    let secondWrite: Promise<void> | void
+
+    act(() => {
+      firstWrite = Promise.resolve(hook.result.current[1](previous => previous + 1)).catch((err: unknown) => err)
+      secondWrite = hook.result.current[1](previous => previous + 1)
+    })
+
+    await act(async () => {
+      await firstWrite
+      await secondWrite
+    })
+
+    expect(await firstWrite).toBeInstanceOf(Error)
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
+    expect(hook.result.current[0]).toBe(12)
+
+    await act(async () => {
+      releaseReads()
+    })
+
+    expect(hook.result.current[0]).toBe(12)
+  })
+
+  test('starts from the value the earlier one took, not from a change the hook has not applied', async () => {
+    // Fails if the queued updater starts from storage at its turn: it would build on another writer's 20,
+    // whose report the hook has not applied, and store 21 instead of 12.
+    const entryKey = 'persisted_state_hook:queuedUpdaterReport'
+    const { asyncStorage, deliverChanges, releaseReads, set, stored, writeExternally } = createFakeAsyncStorage(
+      { [entryKey]: JSON.stringify({ a: 10 }) },
+      1,
+      'queued',
+    )
+    const [useQueuedState] = createAsyncPersistedState('queuedUpdaterReport', asyncStorage)
+    const hook = renderHook(() => useQueuedState<number>('a', 0))
+
+    await flushPendingWork()
+
+    const landWrite = set.getMockImplementation()
+
+    if (!landWrite) throw new Error('the fake set has no implementation')
+
+    // Another writer stores 20 right after the first update lands, before the queued one reads.
+    set.mockImplementationOnce(async items => {
+      await landWrite(items)
+      writeExternally({ [entryKey]: JSON.stringify({ a: 20 }) })
+    })
+
+    let firstWrite: Promise<void> | void
+    let secondWrite: Promise<void> | void
+
+    act(() => {
+      firstWrite = hook.result.current[1](previous => previous + 1)
+      secondWrite = hook.result.current[1](previous => previous + 1)
+    })
+
+    await act(async () => {
+      await firstWrite
+      await secondWrite
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ a: 12 })
+    expect(hook.result.current[0]).toBe(12)
+
+    // The report of 20 no longer describes storage, so it is dropped; the held load yields.
+    await act(async () => {
+      deliverChanges()
+      releaseReads()
+    })
+    await flushPendingWork()
+
+    expect(hook.result.current[0]).toBe(12)
+  })
+})
+
 describe('a set that waits for storage on an entry that cannot be read', () => {
   const entryKey = 'persisted_state_hook:unreadableWaiting'
   let consoleError: jest.SpyInstance
@@ -3574,8 +3666,8 @@ describe('a set that waits for storage on an entry that cannot be read', () => {
 describe('a report checked while a setter kept from an earlier visit waits for storage', () => {
   test('yields to that update, which is counted as a write as soon as the setter is called', async () => {
     // The return visit has not loaded, so the kept setter's updater waits for the entry. A report checked
-    // meanwhile reads `a: 12` and settles after the update has stored and shown 13. Counting the write only
-    // once it lands would let the check apply its older 12 over the 13.
+    // meanwhile reads `a: 12` and settles while that update's read is still held. Counting the write only
+    // once it lands would let the check apply 12, which the update is about to replace with 13.
     const entryKey = 'persisted_state_hook:waitingWrite'
     const { asyncStorage, holdReads, pendingReadCount, releaseRead, releaseReads, stored, writeExternally } =
       createFakeAsyncStorage({ [entryKey]: JSON.stringify({ a: 10 }) }, 0, 'unreported')
@@ -3608,24 +3700,23 @@ describe('a report checked while a setter kept from an earlier visit waits for s
     await flushPendingWork()
 
     // Held in this order: the return visit's load, the report check, the kept setter's read.
-    const returnVisitLoad = 0
-    const keptSetterRead = 2
-
     expect(pendingReadCount()).toBe(3)
 
+    // Settled while the kept setter's read is still held, so its write has not landed: only a write counted
+    // when the setter was called makes the check yield.
     await act(async () => {
-      releaseRead(keptSetterRead)
+      releaseRead(1)
+    })
+
+    expect(hook.result.current[0]).not.toBe(12)
+
+    // Now the load, then the kept setter's read.
+    expect(pendingReadCount()).toBe(2)
+
+    await act(async () => {
+      releaseRead(1)
       await write
     })
-    await act(async () => {
-      releaseRead(returnVisitLoad)
-    })
-
-    expect(hook.result.current[0]).toBe(13)
-
-    // The report check is the only read still held.
-    expect(pendingReadCount()).toBe(1)
-
     await act(async () => {
       releaseReads()
     })

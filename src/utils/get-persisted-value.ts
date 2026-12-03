@@ -1,6 +1,5 @@
 import type React from 'react'
 import { isFunction } from '@plq/is'
-import getNewValue from './get-new-value'
 import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
 
 /**
@@ -50,7 +49,8 @@ export default function getPersistedValue<T>(key: string, initialValue: T | (() 
 
 /**
  * What an update gives `key` when no value in memory can serve as its base: an updater starts from what
- * `entry` holds for the key, or from `initialValue` when it holds nothing.
+ * `entry` holds for the key, or from `initialValue` when it holds nothing. `initialValue` is resolved only
+ * then, so a lazy initializer does not run for a key that is stored.
  */
 export function resolveStoredUpdate<T>(
   key: string,
@@ -58,9 +58,14 @@ export function resolveStoredUpdate<T>(
   newState: React.SetStateAction<T>,
   entry: string | undefined,
 ): T {
-  // Parsed first: `readPersistedValue` treats an entry it cannot read as empty, as a mount must, logs it,
-  // and the updater would then run on the fallback before the write fails.
-  parsePersistedEntry(entry)
+  // Not read through `readPersistedValue`: it treats an entry it cannot read as empty, as a mount must, and
+  // the updater would then run on the fallback before the write fails. A plain value is parsed for the same
+  // reason, so it fails as an updater does.
+  const persisted = parsePersistedEntry(entry)
 
-  return getNewValue<T>(newState, readPersistedValue<T>(key, initialValue, entry).value)
+  if (!isFunction(newState)) return newState
+
+  if (hasOwnPersistedKey(persisted, key)) return newState(persisted[key] as T)
+
+  return newState(isFunction(initialValue) ? initialValue() : initialValue)
 }

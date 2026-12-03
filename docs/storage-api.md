@@ -131,10 +131,11 @@ listener registered.
     documents, so a key this document writes, removes or clears directly on `localStorage` or
     `sessionStorage`, bypassing the adapter, fires no event here. The change is not reported. After a
     direct removal or clear, until something reads that key through the adapter again, a later clear
-    from another document still reports the key as removed, though that clear removed nothing there.
-    A hook on the key was still showing the value removed behind its back, so the reset it gets is
-    the one the direct removal never caused. The same applies to a key another document removes
-    while this adapter has no listeners.
+    from another document that fires an event still reports the key as removed, though that clear
+    removed nothing for it. A clear fires one only if the area holds something by then: on an empty
+    area it returns without an event. A hook on the key was still showing the value removed behind its
+    back, so the reset it gets is the one the direct removal never caused. The same applies to a key
+    another document removes while this adapter has no listeners.
   - An adapter of your own over Web Storage has to translate a `null` key the same way; passing it
     through as a key named `"null"` leaves every hook showing values that are gone.
 - **Detection reads, and never writes.** The default export tells `Storage` and `AsyncStorage` apart

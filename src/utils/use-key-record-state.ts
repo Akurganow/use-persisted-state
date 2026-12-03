@@ -36,10 +36,9 @@ export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
   /** Whether `newState` for `target` waits for storage. */
   shouldWait: (target: R, newState: React.SetStateAction<ValueOf<R>>) => boolean
   /**
-   * Writes `newState` for `target` behind every write queued before it, an updater resolved against what
-   * storage holds when its turn comes. Before writing, when `target` is to take the result, it passes the
-   * result to `take`, which makes it the latest value of `target` and shows it only when `shouldShow` is true.
-   * The write is made either way.
+   * Writes `newState` for `target` behind every write queued before it, an updater resolved when its turn
+   * comes. Before writing, when `target` is to take the result, it passes the result to `take`, which makes
+   * it the latest value of `target` and shows it only when `shouldShow` is true. The write is made either way.
    */
   persistWaiting: (
     target: R,
