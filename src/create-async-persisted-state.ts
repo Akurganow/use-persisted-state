@@ -20,7 +20,7 @@ interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
   // Counters rather than flags: work in flight compares them with what it saw when it started, so
   // starting new work never has to clear a mark that something earlier in the same commit raised.
-  // Values the record has taken, shown or not.
+  // Values the record has taken, shown or not; moved by `onTake`, which the shared hook's `takeValue` calls.
   takenCount: number
   writeCount: number
   // Updates that wait for storage, each counted from the call until its write settles.
@@ -199,11 +199,10 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       // The run is read at the turn, not when the update was set, so a visit `<Activity>` hid and showed
       // again in between shows the value. By the state of the run:
       // - open: the record takes the value and shows it;
-      // - ended (on unmount, on a key change, or while `<Activity>` hides the hook): it takes the value without
-      //   showing it, since `<Activity>` can show the visit again and a setter kept past unmount still acts on
-      //   the record;
-      // - unset: it takes nothing; whatever reads storage for the record next, its load once its run opens or
-      //   an updater that waits because the record has taken nothing, reads behind this write. A record React
+      // - ended (see `run`): it takes the value without showing it, since `<Activity>` can show the visit
+      //   again and a setter kept past unmount still acts on the record;
+      // - unset: it takes nothing, and the record's next storage read comes behind this write: its load
+      //   once its run opens, or an updater that waits because the record has taken nothing. A record React
       //   discarded stays unset; see `findSetterTarget` for the setter that still reaches it.
       const run = target.run
 
