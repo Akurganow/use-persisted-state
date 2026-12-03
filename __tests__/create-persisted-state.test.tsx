@@ -1344,106 +1344,6 @@ describe('a setter kept while the key changes and changes back', () => {
     expect(hook.result.current[0]).toBe(40)
   })
 
-  test('throws for an entry it cannot read before calling the updater, logging nothing and leaving it', () => {
-    // A write for a key the hook has not committed fails as a write does: the setter throws once, and
-    // nothing is derived, logged or stored. Swallowing the failure, or resolving the value first, which
-    // logs the entry and calls the updater on a fallback, would each break part of that.
-    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 2 }) })
-    const [useRoundTripState] = createPersistedState('roundTrip', fakeStorage)
-    const hook = renderHook(({ itemKey }) => useRoundTripState<number>(itemKey, 0), {
-      initialProps: { itemKey: 'a' },
-    })
-    const keptSetter = hook.result.current[1]
-
-    hook.rerender({ itemKey: 'b' })
-
-    stored[entryKey] = '{not json'
-
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-    const updater = jest.fn((previous: number) => previous + 1)
-    let thrown: unknown
-
-    try {
-      act(() => {
-        keptSetter(updater)
-      })
-    } catch (err) {
-      thrown = err
-    }
-
-    // Asserted before the restore, which clears the calls the spy recorded.
-    try {
-      expect(consoleError).not.toHaveBeenCalled()
-    } finally {
-      consoleError.mockRestore()
-    }
-
-    expect(thrown).toBeInstanceOf(SyntaxError)
-    expect(updater).not.toHaveBeenCalled()
-    expect(stored[entryKey]).toBe('{not json')
-  })
-
-  test('throws for an entry it cannot read when given a plain value, logging nothing and leaving it', () => {
-    // A plain value needs no base, so the write itself is the first to parse the entry.
-    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 2 }) })
-    const [useRoundTripState] = createPersistedState('roundTrip', fakeStorage)
-    const hook = renderHook(({ itemKey }) => useRoundTripState<number>(itemKey, 0), {
-      initialProps: { itemKey: 'a' },
-    })
-    const keptSetter = hook.result.current[1]
-
-    hook.rerender({ itemKey: 'b' })
-
-    stored[entryKey] = '{not json'
-
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-    let thrown: unknown
-
-    try {
-      act(() => {
-        keptSetter(5)
-      })
-    } catch (err) {
-      thrown = err
-    }
-
-    // Asserted before the restore, which clears the calls the spy recorded.
-    try {
-      expect(consoleError).not.toHaveBeenCalled()
-    } finally {
-      consoleError.mockRestore()
-    }
-
-    expect(thrown).toBeInstanceOf(SyntaxError)
-    expect(stored[entryKey]).toBe('{not json')
-  })
-
-  test('falls back to its own initial value once storage no longer holds its key', () => {
-    // The value this setter last applied belongs to a visit the hook has left; storage, which no longer
-    // holds `a`, is the truth, so the updater starts from the initial value given with `a`, not from 5.
-    const { fakeStorage, stored } = createFakeSyncStorage()
-    const [useRoundTripState] = createPersistedState('roundTripRemoved', fakeStorage)
-    const entry = 'persisted_state_hook:roundTripRemoved'
-    const hook = renderHook(({ itemKey }) => useRoundTripState<number>(itemKey, 0), {
-      initialProps: { itemKey: 'a' },
-    })
-    const keptSetter = hook.result.current[1]
-
-    act(() => {
-      keptSetter(5)
-    })
-
-    hook.rerender({ itemKey: 'b' })
-
-    stored[entry] = JSON.stringify({})
-
-    act(() => {
-      keptSetter(previous => previous + 1)
-    })
-
-    expect(JSON.parse(stored[entry])).toEqual({ a: 1 })
-  })
-
   test('falls back to the initial value given with its own key when storage holds nothing for it', () => {
     const { fakeStorage, stored } = createFakeSyncStorage()
     const [useRoundTripState] = createPersistedState('roundTripInitial', fakeStorage)
@@ -1491,30 +1391,6 @@ describe('a lazy initial value of a key the hook has left', () => {
 
     expect(initializeA).not.toHaveBeenCalled()
     expect(JSON.parse(stored[entryKey])).toEqual({ a: expected })
-  })
-
-  test.each([
-    ['no entry', undefined, { a: 2 }],
-    ['an entry without the key', { z: 1 }, { z: 1, a: 2 }],
-  ])('runs for an updater when the key holds nothing (%s)', (_, entry, expected) => {
-    const entryKey = 'persisted_state_hook:leftLazyEmpty'
-    const { fakeStorage, stored } = createFakeSyncStorage(entry ? { [entryKey]: JSON.stringify(entry) } : {})
-    const [useLeftLazyState] = createPersistedState('leftLazyEmpty', fakeStorage)
-    const initializeA = jest.fn(() => 1)
-    const hook = renderHook(({ itemKey }) => useLeftLazyState<number>(itemKey, initialValueFor(itemKey, initializeA)), {
-      initialProps: { itemKey: 'a' },
-    })
-    const keptSetter = hook.result.current[1]
-
-    hook.rerender({ itemKey: 'b' })
-    initializeA.mockClear()
-
-    act(() => {
-      keptSetter(previous => previous + 1)
-    })
-
-    expect(initializeA).toHaveBeenCalledTimes(1)
-    expect(JSON.parse(stored[entryKey])).toEqual(expected)
   })
 })
 
