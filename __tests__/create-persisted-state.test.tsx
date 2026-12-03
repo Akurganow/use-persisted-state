@@ -3,6 +3,7 @@ import storage from '../src/storages/local-storage'
 import createStorage from '../src/utils/create-web-storage'
 import React, {
   Component,
+  Profiler,
   type ReactNode,
   Suspense,
   memo,
@@ -1065,6 +1066,93 @@ describe('a setter called while rendering the key change', () => {
 
     expect(screen.getByTestId('value')).toHaveTextContent('3|1')
     expect(JSON.parse(stored[entryKey])).toEqual({ 'page:a': 1, 'page:b': 3 })
+  })
+})
+
+describe('a setter that escaped a render React discarded', () => {
+  const entryKey = 'persisted_state_hook:escaped'
+
+  beforeEach(() => {
+    cleanup()
+  })
+
+  test('writes its own key but does not change what the committed key shows', async () => {
+    // A consumer that keeps the setter of a held-back `beta` render can call it while `alpha` is shown. It
+    // is taken for a pending visit (#992), so its value reaches the reducer, which drops it for any key but
+    // the one it holds; without that, `alpha` would show 99.
+    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ alpha: 5, beta: 50 }) })
+    const [useEscapedState] = createPersistedState('escaped', fakeStorage)
+    let escapedSetter: UsePersistedState<number>[1] | undefined
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
+      const [count, setCount] = useEscapedState(itemKey, 0)
+
+      if (itemKey === 'beta') escapedSetter = setCount
+
+      return <span data-testid="value">{count}</span>
+    })
+
+    await holdBackKeyChange()
+
+    expect(escapedSetter).toBeDefined()
+
+    act(() => {
+      escapedSetter?.(99)
+    })
+
+    expect(JSON.parse(stored[entryKey])).toEqual({ alpha: 5, beta: 99 })
+    expect(screen.getByTestId('value')).toHaveTextContent('5')
+  })
+})
+
+describe('the commits a key change costs', () => {
+  const entryKey = 'persisted_state_hook:commits'
+
+  beforeEach(() => {
+    cleanup()
+  })
+
+  test('are one to mount and two to change the key, with the record and its setter kept', () => {
+    // The key change is committed by one update from the hook's layout effect, which is dispatched only
+    // around a key change: dispatching it on every commit would add a commit to each mount and each key
+    // change. That update carries the record the render showed, the very object, so the setter returned by
+    // the first render with the new key is the one kept after the commit and the subscription stays put.
+    const { fakeStorage } = createFakeSyncStorage({ [entryKey]: JSON.stringify({ a: 1, b: 2 }) })
+    const [useCommitState] = createPersistedState('commits', fakeStorage)
+    const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
+    let commits = 0
+    const settersForB = new Set<UsePersistedState<number>[1]>()
+    const Holder = ({ itemKey }: { itemKey: string }) => {
+      const [value, setValue] = useCommitState(itemKey, 0)
+
+      if (itemKey === 'b') settersForB.add(setValue)
+
+      return <span data-testid="value">{value}</span>
+    }
+    const tree = (itemKey: string) => (
+      <Profiler
+        id="holder"
+        onRender={() => {
+          commits += 1
+        }}
+      >
+        <Holder itemKey={itemKey} />
+      </Profiler>
+    )
+
+    const { rerender } = render(tree('a'))
+
+    expect(commits).toBe(1)
+
+    commits = 0
+
+    const subscriptionsBeforeKeyChange = addListener.mock.calls.length
+
+    rerender(tree('b'))
+
+    expect(screen.getByTestId('value')).toHaveTextContent('2')
+    expect(commits).toBe(2)
+    expect(settersForB.size).toBe(1)
+    expect(addListener.mock.calls.length - subscriptionsBeforeKeyChange).toBe(1)
   })
 })
 
