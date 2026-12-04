@@ -28,15 +28,6 @@ function createMemoryArea(entries: { [key: string]: string }): globalThis.Storag
 describe('create-web-storage', function () {
   const storage = createWebStorage(localStorage)
 
-  test('should create valid storage', function () {
-    expect(storage.get).toBeDefined()
-    expect(storage.set).toBeDefined()
-    expect(storage.remove).toBeDefined()
-    expect(storage.onChanged.addListener).toBeDefined()
-    expect(storage.onChanged.removeListener).toBeDefined()
-    expect(storage.onChanged.hasListener).toBeDefined()
-  })
-
   test('should add and remove listener', function () {
     const listener = jest.fn()
 

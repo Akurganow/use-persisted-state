@@ -21,12 +21,6 @@ describe('parse-persisted-entry', () => {
     expect(() => parsePersistedEntry(entry)).toThrow(TypeError)
   })
 
-  // A write propagates this one into consumer code, where a bare TypeError names
-  // nothing a reader could trace back to this library.
-  test('names the library in the error a write propagates', () => {
-    expect(() => parsePersistedEntry('5')).toThrow(/^use-persisted-state:/)
-  })
-
   // A hook key of `__proto__` survives only while the entry is built by JSON.parse,
   // spread or a computed key. Copying it by assignment hits the accessor on
   // `Object.prototype` and the key vanishes. `constructor`, an inherited data

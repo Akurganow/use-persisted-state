@@ -1,6 +1,6 @@
 import React from 'react'
 import createPersistedState from '../src'
-import { render, renderHook, cleanup, act, fireEvent } from '@testing-library/react'
+import { render, renderHook, act, fireEvent } from '@testing-library/react'
 
 import storage from '../src/storages/local-storage'
 import { local as asyncStorage } from '../src/storages/browser-storage'
@@ -10,7 +10,6 @@ const [useAsyncPersistedState, clearAsync] = createPersistedState('test', asyncS
 
 describe('Integration Tests', () => {
   beforeEach(() => {
-    cleanup()
     localStorage.clear()
   })
 

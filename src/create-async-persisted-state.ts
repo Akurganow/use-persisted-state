@@ -1,50 +1,38 @@
 import type React from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect } from 'react'
 import { isFunction } from '@plq/is'
 
 import useStorageHandler from './utils/use-storage-handler'
-import getNewValue from './utils/get-new-value'
+import useKeyRecordState, { type KeyRecord } from './utils/use-key-record-state'
 import getNewItem from './utils/get-new-item'
 import parsePersistedEntry, { hasOwnPersistedKey } from './utils/parse-persisted-entry'
-import { CALLER_SOURCE, INITIAL_SOURCE, readPersistedValue, type ValueSource } from './utils/get-persisted-value'
+import {
+  INITIAL_SOURCE,
+  isSameStoredSource,
+  readPersistedValue,
+  storedSource,
+  resolveStoredUpdate,
+  type ValueSource,
+} from './utils/get-persisted-value'
 
 import type { AsyncStorage } from './@types/storage'
 import type { PersistedState, UsePersistedState } from './@types/hook'
 
-/**
- * What a hook knows about one key. A key change replaces the record instead of resetting it, so a load,
- * a storage report or a setter still at work for the previous key updates a record nothing reads any
- * more. It is held in state, like the instance React's `useSyncExternalStore` shim keeps, and its fields
- * change only outside render.
- */
-interface KeyRecord<T> {
-  key: string
-  initialValue: T
-  // Updater functions must resolve against the last applied value, not the render closure's.
-  latestValue: T
-  valueSource: { current: ValueSource }
-  // Counters rather than flags: work in flight compares them with what it saw when it started, so
-  // starting new work never has to clear a mark that something earlier in the same commit raised.
-  appliedCount: number
+type VisitRun = { isActive: boolean }
+
+interface AsyncKeyRecord<T> extends KeyRecord<T> {
+  // Resolved at creation, because it is shown until the load lands; pass it wrapped, since it may be a function.
+  readonly initialValue: T
+  // Bumped by each set that takes a value; a report check compares it to drop a report a set overtook.
   writeCount: number
+  // Counts sets queued on the waiting route; `shouldWait` reads it so later sets queue behind them.
+  waitingCount: number
+  // Opened by the load effect; work a run began applies nothing once it has ended (hidden or unmounted).
+  run: VisitRun | undefined
 }
 
-interface ShownValue<T> {
-  record: KeyRecord<T>
-  value: T
-}
-
-function createKeyRecord<T>(key: string, initialValue: T | (() => T)): KeyRecord<T> {
-  const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
-
-  return {
-    key,
-    initialValue: resolvedInitialValue,
-    latestValue: resolvedInitialValue,
-    valueSource: { current: INITIAL_SOURCE },
-    appliedCount: 0,
-    writeCount: 0,
-  }
+function hasTakenValue(record: AsyncKeyRecord<unknown>): boolean {
+  return record.takenCount > 0
 }
 
 /** Whether `entry` still holds what a storage report described for `key`. */
@@ -54,14 +42,14 @@ function holdsReportedState(key: string, entry: string | undefined, reported: Va
   try {
     parsed = parsePersistedEntry(entry)
   } catch {
-    // Deliberately not reported here: the write that left this entry has a report of its own, and the
-    // listener logs the entry when that report arrives. It matches no state a report could describe.
+    // The write that left this entry has a report of its own, which logs it.
     return false
   }
 
+  // A removal is reported with the initial source.
   if (!hasOwnPersistedKey(parsed, key)) return reported.from === 'initial'
 
-  return reported.from === 'storage' && reported.serialized === JSON.stringify(parsed[key])
+  return isSameStoredSource(storedSource(parsed[key]), reported)
 }
 
 export default function createAsyncPersistedState<S extends AsyncStorage>(
@@ -82,12 +70,11 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     return removal
   }
 
-  const commitEntry = <T>(key: string, newValue: T): Promise<void> => {
+  const queueEntryWrite = (toNewItem: (entry: string | undefined) => string): Promise<void> => {
     const write = entryWrites.then(async () => {
       const persistedItem = await storage.get(safeStorageKey)
-      const newItem = getNewItem<T>(key, persistedItem[safeStorageKey], newValue)
 
-      await storage.set({ [safeStorageKey]: newItem })
+      await storage.set({ [safeStorageKey]: toNewItem(persistedItem[safeStorageKey]) })
     })
 
     // The chain must outlive a failed write; the rejection still reaches the caller through `write`.
@@ -96,87 +83,110 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
     return write
   }
 
-  // Behind every operation already queued, so the entry it returns is no older than any of them. It does
-  // not join the chain: a write queued after it is newer than what it read, and readers check for that.
+  // Behind every queued write, so the entry it returns is no older than any of them.
   const readEntry = async (): Promise<string | undefined> => {
     await entryWrites
 
-    const persist = await storage.get(safeStorageKey)
+    const items = await storage.get(safeStorageKey)
 
-    return persist[safeStorageKey]
+    return items[safeStorageKey]
+  }
+
+  const createKeyRecord = <T>(key: string, initialValue: T | (() => T)): AsyncKeyRecord<T> => {
+    const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
+
+    return {
+      key,
+      initialValue: resolvedInitialValue,
+      latestValue: resolvedInitialValue,
+      valueSource: { current: INITIAL_SOURCE },
+      takenCount: 0,
+      writeCount: 0,
+      waitingCount: 0,
+      run: undefined,
+    }
+  }
+
+  const persist = <T>(target: AsyncKeyRecord<T>, value: T): Promise<void> => {
+    target.writeCount += 1
+
+    return queueEntryWrite(entry => getNewItem<T>(target.key, entry, value))
+  }
+
+  // Queued behind earlier writes; no writeCount: the hook has committed another key, so the reducer drops this record's reports.
+  const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
+    queueEntryWrite(entry =>
+      getNewItem<T>(
+        record.key,
+        entry,
+        resolveStoredUpdate<T>(record.key, () => record.initialValue, newState, entry),
+      ),
+    )
+
+  // So an early updater cannot overwrite what storage holds, and sets stay in call order.
+  // shortcut: a set queued behind a failed read is not shown, even one that needs no stored value; show it if asked.
+  const persistWaiting = <T>(
+    target: AsyncKeyRecord<T>,
+    newState: React.SetStateAction<T>,
+    onResolved: (value: T, shouldShow: boolean) => void,
+  ): Promise<void> => {
+    target.waitingCount += 1
+
+    return queueEntryWrite(entry => {
+      const newValue = resolveStoredUpdate<T>(target.key, () => target.initialValue, newState, entry)
+
+      // Counted once it has a value, so a report checked meanwhile still applies if the updater throws.
+      target.writeCount += 1
+      // A record that has not run may be from a discarded render; taking nothing keeps its later updaters waiting.
+      if (target.run) onResolved(newValue, target.run.isActive)
+
+      return getNewItem<T>(target.key, entry, newValue)
+    }).finally(() => {
+      target.waitingCount -= 1
+    })
+  }
+
+  const persistence = {
+    persist,
+    persistUncommitted,
+    waitingUpdates: {
+      shouldWait: <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean =>
+        record.waitingCount > 0 || (!hasTakenValue(record) && isFunction(newState)),
+      persistWaiting,
+    },
   }
 
   const usePersistedState = <T>(key: string, initialValue: T | (() => T)): UsePersistedState<T> => {
-    const [shown, setShown] = useState<ShownValue<T>>(() => {
-      const record = createKeyRecord(key, initialValue)
-
-      return { record, value: record.initialValue }
-    })
-
-    // Adjusted during render, as React recommends for state that follows a prop: an Effect would first
-    // commit the previous key's value under the new key, and a setter called then would derive from it.
-    // React renders again before committing this pass, and a discarded render, such as a suspended
-    // transition, discards the update with it.
-    if (shown.record.key !== key) {
-      const record = createKeyRecord(key, initialValue)
-
-      setShown({ record, value: record.initialValue })
-    }
-
-    const { record, value } = shown
-
-    const applyValue = useCallback(
-      (newValue: T, source: ValueSource): void => {
-        record.latestValue = newValue
-        record.valueSource.current = source
-        record.appliedCount += 1
-
-        setShown(current => {
-          // Late work for a key this hook has moved away from must not reach what the new key shows.
-          if (current.record !== record || Object.is(current.value, newValue)) return current
-
-          return { record, value: newValue }
-        })
-      },
-      [record],
+    const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
+      key,
+      () => createKeyRecord<T>(key, initialValue),
+      persistence,
     )
 
+    // An updater that throws rejects, as a failed write does.
     const setPersistedState = useCallback(
       async (newState: React.SetStateAction<T>): Promise<void> => {
-        const newValue = getNewValue<T>(newState, record.latestValue)
-
-        record.writeCount += 1
-        applyValue(newValue, CALLER_SOURCE)
-
-        await commitEntry<T>(record.key, newValue)
+        await setValue(newState)
       },
-      [record, applyValue],
+      [setValue],
     )
 
-    // A report can arrive after newer writes of this hook have settled, as extension storage delivers
-    // them, and a backend that does not report its own writes makes a report of another writer's change
-    // look the same. The entry read behind those writes tells which state is current, so a report is
-    // applied only while storage still holds what it describes.
+    // A report can arrive after newer writes have landed, so it applies only while storage still holds it.
+    // shortcut: report checks assume the backend answers reads in call order; number the checks if one does not.
+    // shortcut: a set with a value drops a report under check, even if its write fails; the next change or load corrects it.
     const applyReportedValue = useCallback(
       (reportedValue: T, source: ValueSource): void => {
-        const writesBeforeRead = record.writeCount
+        const { run, writeCount } = visitRecord
 
         readEntry().then(
           entry => {
-            // A write issued after the read was queued is newer than anything the read could confirm.
-            if (record.writeCount !== writesBeforeRead) return
+            if (!run?.isActive || visitRecord.writeCount !== writeCount) return
+            // Storage has moved on, and the change that moved it brings its own report.
+            if (!holdsReportedState(visitRecord.key, entry, source)) return
+            // The handler's skip saw the source at arrival; another check may have applied the item since.
+            if (isSameStoredSource(visitRecord.valueSource.current, source)) return
 
-            // Storage has moved past this report; the change that moved it is reported in turn.
-            if (!holdsReportedState(record.key, entry, source)) return
-
-            const current = record.valueSource.current
-
-            // An earlier report may have applied this item already; decoding it again changes its identity.
-            if (source.from === 'storage' && current.from === 'storage' && current.serialized === source.serialized) {
-              return
-            }
-
-            applyValue(reportedValue, source)
+            applyVisitValue(reportedValue, source)
           },
           (err: unknown) => {
             // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
@@ -184,30 +194,38 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
           },
         )
       },
-      [record, applyValue],
+      [visitRecord, applyVisitValue],
     )
 
-    // Subscribed before the load: effects run in declaration order, and reading first would lose writes in between.
-    useStorageHandler<T>(record.key, safeStorageKey, applyReportedValue, storage, initialValue, record.valueSource)
+    // Subscribed before the load, or a write between the read and the subscription would be lost.
+    // A removal resets to the `initialValue` passed now, not the record's.
+    // shortcut: a skipped report takes no value, so an older load still applies; make it drop the load if asked.
+    useStorageHandler<T>(
+      visitRecord.key,
+      safeStorageKey,
+      applyReportedValue,
+      storage,
+      initialValue,
+      visitRecord.valueSource,
+    )
 
     useEffect(() => {
-      // Separate from `appliedCount`: a load from an earlier run of this effect, such as one started before
-      // `<Activity>` hid the hook, can settle first with an older snapshot. Applying it would also make the
-      // current load look superseded, and the older value would stay.
-      let isCancelled = false
-      const appliedBeforeLoad = record.appliedCount
+      const run: VisitRun = { isActive: true }
+      const { takenCount } = visitRecord
+
+      visitRecord.run = run
 
       const loadPersistedValue = async (): Promise<void> => {
         try {
           const entry = await readEntry()
 
-          // A value applied after the load began is newer than what it read; one applied before it, such
-          // as a child's mount effect setting a value in the same commit, is already part of that read.
-          if (isCancelled || record.appliedCount !== appliedBeforeLoad) return
+          // A value taken after the load began is newer than what it read.
+          // shortcut: that value wins even if its write fails; the next change or load corrects it.
+          if (!run.isActive || visitRecord.takenCount !== takenCount) return
 
-          const persisted = readPersistedValue<T>(record.key, record.initialValue, entry)
+          const persisted = readPersistedValue<T>(visitRecord.key, () => visitRecord.initialValue, entry)
 
-          applyValue(persisted.value, persisted.source)
+          applyVisitValue(persisted.value, persisted.source)
         } catch (err) {
           // Nothing awaits this load, so an unclaimed rejection would surface as an uncaught error.
           console.error("use-persisted-state: Can't read value from storage", err)
@@ -217,9 +235,9 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
       loadPersistedValue()
 
       return () => {
-        isCancelled = true
+        run.isActive = false
       }
-    }, [record, applyValue])
+    }, [visitRecord, applyVisitValue])
 
     return [value, setPersistedState]
   }
