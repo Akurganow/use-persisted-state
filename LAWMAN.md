@@ -49,7 +49,7 @@ contract_version: 4
 - Run code only in a copy under the run directory. Never run it in the clone.
 - The tree expects the Node version named in .node-version.
 - The tree expects npm, as package-lock.json shows. Install with `npm ci --ignore-scripts`, as the workflow does.
-- `npm run check:package` needs `npm run build` first. It packs a tarball, installs it into a throwaway consumer and fetches publint and attw with npx.
+- `npm run check:package` needs `npm run build` first. It packs a tarball, installs it into a throwaway consumer and runs publint and attw from `devDependencies`.
 - Never run `npm run release`. A release publishes to npm.
 
 ## Executor loads
