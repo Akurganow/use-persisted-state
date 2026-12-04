@@ -29,6 +29,8 @@ A React `useState` that persists to `localStorage`, `sessionStorage`, extension 
 To use `@plq/use-persisted-state`, you must use `react@16.8.0` or greater, which includes Hooks.
 The library is tested against React 19. The peer range allows React 16.8 and above, though only 19 is exercised in CI.
 
+What the package promises is listed in the [published claims](https://github.com/Akurganow/use-persisted-state/blob/main/docs/claims.md).
+
 ## Install
 
 ```sh
