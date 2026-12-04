@@ -19,8 +19,9 @@ Only in the storage backend the application chose, through the adapter it passed
 `createPersistedState`:
 
 - **`storages/local-storage`, `storages/session-storage`** — the browser's Web Storage for the
-  application's own origin, on the user's device. A `localStorage` entry persists until the site or
-  the user clears site data; a `sessionStorage` entry ends with the tab session.
+  application's own origin, on the user's device. A `sessionStorage` entry ends with the tab
+  session. A `localStorage` entry outlives it: the browser keeps it until the site or the user
+  clears site data, or until a private browsing session ends.
 - **`storages/browser-storage`, `storages/chrome-storage`** — the extension's `local`, `sync` or
   `managed` storage area. The `local` area stays on the device. The browser vendor's sync service
   replicates a `sync` area. An application opts into that by choosing the area; the library never
@@ -55,6 +56,7 @@ what it is given.
 
 ## How it is removed
 
-The factory's `clear()` removes its whole storage entry through the adapter that holds it. The
-library persists the data nowhere else. A copy that a sync service or a custom adapter keeps is
-outside the library.
+The factory's `clear()` asks the adapter to remove the factory's whole storage entry, and the entry
+is gone once that call succeeds. The library persists the data nowhere else. Two things are outside
+the library: a copy that a sync service or a custom adapter keeps, and the `managed` area, which
+only administrator policy changes.

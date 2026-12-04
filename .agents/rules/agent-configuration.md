@@ -25,4 +25,4 @@ here.
 - **A file name is kebab-case and names what the rule covers.**
 - **Other files name rule files by path**, `LAWMAN.md` among them. A change that renames or removes
   a rule, or a heading that a link points at, updates every reference in the same change. No check
-  finds a stale one; `git grep` for the file name does.
+  finds a stale one; `git grep` for the file name, and for a renamed heading's anchor, does.
