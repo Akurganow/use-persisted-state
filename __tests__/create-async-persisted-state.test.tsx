@@ -5,7 +5,13 @@ import { createRoot } from 'react-dom/client'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncStorage, StorageChange, StorageChangeListener } from '../src/@types/storage'
 import type { UsePersistedState } from '../src/@types/hook'
-import { STRICT_MODES, createSuspender, flushPendingWork, renderWithHeldBackKeyChange } from './helpers/render-harness'
+import {
+  STRICT_MODES,
+  Suspender,
+  createSuspenseGate,
+  flushPendingWork,
+  renderWithHeldBackKeyChange,
+} from './helpers/render-harness'
 import { startWrite } from './helpers/outcomes'
 
 type DeferredResolve = () => void
@@ -1593,12 +1599,12 @@ describe('a key change made while a transition update is still pending', () => {
       { ownChanges: 'unreported' },
     )
     const addListener = jest.spyOn(asyncStorage.onChanged, 'addListener')
-    const Suspender = createSuspender(new Promise<never>(() => undefined))
+    const suspenseGate = createSuspenseGate(new Promise<never>(() => undefined))
     let suspendedRenders = 0
     const CountedSuspender = () => {
       suspendedRenders += 1
 
-      return <Suspender />
+      return <Suspender gate={suspenseGate} />
     }
     const controls = {
       setItemKey: (_: string): void => undefined,

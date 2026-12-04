@@ -11,22 +11,34 @@ export const STRICT_MODES = [
 export const flushPendingWork = (): Promise<void> => act(async () => {})
 
 /**
- * A component that suspends by throwing `gate` until it settles. React 18 and 19 both support a thrown
- * promise; `use()` exists only in 19, and the transition cases have to run on both.
+ * A promise and whether it has settled. `Suspender` takes the gate as a prop and reads the flag during
+ * render, so one component at module scope serves every gate and React never sees a new component type.
  */
-export function createSuspender(gate: Promise<unknown>): () => null {
-  let isSettled = false
+export interface SuspenseGate {
+  readonly promise: Promise<unknown>
+  isSettled: boolean
+}
+
+/** The settle handlers attach at this call, so the flag flips on the promise's own turn, not on the first render. */
+export function createSuspenseGate(promise: Promise<unknown>): SuspenseGate {
+  const gate: SuspenseGate = { promise, isSettled: false }
   const markSettled = (): void => {
-    isSettled = true
+    gate.isSettled = true
   }
 
-  gate.then(markSettled, markSettled)
+  promise.then(markSettled, markSettled)
 
-  return function Suspender(): null {
-    if (!isSettled) throw gate
+  return gate
+}
 
-    return null
-  }
+/**
+ * A component that suspends by throwing the gate's promise until it settles. React 18 and 19 both support a
+ * thrown promise; `use()` exists only in 19, and the transition cases have to run on both.
+ */
+export function Suspender({ gate }: { gate: SuspenseGate }): null {
+  if (!gate.isSettled) throw gate.promise
+
+  return null
 }
 
 /**
@@ -38,14 +50,14 @@ export function createSuspender(gate: Promise<unknown>): () => null {
 export function renderWithHeldBackKeyChange(Consumer: (props: { itemKey: string }) => ReactNode): {
   holdBackKeyChange: () => Promise<void>
 } {
-  const Suspender = createSuspender(new Promise<never>(() => undefined))
+  const gate = createSuspenseGate(new Promise<never>(() => undefined))
   let setItemKey: (itemKey: string) => void = () => undefined
   // Counts the renders that reach the suspender; each suspends, as the gate has not settled by then.
   let suspendedRenders = 0
   const CountedSuspender = () => {
     suspendedRenders += 1
 
-    return <Suspender />
+    return <Suspender gate={gate} />
   }
   const Parent = () => {
     const [itemKey, setKey] = useState('alpha')

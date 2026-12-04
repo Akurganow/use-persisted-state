@@ -15,7 +15,7 @@ import React, {
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { Storage as StorageAdapter, StorageChangeListener } from '../src/@types/storage'
 import type { UsePersistedState } from '../src/@types/hook'
-import { STRICT_MODES, createSuspender, renderWithHeldBackKeyChange } from './helpers/render-harness'
+import { STRICT_MODES, Suspender, createSuspenseGate, renderWithHeldBackKeyChange } from './helpers/render-harness'
 import { catchThrown } from './helpers/outcomes'
 
 /** A silent backend: unlike the async fake, it never fires a change event for its own writes. */
@@ -391,7 +391,7 @@ describe('a key change made while a transition update is still pending', () => {
   test('keeps the setter, the subscription, the caller value and the optimistic value of the new key', async () => {
     const { fakeStorage, set, usePersistedState } = setupSync({ a: { n: 1 }, b: { n: 3 } })
     const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
-    const Suspender = createSuspender(new Promise<never>(() => undefined))
+    const suspenseGate = createSuspenseGate(new Promise<never>(() => undefined))
     let setItemKey: (itemKey: string) => void = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
     let setValue: UsePersistedState<{ n: number }>[1] = () => undefined
@@ -409,7 +409,7 @@ describe('a key change made while a transition update is still pending', () => {
       return (
         <>
           <span data-testid="value">{value.n}</span>
-          <Suspense fallback={null}>{isSuspended && <Suspender />}</Suspense>
+          <Suspense fallback={null}>{isSuspended && <Suspender gate={suspenseGate} />}</Suspense>
         </>
       )
     }
@@ -462,7 +462,7 @@ describe('a key change made while a transition update is still pending', () => {
     // during render would take the record's latest value instead, which a held-back transition has
     // already moved to 7, and show it in a render that transition is not part of.
     const { usePersistedState } = setupSync({ a: 1, b: 3 })
-    const Suspender = createSuspender(new Promise<never>(() => undefined))
+    const suspenseGate = createSuspenseGate(new Promise<never>(() => undefined))
     let setItemKey: (itemKey: string) => void = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
     let setTick: (tick: number) => void = () => undefined
@@ -481,7 +481,7 @@ describe('a key change made while a transition update is still pending', () => {
       return (
         <>
           <span data-testid="value">{`${value}|${tick}`}</span>
-          <Suspense fallback={null}>{isSuspended && <Suspender />}</Suspense>
+          <Suspense fallback={null}>{isSuspended && <Suspender gate={suspenseGate} />}</Suspense>
         </>
       )
     }
@@ -520,7 +520,7 @@ describe('a key change made while a transition update is still pending', () => {
 describe('a value a transition set but never committed', () => {
   test('does not keep an urgent update to that same value from showing', async () => {
     const { usePersistedState } = setupSync()
-    const Suspender = createSuspender(new Promise<never>(() => undefined))
+    const suspenseGate = createSuspenseGate(new Promise<never>(() => undefined))
     let setValue: UsePersistedState<number>[1] = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
     const Holder = () => {
@@ -533,7 +533,7 @@ describe('a value a transition set but never committed', () => {
       return (
         <>
           <span data-testid="value">{value}</span>
-          <Suspense fallback={null}>{isSuspended && <Suspender />}</Suspense>
+          <Suspense fallback={null}>{isSuspended && <Suspender gate={suspenseGate} />}</Suspense>
         </>
       )
     }
@@ -561,7 +561,7 @@ describe('a value a transition set but never committed', () => {
     // An updater starts from the last value set for the key, which runs ahead of what is shown while a
     // transition holds it back; starting from the shown 0 would store 1 over the 5 already written.
     const { readEntry, usePersistedState } = setupSync()
-    const Suspender = createSuspender(new Promise<never>(() => undefined))
+    const suspenseGate = createSuspenseGate(new Promise<never>(() => undefined))
     let setValue: UsePersistedState<number>[1] = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
     const Holder = () => {
@@ -574,7 +574,7 @@ describe('a value a transition set but never committed', () => {
       return (
         <>
           <span data-testid="value">{value}</span>
-          <Suspense fallback={null}>{isSuspended && <Suspender />}</Suspense>
+          <Suspense fallback={null}>{isSuspended && <Suspender gate={suspenseGate} />}</Suspense>
         </>
       )
     }
@@ -911,7 +911,7 @@ describe('a setter called while rendering the key change', () => {
     // urgent render, which shows the committed key, never shows what a setter set on it.
     const { readEntry, usePersistedState } = setupSync({ 'page:a': 1, 'page:b': 9 })
     let settle: () => void = () => undefined
-    const Suspender = createSuspender(
+    const suspenseGate = createSuspenseGate(
       new Promise<void>(resolve => {
         settle = resolve
       }),
@@ -931,7 +931,9 @@ describe('a setter called while rendering the key change', () => {
       return (
         <>
           <span data-testid="value">{`${page}|${tick}`}</span>
-          <Suspense fallback={<span data-testid="fallback" />}>{list === 'b' && <Suspender />}</Suspense>
+          <Suspense fallback={<span data-testid="fallback" />}>
+            {list === 'b' && <Suspender gate={suspenseGate} />}
+          </Suspense>
         </>
       )
     }
