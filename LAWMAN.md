@@ -19,6 +19,8 @@ contract_version: 4
 - tests: judged by .agents/rules/testing.md
 - security: judged by SECURITY.md
 - privacy: judged by PRIVACY.md
+- agent-config: judged by .agents/rules/agent-configuration.md
+- claims: judged by docs/claims.md
 - dependencies: judged by .agents/rules/project-overview.md
 - text-residue: judged by .agents/rules/javascript-typescript-guidelines.md
 
