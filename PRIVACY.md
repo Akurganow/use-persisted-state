@@ -1,9 +1,10 @@
 # Privacy
 
 `@plq/use-persisted-state` stores only the values the application sets, in the storage backend the
-application chose, and sends nothing. This document is that promise in detail: what the library
-stores, where it stores it, what it logs, what it sends and how the data is removed. A change to the
-library that stores more, stores elsewhere, logs more or sends anything breaks the promise.
+application chose, and sends nothing itself. This document is that promise in detail: what the
+library stores, where it stores it, what it logs, what it sends and how the data is removed. A
+change to the library that stores more, stores elsewhere, logs more or sends anything breaks the
+promise.
 
 ## What it stores
 
@@ -36,22 +37,24 @@ unencrypted string — see [SECURITY.md](SECURITY.md).
 The library writes to the console only to report a read that failed: an entry it cannot parse, or a
 `get` that an asynchronous backend rejected. The report is one `console.error` call that carries the
 error as the parser or the backend raised it. A JSON parser's message can quote part of the text it
-rejected, or all of a short one, so a fragment of a stored entry can appear in the console. A setter
-called on an entry that will not parse throws or rejects with the same kind of error, and the
-application decides where that error goes. The library logs nothing for a failed write.
+rejected, or all of a short one, so a fragment of a stored entry can appear in the console. The
+library logs nothing for a failed write.
+
+A failed write reaches the application instead. A setter called on an entry that will not parse
+throws or rejects with the parser's error, which can quote the entry in the same way. The
+application decides where that error goes.
 
 ## What it sends
 
 Nothing. The library contains no network code: it opens no connections, calls no endpoints and
 reports to no third party.
 
-The backend can still carry persisted data off the user's device in two cases, and the application
-chooses both:
-
-- an extension `sync` area, which the browser vendor replicates;
-- a custom adapter that sends what it is given.
+Stored data can still leave the user's device through the backend the application chose, as the
+list above says: a `sync` area that the browser vendor replicates, or a custom adapter that sends
+what it is given.
 
 ## How it is removed
 
-The factory's `clear()` removes its whole storage entry. The library persists the data nowhere else,
-so nothing of it stays in storage.
+The factory's `clear()` removes its whole storage entry through the adapter that holds it. The
+library persists the data nowhere else. A copy that a sync service or a custom adapter keeps is
+outside the library.

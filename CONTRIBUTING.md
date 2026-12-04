@@ -35,7 +35,7 @@ npm ci
 | `__tests__/` | Jest test suite |
 | `demo/` | Vite example app (not published) |
 | `docs/` | Documentation, including the [storage API](docs/storage-api.md), [packaging](docs/packaging.md) and the [published claims](docs/claims.md) |
-| `.agents/rules/` | Agent rules; `.claude/rules` is a symlink to this directory — see [agent configuration](.agents/rules/agent-configuration.md) |
+| `.agents/rules/` | Agent rules — see [agent configuration](.agents/rules/agent-configuration.md) |
 | `lib/` | Build output produced by `tsc` — never edit it by hand |
 | `esm/`, `storages/` | Hand-written wrappers over `lib/` — see [packaging](docs/packaging.md) |
 | `scripts/` | Package checks run by `npm run check:package` |

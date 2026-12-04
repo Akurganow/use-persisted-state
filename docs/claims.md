@@ -1,21 +1,21 @@
 # Published claims
 
-What `@plq/use-persisted-state` promises its consumers. Each section names its owner: the document
-or file that holds the detail. Where this list and an owner disagree, the owner is right and this
-list is the defect.
+What `@plq/use-persisted-state` promises its consumers. Each claim names its owner: the document or
+file that holds the detail. A section with one owner names it under the heading; elsewhere a bullet
+links its own. Where this list and an owner disagree, the owner is right and this list is the
+defect. A change to an owner that changes a claim updates this list in the same change.
 
 ## Supported environments
 
-Owner: `peerDependencies` and `engines` in [`package.json`](../package.json). CI exercises one point
-of each range, named below.
-
-- **React and React DOM >= 16.8.** CI exercises React 19 only.
-- **Node >= 16.** CI runs only the version in [`.node-version`](../.node-version).
-- **Browsers and extension environments** that provide the storage the chosen adapter wraps. What
-  each adapter needs is in [storage adapters](../README.md#storage-adapters). CI runs no browser:
-  the suite uses jsdom and mocked storage.
-- **Server-side rendering** needs the precautions in
-  [server-side rendering](../README.md#server-side-rendering); the library targets browsers.
+- **React and React DOM >= 16.8** — `peerDependencies` in [`package.json`](../package.json). CI
+  exercises React 19 only.
+- **Node >= 16** — `engines` in [`package.json`](../package.json). CI runs only the version in
+  [`.node-version`](../.node-version).
+- **Browsers and extension environments** that provide the storage the chosen adapter wraps — see
+  [storage adapters](../README.md#storage-adapters). CI runs no browser: the suite uses jsdom and
+  mocked storage.
+- **Server-side rendering** needs precautions — see
+  [server-side rendering](../README.md#server-side-rendering). The library targets browsers.
 
 ## Supported entry points
 
@@ -26,8 +26,8 @@ Owner: [packaging](packaging.md).
   `session-storage`, `browser-storage` and `chrome-storage`.
 
 Each resolves under CommonJS and ES module resolution, with types for both; `npm run check:package`
-checks this in CI. The `./lib/*` paths that older READMEs documented stay resolvable as a
-compatibility obligation. The `./src/*` paths resolve too, and that is not a promise.
+checks this in CI. The legacy `./lib/*` paths stay resolvable as a compatibility obligation. The
+`./src/*` paths resolve too, for compatibility only, and that is not a promise.
 
 ## Storage behaviour
 
@@ -52,11 +52,11 @@ Owners: [How values are stored](../README.md#how-values-are-stored) for consumer
 
 Owner: [project overview](../.agents/rules/project-overview.md#versioning).
 
-Public API changes follow semver. A change consumers can observe — what the hook returns, when it
-re-renders, what lands in storage — is breaking even when the types are untouched.
+Public API changes follow semver. The owner says which observable changes are breaking and which
+ship as a patch.
 
 ## Dependencies
 
-Owner: [project overview](../.agents/rules/project-overview.md#project-overview).
+Owner: `dependencies` in [`package.json`](../package.json).
 
 One runtime dependency, [`@plq/is`](https://www.npmjs.com/package/@plq/is).
