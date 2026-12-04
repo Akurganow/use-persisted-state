@@ -286,6 +286,8 @@ const SettingsRecorder = ({
   initialValue,
   onSettingsSeen,
 }: {
+  // `unknown` on purpose: the test passes a function, which the hook resolves at runtime though its public
+  // type takes `T`.
   initialValue: unknown
   onSettingsSeen: (settings: unknown) => void
 }) => {

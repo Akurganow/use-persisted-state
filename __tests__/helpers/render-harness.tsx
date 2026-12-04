@@ -59,8 +59,7 @@ export function renderWithHeldBackKeyChange(
   let setItemKey: (itemKey: string) => void = () => undefined
   // Counts the renders that reach the suspender; each suspends, as the gate has not settled by then.
   let suspendedRenders = 0
-  // The two components below close over this call's counter and setter, and each call mounts them once, so
-  // they stay in here.
+  // The two components below close over this call's `suspendedRenders` and `setItemKey`, so they stay in here.
   const CountedSuspender = () => {
     suspendedRenders += 1
 
