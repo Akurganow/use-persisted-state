@@ -18,6 +18,7 @@ contract_version: 4
 - logic: judged by docs/storage-api.md
 - tests: judged by .agents/rules/testing.md
 - security: judged by SECURITY.md
+- privacy: judged by PRIVACY.md
 - dependencies: judged by .agents/rules/project-overview.md
 - text-residue: judged by .agents/rules/javascript-typescript-guidelines.md
 
