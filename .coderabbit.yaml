@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Keys not set here come from the organization settings.
+inheritance: true
+reviews:
+  auto_review:
+    # The next major collects its pull requests on `next` before one pull request takes them to main.
+    base_branches:
+      - "^next$"
