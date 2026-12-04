@@ -46,8 +46,8 @@ const MemoParent = () => {
     </>
   )
 }
-const SharedCountButton = () => {
-  const [, setCount] = usePersistedState('shared', 0)
+const IncrementButton = ({ itemKey }: { itemKey: string }) => {
+  const [, setCount] = usePersistedState(itemKey, 0)
 
   return (
     <button type="button" data-testid="writer" onClick={() => setCount(previous => previous + 1)}>
@@ -125,7 +125,7 @@ describe('a tree holding the hook', () => {
   test('shows one consumer the value its sibling wrote', () => {
     render(
       <>
-        <SharedCountButton />
+        <IncrementButton itemKey="shared" />
         <Reader itemKey="shared" />
       </>,
     )
@@ -256,22 +256,22 @@ describe('a key change in a render React discards', () => {
   })
 })
 
-const MountEffectWriter = () => {
-  const [, setCount] = usePersistedState('gap', 0)
+const MountEffectWriter = ({ itemKey, value }: { itemKey: string; value: number }) => {
+  const [, setCount] = usePersistedState(itemKey, 0)
 
   useEffect(() => {
-    setCount(5)
-  }, [setCount])
+    setCount(value)
+  }, [setCount, value])
 
   return null
 }
-const OtherTab = () => {
+const OtherTab = ({ itemKey, value }: { itemKey: string; value: number }) => {
   useEffect(() => {
-    const newValue = JSON.stringify({ gap: 7 })
+    const newValue = JSON.stringify({ [itemKey]: value })
 
     localStorage.setItem(entryKey, newValue)
     globalThis.dispatchEvent(new StorageEvent('storage', { key: entryKey, oldValue: null, newValue }))
-  }, [])
+  }, [itemKey, value])
 
   return null
 }
@@ -286,11 +286,10 @@ const SettingsRecorder = ({
   initialValue,
   onSettingsSeen,
 }: {
-  initialValue: () => { theme: string }
-  onSettingsSeen: (settings: { theme: string }) => void
+  initialValue: unknown
+  onSettingsSeen: (settings: unknown) => void
 }) => {
-  // The hook resolves a function initial value at runtime, as `useState` does, but its public type takes `T`.
-  const [settings] = usePersistedState('settings', initialValue as unknown as { theme: string })
+  const [settings] = usePersistedState('settings', initialValue)
 
   useEffect(() => {
     onSettingsSeen(settings)
@@ -323,7 +322,7 @@ describe('a change landing between a render and its subscription', () => {
   test.each(STRICT_MODES)('shows a value a sibling wrote from its mount effect (%s)', (_, reactStrictMode) => {
     render(
       <>
-        <MountEffectWriter />
+        <MountEffectWriter itemKey="gap" value={5} />
         <Reader itemKey="gap" />
       </>,
       { reactStrictMode },
@@ -336,7 +335,7 @@ describe('a change landing between a render and its subscription', () => {
   test('shows a value another tab wrote before it subscribed', () => {
     render(
       <>
-        <OtherTab />
+        <OtherTab itemKey="gap" value={7} />
         <Reader itemKey="gap" />
       </>,
     )

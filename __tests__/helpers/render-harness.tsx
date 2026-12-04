@@ -43,11 +43,11 @@ export function Suspender({ gate }: { gate: SuspenseGate }): null {
 }
 
 /**
- * Mounts `Consumer` on `alpha` under a parent whose transition to `beta` `promise` holds
- * back: React renders `beta`, throws that render away and keeps `alpha` committed. React also retries the
- * held-back render on its own, and those renders get `beta`, so a consumer that records what is on
- * screen has to record its `alpha` renders only. By default `promise` never settles; pass one that does to
- * let the transition commit.
+ * Mounts `Consumer` on `alpha` under a parent whose transition to `beta` is held back by `promise`: React
+ * renders `beta`, throws that render away and keeps `alpha` committed. React also retries the held-back
+ * render on its own, and those renders get `beta`, so a consumer that records what is on screen has to
+ * record its `alpha` renders only. By default `promise` never settles; pass one that does to let the
+ * transition commit.
  */
 export function renderWithHeldBackKeyChange(
   Consumer: (props: { itemKey: string }) => ReactNode,
@@ -59,6 +59,8 @@ export function renderWithHeldBackKeyChange(
   let setItemKey: (itemKey: string) => void = () => undefined
   // Counts the renders that reach the suspender; each suspends, as the gate has not settled by then.
   let suspendedRenders = 0
+  // The two components below close over this call's counter and setter, and each call mounts them once, so
+  // they stay in here.
   const CountedSuspender = () => {
     suspendedRenders += 1
 
