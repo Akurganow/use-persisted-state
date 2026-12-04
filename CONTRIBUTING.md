@@ -136,7 +136,9 @@ formatting a heading before the run decides there is no version; nothing is writ
 published. It is noise in the log, not a symptom.
 
 The workflow can also be started by hand from the Actions tab to rehearse the release with
-`--dry-run` or retry the currently tagged release after an outage.
+`--dry-run` or retry the currently tagged release after an outage. A dry run prints what a release
+would do and runs none of the checks. Start either on `main`: release-it refuses any other ref, a dry
+run included.
 
 ## Reporting bugs and security issues
 

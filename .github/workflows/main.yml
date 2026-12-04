@@ -6,7 +6,8 @@ on:
   pull_request:
     branches: [ main, master ]
 
-# Every job only reads the repository; the cache and the artifact upload use the runner's own token.
+# Every job only reads the repository. The cache and the artifact upload use the job's runtime token,
+# which this block does not govern.
 permissions:
   contents: read
 

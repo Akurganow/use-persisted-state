@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       dry-run:
-        description: 'Run the whole release without publishing or pushing anything.'
+        description: 'Print what a release would do. Runs no check, publishes nothing and pushes nothing.'
         required: false
         type: boolean
         default: false
