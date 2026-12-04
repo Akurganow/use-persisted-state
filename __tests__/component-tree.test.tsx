@@ -1,10 +1,10 @@
-import React, { Profiler, Suspense, memo, startTransition, useEffect, useState } from 'react'
+import React, { Profiler, memo, useEffect, useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 
 import createPersistedState from '../src'
 import storage from '../src/storages/local-storage'
 import type { UsePersistedState } from '../src/@types/hook'
-import { STRICT_MODES, Suspender, createSuspenseGate } from './helpers/render-harness'
+import { STRICT_MODES, renderWithHeldBackKeyChange } from './helpers/render-harness'
 
 const entryKey = 'persisted_state_hook:component-tree'
 const [usePersistedState] = createPersistedState('component-tree', storage)
@@ -17,10 +17,10 @@ const Reader = ({ itemKey }: { itemKey: string }) => {
   return <span data-testid="reader">{count}</span>
 }
 
-// `WriteButton` has to keep the setter as the whole of its props for the memo check below, so it reports its
+// `MemoizedWriteButton` has to keep the setter as the whole of its props for the memo check below, so it reports its
 // commits here, reset in `beforeEach`, rather than through a prop that `MemoParent` would only pass along.
 let writeButtonCommits = 0
-const WriteButton = memo(({ onWrite }: { onWrite: CountSetter }) => (
+const MemoizedWriteButton = memo(({ onWrite }: { onWrite: CountSetter }) => (
   <Profiler
     id="child"
     onRender={() => {
@@ -42,11 +42,11 @@ const MemoParent = () => {
       <button type="button" data-testid="unrelated" onClick={() => setUnrelated(unrelated + 1)}>
         {unrelated}
       </button>
-      <WriteButton onWrite={setCount} />
+      <MemoizedWriteButton onWrite={setCount} />
     </>
   )
 }
-const ButtonWriter = () => {
+const SharedCountButton = () => {
   const [, setCount] = usePersistedState('shared', 0)
 
   return (
@@ -125,7 +125,7 @@ describe('a tree holding the hook', () => {
   test('shows one consumer the value its sibling wrote', () => {
     render(
       <>
-        <ButtonWriter />
+        <SharedCountButton />
         <Reader itemKey="shared" />
       </>,
     )
@@ -211,48 +211,7 @@ describe('a tree holding the hook', () => {
  * A transition that suspends keeps the committed tree on screen and throws away
  * the render it was preparing. Whatever that render recorded outside React state
  * survives it, describing a key that never committed.
- *
- * Mounts `Consumer` on `alpha` and starts a transition to `beta` that `gate`
- * holds back until it settles.
  */
-async function holdBackKeyChange(
-  Consumer: (props: { itemKey: string }) => React.ReactNode,
-  gate: Promise<unknown>,
-): Promise<void> {
-  const suspenseGate = createSuspenseGate(gate)
-  let setItemKey: (itemKey: string) => void = () => undefined
-  // Counts the renders that reach the suspender; each suspends, as the gate has not settled by then.
-  let suspendedRenders = 0
-  const CountedSuspender = () => {
-    suspendedRenders += 1
-
-    return <Suspender gate={suspenseGate} />
-  }
-  const Parent = () => {
-    const [itemKey, setKey] = useState('alpha')
-
-    setItemKey = setKey
-
-    return (
-      <Suspense fallback={<span data-testid="fallback" />}>
-        <Consumer itemKey={itemKey} />
-        {itemKey === 'beta' && <CountedSuspender />}
-      </Suspense>
-    )
-  }
-
-  render(<Parent />)
-
-  await act(async () => {
-    startTransition(() => setItemKey('beta'))
-  })
-
-  // The transition has to have rendered `beta` and been held back, or nothing
-  // after this is about a render React discarded.
-  expect(suspendedRenders).toBeGreaterThan(0)
-  expect(screen.queryByTestId('fallback')).toBeNull()
-}
-
 describe('a key change in a render React discards', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -261,7 +220,9 @@ describe('a key change in a render React discards', () => {
   test('leaves the committed key to derive and write from its own value', async () => {
     localStorage.setItem(entryKey, JSON.stringify({ alpha: 5, beta: 50 }))
 
-    await holdBackKeyChange(KeyedButton, new Promise<never>(() => undefined))
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(KeyedButton)
+
+    await holdBackKeyChange()
 
     expect(screen.getByTestId('value')).toHaveTextContent('5')
 
@@ -279,11 +240,9 @@ describe('a key change in a render React discards', () => {
       settle = resolve
     })
 
-    await holdBackKeyChange(({ itemKey }) => {
-      const [count] = usePersistedState(itemKey, 0)
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(KeyedButton, settles)
 
-      return <span data-testid="value">{count}</span>
-    }, settles)
+    await holdBackKeyChange()
 
     expect(screen.getByTestId('value')).toHaveTextContent('5')
 
@@ -327,10 +286,11 @@ const SettingsRecorder = ({
   initialValue,
   onSettingsSeen,
 }: {
-  initialValue: unknown
-  onSettingsSeen: (settings: unknown) => void
+  initialValue: () => { theme: string }
+  onSettingsSeen: (settings: { theme: string }) => void
 }) => {
-  const [settings] = usePersistedState('settings', initialValue)
+  // The hook resolves a function initial value at runtime, as `useState` does, but its public type takes `T`.
+  const [settings] = usePersistedState('settings', initialValue as unknown as { theme: string })
 
   useEffect(() => {
     onSettingsSeen(settings)

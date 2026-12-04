@@ -1599,12 +1599,12 @@ describe('a key change made while a transition update is still pending', () => {
       { ownChanges: 'unreported' },
     )
     const addListener = jest.spyOn(asyncStorage.onChanged, 'addListener')
-    const suspenseGate = createSuspenseGate(new Promise<never>(() => undefined))
+    const gate = createSuspenseGate(new Promise<never>(() => undefined))
     let suspendedRenders = 0
     const CountedSuspender = () => {
       suspendedRenders += 1
 
-      return <Suspender gate={suspenseGate} />
+      return <Suspender gate={gate} />
     }
     const controls = {
       setItemKey: (_: string): void => undefined,

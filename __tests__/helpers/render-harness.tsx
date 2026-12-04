@@ -16,12 +16,13 @@ export const flushPendingWork = (): Promise<void> => act(async () => {})
  */
 export interface SuspenseGate {
   readonly promise: Promise<unknown>
-  isSettled: boolean
+  readonly isSettled: boolean
 }
 
 /** The settle handlers attach at this call, so the flag flips on the promise's own turn, not on the first render. */
 export function createSuspenseGate(promise: Promise<unknown>): SuspenseGate {
-  const gate: SuspenseGate = { promise, isSettled: false }
+  // Mutable in here only: the exported type is read-only, so a test cannot flip the flag by hand.
+  const gate = { promise, isSettled: false }
   const markSettled = (): void => {
     gate.isSettled = true
   }
@@ -42,15 +43,19 @@ export function Suspender({ gate }: { gate: SuspenseGate }): null {
 }
 
 /**
- * Mounts `Consumer` on `alpha` under a parent whose transition to `beta` a never-settling promise holds
+ * Mounts `Consumer` on `alpha` under a parent whose transition to `beta` `promise` holds
  * back: React renders `beta`, throws that render away and keeps `alpha` committed. React also retries the
  * held-back render on its own, and those renders get `beta`, so a consumer that records what is on
- * screen has to record its `alpha` renders only.
+ * screen has to record its `alpha` renders only. By default `promise` never settles; pass one that does to
+ * let the transition commit.
  */
-export function renderWithHeldBackKeyChange(Consumer: (props: { itemKey: string }) => ReactNode): {
+export function renderWithHeldBackKeyChange(
+  Consumer: (props: { itemKey: string }) => ReactNode,
+  promise: Promise<unknown> = new Promise<never>(() => undefined),
+): {
   holdBackKeyChange: () => Promise<void>
 } {
-  const gate = createSuspenseGate(new Promise<never>(() => undefined))
+  const gate = createSuspenseGate(promise)
   let setItemKey: (itemKey: string) => void = () => undefined
   // Counts the renders that reach the suspender; each suspends, as the gate has not settled by then.
   let suspendedRenders = 0
