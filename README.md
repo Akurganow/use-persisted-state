@@ -29,6 +29,8 @@ A React `useState` that persists to `localStorage`, `sessionStorage`, extension 
 To use `@plq/use-persisted-state`, you must use `react@16.8.0` or greater, which includes Hooks.
 The library is tested against React 19. The peer range allows React 16.8 and above, though only 19 is exercised in CI.
 
+What the package supports and promises is summarised in the [published claims](https://github.com/Akurganow/use-persisted-state/blob/main/docs/claims.md), which name the document that holds each detail.
+
 ## Install
 
 ```sh
@@ -237,7 +239,7 @@ Each factory keeps all of its keys in a single storage entry named `persisted_st
 persisted_state_hook:example → {"count":0}
 ```
 
-Storage backends only ever see serialized strings. Anything you persist ends up unencrypted in the underlying storage — do not store secrets or sensitive data (see [SECURITY.md](https://github.com/Akurganow/use-persisted-state/blob/main/SECURITY.md)).
+Storage backends only ever see serialized strings. Anything you persist ends up unencrypted in the underlying storage — do not store secrets or sensitive data (see [SECURITY.md](https://github.com/Akurganow/use-persisted-state/blob/main/SECURITY.md)). The library itself sends nothing anywhere — see [PRIVACY.md](https://github.com/Akurganow/use-persisted-state/blob/main/PRIVACY.md).
 
 A change reported with an absent or `null` `newValue` is the backend's removal signal: every hook on
 that entry resets to its latest initial value, whatever `oldValue` holds. On an asynchronous backend a factory
