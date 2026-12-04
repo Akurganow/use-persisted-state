@@ -1594,6 +1594,12 @@ describe('a key change made while a transition update is still pending', () => {
     )
     const addListener = jest.spyOn(asyncStorage.onChanged, 'addListener')
     const Suspender = createSuspender(new Promise<never>(() => undefined))
+    let suspendedRenders = 0
+    const CountedSuspender = () => {
+      suspendedRenders += 1
+
+      return <Suspender />
+    }
     const controls = {
       setItemKey: (_: string): void => undefined,
       setIsSuspended: (_: boolean): void => undefined,
@@ -1613,7 +1619,7 @@ describe('a key change made while a transition update is still pending', () => {
       return (
         <>
           <span data-testid="value">{JSON.stringify(value)}</span>
-          <Suspense fallback={null}>{isSuspended && <Suspender />}</Suspense>
+          <Suspense fallback={null}>{isSuspended && <CountedSuspender />}</Suspense>
         </>
       )
     }
@@ -1631,6 +1637,10 @@ describe('a key change made while a transition update is still pending', () => {
     })
 
     await flushPendingWork()
+
+    // The transition has to be held back, or the key change below is not made while it is pending.
+    expect(suspendedRenders).toBeGreaterThan(0)
+    expect(screen.getByTestId('value').textContent).toBe('{"n":1}')
 
     holdReads()
 
@@ -2009,10 +2019,8 @@ describe('an update that waits for storage, for a visit that has ended or never 
 
 describe('an update that waits for storage while its visit is paused or run again', () => {
   test('keeps a value whose turn came while <Activity> hid the hook as the base of a set made while hidden', async () => {
-    const { heldRead, heldReadCount, holdReads, releaseReads, readEntry, usePersistedState } = setupAsync(
-      { a: 10 },
-      { ownChanges: 'unreported' },
-    )
+    const { entryKey, stored, heldRead, heldReadCount, holdReads, releaseReads, readEntry, usePersistedState } =
+      setupAsync({ a: 10 }, { ownChanges: 'unreported' })
     let setter: UsePersistedState<number>[1] = async () => undefined
     const Holder = () => {
       const [count, setCount] = usePersistedState<number>('a', 0)
@@ -2056,6 +2064,9 @@ describe('an update that waits for storage while its visit is paused or run agai
     })
 
     expect(readEntry()).toEqual({ a: 11 })
+
+    // Moved on silently, so an updater that read storage instead of the paused visit's value would store 41.
+    stored[entryKey] = JSON.stringify({ a: 40 })
 
     await act(async () => {
       await setter(previous => previous + 1)
