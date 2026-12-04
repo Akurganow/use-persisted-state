@@ -20,8 +20,9 @@ Only in the storage backend the application chose, through the adapter it passed
 
 - **`storages/local-storage`, `storages/session-storage`** — the browser's Web Storage for the
   application's own origin, on the user's device. A `sessionStorage` entry ends with the tab
-  session. A `localStorage` entry outlives it: the browser keeps it until the site or the user
-  clears site data, or until a private browsing session ends.
+  session. A `localStorage` entry outlives it, for as long as the browser's own policy keeps it:
+  the site or the user can clear it, and a browser can delete it on its own, as when a private
+  browsing session ends.
 - **`storages/browser-storage`, `storages/chrome-storage`** — the extension's `local`, `sync` or
   `managed` storage area. The `local` area stays on the device. The browser vendor's sync service
   replicates a `sync` area. An application opts into that by choosing the area; the library never
