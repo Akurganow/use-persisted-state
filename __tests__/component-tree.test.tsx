@@ -226,6 +226,9 @@ describe('a key change in a render React discards', () => {
 
     expect(screen.getByTestId('value')).toHaveTextContent('5')
 
+    // Storage moves on with no event. The click adds 1: from the committed 5 that is 6, from the stored 40 it is 41.
+    localStorage.__STORE__[entryKey] = JSON.stringify({ alpha: 40, beta: 50 })
+
     fireEvent.click(screen.getByTestId('value'))
 
     expect(screen.getByTestId('value')).toHaveTextContent('6')

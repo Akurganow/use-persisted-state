@@ -75,6 +75,7 @@ describe('browser-storage', function () {
     managed: new (createStorageAreaType(true))({}),
   }
   let browserStorage: typeof BrowserStorage
+  let extensionListener: Parameters<typeof browser.storage.onChanged.addListener>[0]
 
   // The adapter reads `browser.storage.<area>` once, at import, so the fakes go in first. Importing once
   // keeps the module's single `onChanged` subscription from piling up across cases.
@@ -85,6 +86,10 @@ describe('browser-storage', function () {
     }
 
     browserStorage = jest.requireActual<typeof BrowserStorage>('../../src/storages/browser-storage')
+
+    // The import registered the adapter's one extension listener. `clearMocks` erases the record of that call
+    // before each case, so the listener is read here, before the first case.
+    extensionListener = jest.mocked(browser.storage.onChanged.addListener).mock.calls[0][0]
   })
 
   beforeEach(function () {
@@ -149,4 +154,31 @@ describe('browser-storage', function () {
       await expect(browserStorage.managed.remove('stored')).rejects.toThrow('This is a read-only store.')
     })
   })
+
+  // Extension storage holds arbitrary JSON, but this library reads and writes strings only.
+  for (const area of areas) {
+    describe(`${area} with items that are not strings`, function () {
+      test('get returns only the items that are strings', async function () {
+        fakes[area].reset({ a: 'text', b: 42 })
+
+        await expect(browserStorage[area].get(['a', 'b'])).resolves.toEqual({ a: 'text' })
+      })
+
+      test("onChanged routes an extension change to its own area's listeners only, with non-string values as null", function () {
+        const listeners = { local: jest.fn(), sync: jest.fn(), managed: jest.fn() }
+
+        for (const other of areas) browserStorage[other].onChanged.addListener(listeners[other])
+
+        try {
+          extensionListener({ key: { oldValue: 42, newValue: 'text' } }, area)
+
+          expect(listeners[area].mock.calls).toEqual([[{ key: { oldValue: null, newValue: 'text' } }]])
+          for (const other of areas.filter(candidate => candidate !== area))
+            expect(listeners[other]).not.toHaveBeenCalled()
+        } finally {
+          for (const other of areas) browserStorage[other].onChanged.removeListener(listeners[other])
+        }
+      })
+    })
+  }
 })

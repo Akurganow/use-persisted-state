@@ -95,7 +95,7 @@ const storage = {
       listeners.push(listener)
     },
     removeListener(listener) {
-      listeners = listeners.filter(l => l === listener)
+      listeners = listeners.filter(l => l !== listener)
     },
     hasListener(listener) {
       return listeners.includes(listener)

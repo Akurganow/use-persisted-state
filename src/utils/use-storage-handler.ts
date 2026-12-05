@@ -133,10 +133,6 @@ export default function useStorageHandler<T>(
 
     storage.onChanged.addListener(handleStorage)
 
-    return () => {
-      if (storage.onChanged.hasListener(handleStorage)) {
-        storage.onChanged.removeListener(handleStorage)
-      }
-    }
+    return () => storage.onChanged.removeListener(handleStorage)
   }, [key, storage.onChanged, storageKey, applyValue, valueSource, readEntry])
 }

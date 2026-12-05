@@ -44,10 +44,15 @@ Adds a listener to the storage change event.
 
 Stops listening to the storage change event. The `listener` argument is the listener to remove.
 
+Removing a listener that is not registered does nothing and must not throw. A hook removes its
+listener when it unmounts or resubscribes and does not call `hasListener` first, so a throw would
+surface as an error from the hook's effect cleanup.
+
 ### `hasListener(listener)`
 
 Checks whether `listener` is registered for this event. Returns `true` if it is listening,
-`false` otherwise.
+`false` otherwise. The library does not call it; it is part of the contract because the
+WebExtensions `events.Event` has it.
 
 ### Listener signature
 

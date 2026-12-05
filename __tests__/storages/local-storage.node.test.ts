@@ -10,7 +10,7 @@ describe.each([
   ['session-storage', '../../src/storages/session-storage'],
 ])('%s adapter under Node (SSR)', (_adapter, modulePath) => {
   test('can be imported without a DOM', () => {
-    // jest-localstorage-mock (setupFilesAfterEach) defines storage globals even
+    // jest-localstorage-mock (setupFilesAfterEnv) defines storage globals even
     // in the node environment; a real server runtime has none of them.
     delete (globalThis as { localStorage?: unknown }).localStorage
     delete (globalThis as { sessionStorage?: unknown }).sessionStorage

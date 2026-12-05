@@ -84,11 +84,11 @@ describe('hook defined correctly', () => {
   })
 })
 
-describe('hook works on SSR', () => {
-  const testingSSRStorage = createStorage(undefined as unknown as Storage)
-  const [usePersistedState] = createPersistedState('test', testingSSRStorage)
+describe('a web storage with no backing area', () => {
+  const unbackedStorage = createStorage(undefined as unknown as Storage)
+  const [usePersistedState] = createPersistedState('test', unbackedStorage)
 
-  test('localstorage called correctly', () => {
+  test('keeps the value the hook sets', () => {
     const { result } = renderHook(() => usePersistedState('foo', 'bar'))
 
     act(() => {
@@ -423,6 +423,10 @@ describe('a key change made while a transition update is still pending', () => {
         setValue({ n: 9 })
       })
     })
+
+    // Without the never-settling gate the transition commits and shows 9 instead of the stored 1, and the rest of this
+    // test is no longer about a pending update.
+    expect(screen.getByTestId('value')).toHaveTextContent('1')
 
     await act(async () => {
       setItemKey('b')
@@ -1531,6 +1535,48 @@ describe('storage round-trips', () => {
     // The item stored is the same `null` both times, but the hook holds the NaN
     // the caller gave it, so the event has to be applied again.
     expect(result.current[0]).toBeNull()
+  })
+})
+
+// A read that took a stored falsy value for an absent one would be corrected by the read made as the hook
+// subscribes, one render later, so the value of every render has to be checked, not only the last.
+describe('a stored falsy value', () => {
+  test.each<[string, number | boolean, number | boolean]>([
+    ['0', 0, 7],
+    ['false', false, true],
+  ])('%s is shown in every render, from the first', (_label, stored, initial) => {
+    const { usePersistedState } = setupSync({ flag: stored })
+    const rendered: (number | boolean)[] = []
+
+    renderHook(() => {
+      const [value] = usePersistedState('flag', initial)
+
+      rendered.push(value)
+    })
+
+    expect(new Set(rendered)).toEqual(new Set([stored]))
+  })
+})
+
+// The mount-time read also logs when it fails, and the read made as the hook subscribes logs the same
+// message again, so only the first render shows that the mount-time read reported it.
+describe('a malformed entry', () => {
+  test('is reported while the hook mounts, not only when it subscribes', () => {
+    const { stored, entryKey, usePersistedState } = setupSync()
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    let loggedInFirstRender: unknown[][] | undefined
+
+    stored[entryKey] = '{broken'
+
+    renderHook(() => {
+      usePersistedState('foo', 'initial')
+      loggedInFirstRender ??= [...consoleError.mock.calls]
+    })
+
+    expect(loggedInFirstRender).toContainEqual([
+      "use-persisted-state: Can't parse value from storage",
+      expect.anything(),
+    ])
   })
 })
 
