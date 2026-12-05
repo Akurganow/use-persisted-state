@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       dry-run:
-        description: 'Run the whole release without publishing or pushing anything.'
+        description: 'Print what a release would do. Runs no check, publishes nothing and pushes nothing.'
         required: false
         type: boolean
         default: false
@@ -40,14 +40,14 @@ jobs:
     environment: npm
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Version derivation needs the complete commit history.
           fetch-depth: 0
           # The branch ruleset grants this deploy key permission to push the release commit.
           ssh-key: ${{ secrets.RELEASE_SSH_KEY }}
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
           registry-url: 'https://registry.npmjs.org'

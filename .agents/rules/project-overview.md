@@ -64,6 +64,8 @@ The release loop relies on these invariants:
 - The deploy key can bypass the branch ruleset and its pushes start workflows, so the release commit
   carries `[skip ci]` to prevent a release loop.
 - The workflow stays at `.github/workflows/release.yml`, the filename bound to npm trusted publishing.
+- `git.requireBranch` refuses a release from any ref but `main`, a dry run included. It stops
+  accidents only, because a branch carries its own copy of `.release-it.js`.
 - `whatBump` maps breaking notes to major, `feat` and `feature` to minor, and `fix`, `perf`, and
   `revert` to patch; other commit types do not release. Re-measure this ladder before changing it or
   upgrading its release-it plugin or preset.

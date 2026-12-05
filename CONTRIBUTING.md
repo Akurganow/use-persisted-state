@@ -137,7 +137,10 @@ formatting a heading before the run decides there is no version; nothing is writ
 published. It is noise in the log, not a symptom.
 
 The workflow can also be started by hand from the Actions tab to rehearse the release with
-`--dry-run` or retry the currently tagged release after an outage.
+`--dry-run` or retry the currently tagged release after an outage. A dry run prints what a release
+would do and runs none of the checks. Start either on `main`. The guard in `.release-it.js` makes
+release-it refuse any other ref, a dry run included. A run reads that file from the ref it starts on,
+so a branch whose copy lacks the guard is not refused.
 
 ## Reporting bugs and security issues
 
