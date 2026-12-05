@@ -276,6 +276,21 @@ describe('reference initial values', () => {
   })
 })
 
+// A load that took a stored falsy value for an absent one would show the initial value once it completes.
+describe('a stored falsy value', () => {
+  test.each<[string, number | boolean, number | boolean]>([
+    ['0', 0, 7],
+    ['false', false, true],
+  ])('%s is shown once the load completes', async (_label, stored, initial) => {
+    const { usePersistedState } = setupAsync({ flag: stored })
+    const { result } = renderHook(() => usePersistedState('flag', initial)[0])
+
+    await flushPendingWork()
+
+    expect(result.current).toBe(stored)
+  })
+})
+
 describe('functional updates', () => {
   test('persists every functional update queued in one batch', async () => {
     const { readEntry, usePersistedState } = setupAsync()

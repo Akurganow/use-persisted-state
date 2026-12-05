@@ -7,6 +7,7 @@ export type StorageChangeListener = (changes: { [key: string]: StorageChange }) 
 
 export interface StorageChangeEvent {
   addListener(listener: StorageChangeListener): void
+  /** Does nothing for a listener that is not registered; the hooks call it on cleanup without checking first. */
   removeListener(listener: StorageChangeListener): void
   hasListener(listener: StorageChangeListener): boolean
 }
