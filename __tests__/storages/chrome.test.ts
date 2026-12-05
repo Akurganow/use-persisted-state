@@ -50,7 +50,7 @@ describe('chrome-storage', function () {
         await expect(storage.get(['a', 'b'])).resolves.toEqual({ a: 'text' })
       })
 
-      test(`${type}.onChanged hears the extension's changes to its own area only, as strings or null`, function () {
+      test(`${type}.onChanged routes an extension change to its own area's listeners only, with non-string values as null`, function () {
         const listeners = { local: jest.fn(), sync: jest.fn(), managed: jest.fn() }
 
         for (const area of types) chromeStorage[area].onChanged.addListener(listeners[area])

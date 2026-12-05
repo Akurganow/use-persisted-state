@@ -424,7 +424,8 @@ describe('a key change made while a transition update is still pending', () => {
       })
     })
 
-    // Without the hold the transition commits and shows 9, and the rest of this test is no longer about a pending update.
+    // Without the never-settling gate the transition commits and shows 9 instead of the stored 1, and the rest of this
+    // test is no longer about a pending update.
     expect(screen.getByTestId('value')).toHaveTextContent('1')
 
     await act(async () => {

@@ -164,7 +164,7 @@ describe('browser-storage', function () {
         await expect(browserStorage[area].get(['a', 'b'])).resolves.toEqual({ a: 'text' })
       })
 
-      test("onChanged hears the extension's changes to its own area only, as strings or null", function () {
+      test("onChanged routes an extension change to its own area's listeners only, with non-string values as null", function () {
         const listeners = { local: jest.fn(), sync: jest.fn(), managed: jest.fn() }
 
         for (const other of areas) browserStorage[other].onChanged.addListener(listeners[other])
