@@ -8,6 +8,40 @@ import { local as asyncStorage } from '../src/storages/browser-storage'
 const [useSyncPersistedState, clearSync] = createPersistedState('test', storage)
 const [useAsyncPersistedState, clearAsync] = createPersistedState('test', asyncStorage)
 
+interface CountProps {
+  initialValue: number
+  testId: string
+}
+
+const Counter = ({ initialValue, testId }: CountProps) => {
+  const [count] = useSyncPersistedState('count', initialValue)
+
+  return <span data-testid={testId}>{count}</span>
+}
+const IncrementButton = ({ initialValue, testId }: CountProps) => {
+  const [, setCount] = useSyncPersistedState('count', initialValue)
+
+  return (
+    <button type="button" onClick={() => setCount(prev => prev + 1)} data-testid={testId}>
+      Test Button
+    </button>
+  )
+}
+const SetButton = ({ initialValue, testId, value }: CountProps & { value: number }) => {
+  const [, setCount] = useSyncPersistedState('count', initialValue)
+
+  return (
+    <button type="button" onClick={() => setCount(value)} data-testid={testId}>
+      Test Button
+    </button>
+  )
+}
+const ClearButton = ({ testId }: { testId: string }) => (
+  <button type="button" onClick={() => clearSync()} data-testid={testId}>
+    Clear Button
+  </button>
+)
+
 describe('Integration Tests', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -27,23 +61,8 @@ describe('Integration Tests', () => {
     const testComponentId = 'test_count_component'
     const testButtonId = 'test_count_button'
 
-    const Counter = () => {
-      const [count] = useSyncPersistedState('count', initialValue)
-
-      return <span data-testid={testComponentId}>{count}</span>
-    }
-    const Button = () => {
-      const [, setCount] = useSyncPersistedState('count', initialValue)
-
-      return (
-        <button type="button" onClick={() => setCount(prev => prev + 1)} data-testid={testButtonId}>
-          Test Button
-        </button>
-      )
-    }
-
-    const testButton = render(<Button />)
-    const testComponent = render(<Counter />)
+    const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
+    const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
     expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue))
 
@@ -57,32 +76,11 @@ describe('Integration Tests', () => {
     const testComponentId = 'test_count_component'
     const testButtonId = 'test_count_button'
 
-    const Component = () => {
-      const [count] = useSyncPersistedState('count', initialValue)
-
-      return <span data-testid={testComponentId}>{count}</span>
-    }
-    const TestButton = () => {
-      const [, setCount] = useSyncPersistedState('count', initialValue)
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            setCount(prev => prev + 1)
-          }}
-          data-testid={testButtonId}
-        >
-          Test Button
-        </button>
-      )
-    }
-
-    const testButton = render(<TestButton />)
+    const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
 
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
 
-    const testComponent = render(<Component />)
+    const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
     expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue + 1))
   })
@@ -93,43 +91,9 @@ describe('Integration Tests', () => {
     const testButtonId = 'test_count_button'
     const clearButtonId = 'test_clear_button'
 
-    const Component = () => {
-      const [count] = useSyncPersistedState('count', initialValue)
-
-      return <span data-testid={testComponentId}>{count}</span>
-    }
-    const TestButton = () => {
-      const [, setCount] = useSyncPersistedState('count', initialValue)
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            setCount(prev => prev + 1)
-          }}
-          data-testid={testButtonId}
-        >
-          Test Button
-        </button>
-      )
-    }
-    const ClearButton = () => {
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            clearSync()
-          }}
-          data-testid={clearButtonId}
-        >
-          Clear Button
-        </button>
-      )
-    }
-
-    const testButton = render(<TestButton />)
-    const clearButton = render(<ClearButton />)
-    const testComponent = render(<Component />)
+    const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
+    const clearButton = render(<ClearButton testId={clearButtonId} />)
+    const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
     expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue))
 
@@ -148,45 +112,11 @@ describe('Integration Tests', () => {
     const testButtonId = 'test_count_button'
     const testInitialButtonId = 'test_count_initial_button'
 
-    const Counter = () => {
-      const [count] = useSyncPersistedState('count', initialValue)
-
-      return <span data-testid={testComponentId}>{count}</span>
-    }
-    const Button = () => {
-      const [, setCount] = useSyncPersistedState('count', initialValue)
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            setCount(initialValue + 1)
-          }}
-          data-testid={testButtonId}
-        >
-          Test Button
-        </button>
-      )
-    }
-    const InitialButton = () => {
-      const [, setCount] = useSyncPersistedState('count', initialValue)
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            setCount(initialValue)
-          }}
-          data-testid={testInitialButtonId}
-        >
-          Test Button
-        </button>
-      )
-    }
-
-    const testButton = render(<Button />)
-    const testInitialButton = render(<InitialButton />)
-    const testComponent = render(<Counter />)
+    const testButton = render(<SetButton initialValue={initialValue} testId={testButtonId} value={initialValue + 1} />)
+    const testInitialButton = render(
+      <SetButton initialValue={initialValue} testId={testInitialButtonId} value={initialValue} />,
+    )
+    const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
     expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue))
 

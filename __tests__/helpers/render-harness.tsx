@@ -11,41 +11,59 @@ export const STRICT_MODES = [
 export const flushPendingWork = (): Promise<void> => act(async () => {})
 
 /**
- * A component that suspends by throwing `gate` until it settles. React 18 and 19 both support a thrown
- * promise; `use()` exists only in 19, and the transition cases have to run on both.
+ * A promise and whether it has settled. `Suspender` takes the gate as a prop and reads the flag during
+ * render, so one component at module scope serves every gate and React never sees a new component type.
  */
-export function createSuspender(gate: Promise<unknown>): () => null {
-  let isSettled = false
+export interface SuspenseGate {
+  readonly promise: Promise<unknown>
+  readonly isSettled: boolean
+}
+
+/** The settle handlers attach at this call, so the flag flips on the promise's own turn, not on the first render. */
+export function createSuspenseGate(promise: Promise<unknown>): SuspenseGate {
+  // Mutable in here only: the exported type is read-only, so a test cannot flip the flag by hand.
+  const gate = { promise, isSettled: false }
   const markSettled = (): void => {
-    isSettled = true
+    gate.isSettled = true
   }
 
-  gate.then(markSettled, markSettled)
+  promise.then(markSettled, markSettled)
 
-  return function Suspender(): null {
-    if (!isSettled) throw gate
-
-    return null
-  }
+  return gate
 }
 
 /**
- * Mounts `Consumer` on `alpha` under a parent whose transition to `beta` a never-settling promise holds
- * back: React renders `beta`, throws that render away and keeps `alpha` committed. React also retries the
- * held-back render on its own, and those renders get `beta`, so a consumer that records what is on
- * screen has to record its `alpha` renders only.
+ * A component that suspends by throwing the gate's promise until it settles. React 18 and 19 both support a
+ * thrown promise; `use()` exists only in 19, and the transition cases have to run on both.
  */
-export function renderWithHeldBackKeyChange(Consumer: (props: { itemKey: string }) => ReactNode): {
+export function Suspender({ gate }: { gate: SuspenseGate }): null {
+  if (!gate.isSettled) throw gate.promise
+
+  return null
+}
+
+/**
+ * Mounts `Consumer` on `alpha` under a parent whose transition to `beta` is held back by `promise`: React
+ * renders `beta`, throws that render away and keeps `alpha` committed. React also retries the held-back
+ * render on its own, and those renders get `beta`, so a consumer that records what is on screen has to
+ * record its `alpha` renders only. By default `promise` never settles; pass one that does to let the
+ * transition commit.
+ */
+export function renderWithHeldBackKeyChange(
+  Consumer: (props: { itemKey: string }) => ReactNode,
+  promise: Promise<unknown> = new Promise<never>(() => undefined),
+): {
   holdBackKeyChange: () => Promise<void>
 } {
-  const Suspender = createSuspender(new Promise<never>(() => undefined))
+  const gate = createSuspenseGate(promise)
   let setItemKey: (itemKey: string) => void = () => undefined
   // Counts the renders that reach the suspender; each suspends, as the gate has not settled by then.
   let suspendedRenders = 0
+  // The two components below close over this call's `suspendedRenders` and `setItemKey`, so they stay in here.
   const CountedSuspender = () => {
     suspendedRenders += 1
 
-    return <Suspender />
+    return <Suspender gate={gate} />
   }
   const Parent = () => {
     const [itemKey, setKey] = useState('alpha')
