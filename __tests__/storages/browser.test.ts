@@ -87,8 +87,8 @@ describe('browser-storage', function () {
 
     browserStorage = jest.requireActual<typeof BrowserStorage>('../../src/storages/browser-storage')
 
-    // The import registered the adapter's one extension listener, and `clearMocks` wipes the mock's record
-    // of that call before the first case, so it is taken here, between the two.
+    // The import registered the adapter's one extension listener. `clearMocks` erases the record of that call
+    // before each case, so the listener is read here, before the first case.
     extensionListener = jest.mocked(browser.storage.onChanged.addListener).mock.calls[0][0]
   })
 
@@ -169,18 +169,15 @@ describe('browser-storage', function () {
 
         for (const other of areas) browserStorage[other].onChanged.addListener(listeners[other])
 
-        extensionListener({ key: { oldValue: 42, newValue: 'text' } }, area)
+        try {
+          extensionListener({ key: { oldValue: 42, newValue: 'text' } }, area)
 
-        const heard = Object.fromEntries(areas.map(other => [other, listeners[other].mock.calls]))
-
-        expect(heard).toEqual({
-          local: [],
-          sync: [],
-          managed: [],
-          [area]: [[{ key: { oldValue: null, newValue: 'text' } }]],
-        })
-
-        for (const other of areas) browserStorage[other].onChanged.removeListener(listeners[other])
+          expect(listeners[area].mock.calls).toEqual([[{ key: { oldValue: null, newValue: 'text' } }]])
+          for (const other of areas.filter(candidate => candidate !== area))
+            expect(listeners[other]).not.toHaveBeenCalled()
+        } finally {
+          for (const other of areas) browserStorage[other].onChanged.removeListener(listeners[other])
+        }
       })
     })
   }

@@ -2,8 +2,8 @@
 import * as chromeStorage from '../../src/storages/chrome-storage'
 import isAsyncStorage from '../../src/utils/is-async-storage'
 
-// The adapter registers its one extension listener when it is imported, and `clearMocks` wipes the mock's
-// record of that call before the first case, so the listener is taken here, between the two.
+// The adapter registers its one extension listener when it is imported. `clearMocks` erases the record of
+// that call before each case, so the listener is read once, before the first case.
 const [extensionListener] = jest.mocked(chrome.storage.onChanged.addListener).mock.calls[0]
 
 describe('chrome-storage', function () {
@@ -55,18 +55,14 @@ describe('chrome-storage', function () {
 
         for (const area of types) chromeStorage[area].onChanged.addListener(listeners[area])
 
-        extensionListener({ key: { oldValue: 42, newValue: 'text' } }, type)
+        try {
+          extensionListener({ key: { oldValue: 42, newValue: 'text' } }, type)
 
-        const heard = Object.fromEntries(types.map(area => [area, listeners[area].mock.calls]))
-
-        expect(heard).toEqual({
-          local: [],
-          sync: [],
-          managed: [],
-          [type]: [[{ key: { oldValue: null, newValue: 'text' } }]],
-        })
-
-        for (const area of types) chromeStorage[area].onChanged.removeListener(listeners[area])
+          expect(listeners[type].mock.calls).toEqual([[{ key: { oldValue: null, newValue: 'text' } }]])
+          for (const other of types.filter(area => area !== type)) expect(listeners[other]).not.toHaveBeenCalled()
+        } finally {
+          for (const area of types) chromeStorage[area].onChanged.removeListener(listeners[area])
+        }
       })
 
       afterEach(() => {

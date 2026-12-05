@@ -40,6 +40,11 @@ describe('create-web-storage', function () {
     expect(storage.onChanged.hasListener(listener)).toBe(false)
   })
 
+  // The hooks remove their listener on cleanup without asking `hasListener` first.
+  test('ignores the removal of a listener that is not registered', function () {
+    expect(() => storage.onChanged.removeListener(jest.fn())).not.toThrow()
+  })
+
   test('should work correctly', function () {
     storage.set({ key1: 'foo' })
 

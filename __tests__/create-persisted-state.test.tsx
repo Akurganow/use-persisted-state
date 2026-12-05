@@ -1553,8 +1553,7 @@ describe('a stored falsy value', () => {
       rendered.push(value)
     })
 
-    expect(rendered.length).toBeGreaterThan(0)
-    expect(rendered).toEqual(rendered.map(() => stored))
+    expect(new Set(rendered)).toEqual(new Set([stored]))
   })
 })
 
@@ -1573,8 +1572,10 @@ describe('a malformed entry', () => {
       loggedInFirstRender ??= [...consoleError.mock.calls]
     })
 
-    expect(loggedInFirstRender?.length).toBeGreaterThanOrEqual(1)
-    expect(loggedInFirstRender?.[0][0]).toBe("use-persisted-state: Can't parse value from storage")
+    expect(loggedInFirstRender).toContainEqual([
+      "use-persisted-state: Can't parse value from storage",
+      expect.anything(),
+    ])
   })
 })
 

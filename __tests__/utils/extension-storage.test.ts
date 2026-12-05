@@ -35,6 +35,13 @@ describe('extension-storage', function () {
       }).not.toThrow()
       expect(listener).not.toHaveBeenCalled()
     })
+
+    // The hooks remove their listener on cleanup without asking `hasListener` first.
+    test('ignores the removal of a listener that is not registered', function () {
+      const registry = createListenerRegistry()
+
+      expect(() => registry.createOnChanged('local').removeListener(jest.fn())).not.toThrow()
+    })
   })
 
   describe('value narrowing', function () {
