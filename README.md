@@ -85,7 +85,7 @@ Returns a `PersistedStateDefinition` for a `Storage` and an `AsyncPersistedState
 
 `definePersistedState` is a plain function, not a hook. Call it once, at module scope, and keep the result. [Keeping definitions and storages stable](#keeping-definitions-and-storages-stable) says why.
 
-It detects once, when called, whether the backend is asynchronous. A `get` declared `async` is recognised without a call, and any other `get` is called once with `''`.
+It detects once, when called, whether the backend is asynchronous. A `get` declared `async` is recognised without a call, and any other `get` is called once with `''`. Detection never calls `set` or `remove`, and it discards the result of that `get`. A `get` that is called runs its side effects once.
 
 ### `usePersistedState(definition, key, initialValue)` and `useAsyncPersistedState(definition, key, initialValue)`
 

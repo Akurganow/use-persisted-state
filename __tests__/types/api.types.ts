@@ -93,6 +93,8 @@ export function useCheckedHooks(): void {
   ]
 }
 
+declare const condition: boolean
+
 export function checkClear(): void {
   const syncCleared = clearPersistedState(syncDefinition)
   const asyncCleared = clearPersistedState(asyncDefinition)
@@ -100,10 +102,14 @@ export function checkClear(): void {
   assertType<typeof syncCleared, void>()
   assertType<typeof asyncCleared, Promise<void>>()
 
+  const unknownKindCleared = clearPersistedState(condition ? syncDefinition : asyncDefinition)
+
+  assertType<typeof unknownKindCleared, void | Promise<void>>()
+
   // @ts-expect-error clearing a synchronous definition does not give a promise
   const syncPromise: Promise<void> = clearPersistedState(syncDefinition)
 
-  void [syncCleared, asyncCleared, syncPromise]
+  void [syncCleared, asyncCleared, unknownKindCleared, syncPromise]
 }
 
 // The deprecated factories' clear functions, and the default export's overloads, match the kind of storage.

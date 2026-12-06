@@ -176,6 +176,8 @@ describe('clearPersistedState', () => {
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'count', 0))
 
     await act(async () => undefined)
+    // Seeds `sibling`, so a write that read the entry before the removal restores it and fails the assertion.
+    items.set(entry, JSON.stringify({ sibling: 1 }))
 
     let removal: Promise<void> | undefined
     let write: Promise<void> | undefined

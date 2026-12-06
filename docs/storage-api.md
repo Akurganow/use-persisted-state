@@ -143,14 +143,14 @@ listener registered.
     again.
   - An adapter of your own over Web Storage has to translate a `null` key the same way; passing it
     through as a key named `"null"` leaves every hook showing values that are gone.
-- **Detection reads, and never writes.** `definePersistedState` tells `Storage` and `AsyncStorage`
+- **Detection never calls `set` or `remove`.** `definePersistedState` tells `Storage` and `AsyncStorage`
   apart once, when it is called, and the hooks never detect. It looks at the shape of your methods
   first: a `get` declared `async` settles it without any call. Any storage whose `get` is not
   declared `async` gets one call to `get('')`, as a method of your storage, and the result is
   checked for a `Promise`. All three members must be functions. A promise stored in place of one
-  is not a method and is rejected. `set` and `remove` are examined for shape but never invoked, so
-  detection cannot change what your backend holds. The probe's result is discarded. A rejection
-  from it is handled rather than left to terminate the consuming process on Node. A `get` that
+  is not a method and is rejected. A `get` that has side effects runs them during that one call.
+  The probe's result is discarded. A rejection from the probe is handled rather than left to
+  terminate the consuming process on Node. A `get` that
   throws outright is reported as not asynchronous instead of taking the import down. The
   deprecated default export detects the same way. The deprecated named `createPersistedState` and
   `createAsyncPersistedState` skip detection. Given a storage whose `get` returns a promise, the
