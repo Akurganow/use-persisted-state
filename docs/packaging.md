@@ -164,7 +164,7 @@ meant to publish. It also only half-closes anything, since `node10` resolvers an
 ### The node10 stubs in `storages/`
 
 TypeScript's `node10` resolver and older bundlers ignore `exports` and look for a real file at the
-subpath. `storages/*.js` and `storages/*.d.ts` are those files. Node 16+ never reaches them — the
+subpath. `storages/*.js` and `storages/*.d.ts` are those files. Node never reaches them — the
 exports map answers first — so they are reachable only by file path, which is why the smoke matrix
 loads them that way.
 

@@ -7,10 +7,10 @@ defect. A change to an owner that changes a claim updates this list in the same 
 
 ## Supported environments
 
-- **React and React DOM >= 16.8** — `peerDependencies` in [`package.json`](../package.json). CI
-  exercises React 19 only.
-- **Node >= 16** — `engines` in [`package.json`](../package.json). CI runs only the version in
-  [`.node-version`](../.node-version).
+- **React >= 19**, with no React DOM peer — `peerDependencies` in [`package.json`](../package.json).
+  CI exercises the newest React 19 only.
+- **Node >= 24** — `engines` in [`package.json`](../package.json). CI runs the version in
+  [`.node-version`](../.node-version) and Node 26.
 - **Browsers and extension environments** that provide the storage the chosen adapter wraps — see
   [storage adapters](../README.md#storage-adapters). CI runs no browser: the suite uses jsdom and
   mocked storage.
