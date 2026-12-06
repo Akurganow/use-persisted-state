@@ -2,7 +2,8 @@ import type { AsyncPersistedState } from './@types/hook'
 import type { AsyncStorage } from './@types/storage'
 
 import { createAsyncDefinition } from './utils/async-definition'
-import { bindAsyncDefinition } from './utils/bind-definition'
+import { toPublicAsyncDefinition } from './utils/definition'
+import useAsyncPersistedState from './use-async-persisted-state'
 
 /**
  * Builds the hook and the clear function of an asynchronous storage.
@@ -13,5 +14,10 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
   storageKey: string,
   storage: S,
 ): [AsyncPersistedState, () => Promise<void>] {
-  return bindAsyncDefinition(createAsyncDefinition(storageKey, storage))
+  const definition = createAsyncDefinition(storageKey, storage)
+  const publicDefinition = toPublicAsyncDefinition(definition)
+  const useBoundAsyncPersistedState: AsyncPersistedState = (key, initialValue) =>
+    useAsyncPersistedState(publicDefinition, key, initialValue)
+
+  return [useBoundAsyncPersistedState, definition.clear]
 }

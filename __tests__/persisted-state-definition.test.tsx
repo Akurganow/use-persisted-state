@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 
-import type { AsyncStorage } from '../src'
+import type { AsyncStorage, Storage } from '../src'
 
 import {
   clearPersistedState,
@@ -248,6 +248,154 @@ describe('an asynchronous hook whose definition is created during render', () =>
   })
 })
 
+describe('a hook given a definition of another storage or another name', () => {
+  const noListeners = { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false }
+
+  // Both kinds keep entries in one map. `get` is declared `async` in the asynchronous one, so detection reads nothing.
+  const createMemoryStorage = (): { sync: Storage; async: AsyncStorage; entries: Map<string, string> } => {
+    const entries = new Map<string, string>()
+    const read = (keys: string | string[]): { [key: string]: string } =>
+      Object.fromEntries(
+        (typeof keys === 'string' ? [keys] : keys).flatMap(key => {
+          const value = entries.get(key)
+
+          return value === undefined ? [] : [[key, value]]
+        }),
+      )
+    const write = (items: { [key: string]: string }): void => {
+      for (const [key, value] of Object.entries(items)) entries.set(key, value)
+    }
+    const erase = (keys: string | string[]): void => {
+      for (const key of typeof keys === 'string' ? [keys] : keys) entries.delete(key)
+    }
+
+    return {
+      entries,
+      sync: { get: read, set: write, remove: erase, onChanged: noListeners },
+      async: {
+        get: async keys => read(keys),
+        set: async items => write(items),
+        remove: async keys => erase(keys),
+        onChanged: noListeners,
+      },
+    }
+  }
+
+  const scenarios = [
+    {
+      label: 'another storage',
+      build: () => {
+        const first = createMemoryStorage()
+        const second = createMemoryStorage()
+
+        return {
+          first: { memory: first, name: 'shared' },
+          second: { memory: second, name: 'shared' },
+        }
+      },
+    },
+    {
+      label: 'another name on one storage',
+      build: () => {
+        const memory = createMemoryStorage()
+
+        return {
+          first: { memory, name: 'one' },
+          second: { memory, name: 'two' },
+        }
+      },
+    },
+  ]
+
+  const seed = (target: { memory: { entries: Map<string, string> }; name: string }, value: number): void => {
+    target.memory.entries.set(`persisted_state_hook:${target.name}`, JSON.stringify({ k: value }))
+  }
+
+  const stored = (target: { memory: { entries: Map<string, string> }; name: string }): unknown =>
+    JSON.parse(target.memory.entries.get(`persisted_state_hook:${target.name}`) ?? 'null')
+
+  test.each(scenarios)(
+    'a synchronous hook switched to $label shows the new entry at once and writes only it',
+    ({ build }) => {
+      const { first, second } = build()
+
+      seed(first, 1)
+      seed(second, 100)
+
+      const firstDefinition = definePersistedState(first.name, first.memory.sync)
+      const secondDefinition = definePersistedState(second.name, second.memory.sync)
+      const shown: number[] = []
+      const { result, rerender } = renderHook(
+        ({ definition }) => {
+          const state = usePersistedState(definition, 'k', 0)
+
+          shown.push(state[0])
+
+          return state
+        },
+        { initialProps: { definition: firstDefinition } },
+      )
+
+      expect(result.current[0]).toBe(1)
+
+      const renderedBefore = shown.length
+
+      rerender({ definition: secondDefinition })
+
+      expect(shown.slice(renderedBefore).every(value => value === 100)).toBe(true)
+      expect(result.current[0]).toBe(100)
+
+      act(() => {
+        result.current[1](previous => previous + 1)
+      })
+
+      expect(result.current[0]).toBe(101)
+      expect(stored(second)).toEqual({ k: 101 })
+      expect(stored(first)).toEqual({ k: 1 })
+    },
+  )
+
+  test.each(scenarios)(
+    'an asynchronous hook switched to $label shows its initial value, loads the new entry and writes only it',
+    async ({ build }) => {
+      const { first, second } = build()
+
+      seed(first, 1)
+      seed(second, 100)
+
+      const firstDefinition = definePersistedState(first.name, first.memory.async)
+      const secondDefinition = definePersistedState(second.name, second.memory.async)
+      const shown: number[] = []
+      const { result, rerender } = renderHook(
+        ({ definition }) => {
+          const state = useAsyncPersistedState(definition, 'k', 0)
+
+          shown.push(state[0])
+
+          return state
+        },
+        { initialProps: { definition: firstDefinition } },
+      )
+
+      await waitFor(() => expect(result.current[0]).toBe(1))
+
+      const renderedBefore = shown.length
+
+      rerender({ definition: secondDefinition })
+
+      expect(shown[renderedBefore]).toBe(0)
+      expect(shown.slice(renderedBefore)).not.toContain(1)
+
+      await waitFor(() => expect(result.current[0]).toBe(100))
+      await act(() => result.current[1](previous => previous + 1))
+
+      expect(result.current[0]).toBe(101)
+      expect(stored(second)).toEqual({ k: 101 })
+      expect(stored(first)).toEqual({ k: 1 })
+    },
+  )
+})
+
 describe('createPersistedState given an asynchronous storage', () => {
   test('makes its hook throw a TypeError naming createAsyncPersistedState at the first read, and writes nothing', () => {
     const set = jest.spyOn(asyncStorage, 'set')
@@ -255,7 +403,7 @@ describe('createPersistedState given an asynchronous storage', () => {
     const get = jest.spyOn(asyncStorage, 'get')
     const [useRejectedState] = createPersistedState('rejected', asyncStorage as never)
 
-    // Creating the factory reads nothing, as it did before.
+    // The named factory does not detect, so creating it reads nothing.
     expect(get).not.toHaveBeenCalled()
     expect(() => renderHook(() => useRejectedState('count', 0))).toThrow(
       expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('createAsyncPersistedState') }),
@@ -276,6 +424,23 @@ describe('createPersistedState given an asynchronous storage', () => {
     const [useRejectingState] = createPersistedState('rejecting', rejectingStorage as never)
 
     expect(() => renderHook(() => useRejectingState('count', 0))).toThrow(TypeError)
+    expect(then).toHaveBeenCalledWith(undefined, expect.any(Function))
+  })
+
+  test('makes clear throw a TypeError and claims a rejection of the promise remove returned', () => {
+    const rejection = Promise.reject(new Error('backend unavailable'))
+    const then = jest.spyOn(rejection, 'then')
+    const removingStorage = {
+      get: () => ({}),
+      set: () => undefined,
+      remove: () => rejection,
+      onChanged: { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false },
+    }
+    const [, clear] = createPersistedState('removing', removingStorage as never)
+
+    expect(clear).toThrow(
+      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('createAsyncPersistedState') }),
+    )
     expect(then).toHaveBeenCalledWith(undefined, expect.any(Function))
   })
 })

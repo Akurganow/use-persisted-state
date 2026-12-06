@@ -14,25 +14,34 @@ export function toPublicAsyncDefinition(definition: AsyncDefinition): AsyncPersi
   return definition as unknown as AsyncPersistedStateDefinition
 }
 
-// Read before the hook calls anything, so a value that is no definition at all fails with the same message.
+// Each check is one field comparison per render. The kind is read before anything is called, so a value that is
+// no definition at all fails with a message of its own.
 const readKind = (definition: unknown): unknown => (definition as { kind?: unknown } | null | undefined)?.kind
 
-/** For a hook of a synchronous storage; the check is one field comparison, so it costs nothing per render. */
+/** For a hook of a synchronous storage. */
 export function requireSyncDefinition(definition: PersistedStateDefinition): SyncDefinition {
-  if (readKind(definition) !== 'sync') {
+  const kind = readKind(definition)
+
+  if (kind !== 'sync') {
     throw new TypeError(
-      'use-persisted-state: usePersistedState needs a definition of a synchronous storage from definePersistedState; for an asynchronous storage, use useAsyncPersistedState.',
+      kind === 'async'
+        ? 'use-persisted-state: usePersistedState got a definition of an asynchronous storage. Use useAsyncPersistedState with it.'
+        : 'use-persisted-state: usePersistedState got no definition from definePersistedState.',
     )
   }
 
   return definition as unknown as SyncDefinition
 }
 
-/** For a hook of an asynchronous storage; the check is one field comparison, so it costs nothing per render. */
+/** For a hook of an asynchronous storage. */
 export function requireAsyncDefinition(definition: AsyncPersistedStateDefinition): AsyncDefinition {
-  if (readKind(definition) !== 'async') {
+  const kind = readKind(definition)
+
+  if (kind !== 'async') {
     throw new TypeError(
-      'use-persisted-state: useAsyncPersistedState needs a definition of an asynchronous storage from definePersistedState; for a synchronous storage, use usePersistedState.',
+      kind === 'sync'
+        ? 'use-persisted-state: useAsyncPersistedState got a definition of a synchronous storage. Use usePersistedState with it. If the storage is asynchronous, declare its get async, so definePersistedState detects it.'
+        : 'use-persisted-state: useAsyncPersistedState got no definition from definePersistedState.',
     )
   }
 
@@ -46,7 +55,7 @@ export function requireDefinition(
   const kind = readKind(definition)
 
   if (kind !== 'sync' && kind !== 'async') {
-    throw new TypeError('use-persisted-state: clearPersistedState needs a definition from definePersistedState.')
+    throw new TypeError('use-persisted-state: clearPersistedState got no definition from definePersistedState.')
   }
 
   return definition as unknown as SyncDefinition | AsyncDefinition

@@ -1,5 +1,5 @@
 import type React from 'react'
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect } from 'react'
 
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@types/hook'
 
@@ -39,18 +39,12 @@ export default function useAsyncPersistedState<T>(
   key: string,
   initialValue: T | (() => T),
 ): UseAsyncPersistedState<T> {
-  const { safeStorageKey, storage, readEntry, createKeyRecord, persistence } = requireAsyncDefinition(definition)
-
-  // A definition made during render has a new `readEntry` each render; in the deps it would rerun the load forever.
-  const latestReadEntry = useRef(readEntry)
-
-  // An abandoned render must not change the read used by the active load.
-  useLayoutEffect(() => {
-    latestReadEntry.current = readEntry
-  }, [readEntry])
+  const { safeStorageKey, storage, createKeyRecord, persistence } = requireAsyncDefinition(definition)
 
   const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
     key,
+    storage,
+    safeStorageKey,
     () => createKeyRecord<T>(key, initialValue),
     persistence,
   )
@@ -70,7 +64,7 @@ export default function useAsyncPersistedState<T>(
     (reportedValue: T, source: ValueSource): void => {
       const { run, writeCount } = visitRecord
 
-      latestReadEntry.current().then(
+      visitRecord.readEntry().then(
         entry => {
           if (!run?.isActive || visitRecord.writeCount !== writeCount) return
           // Storage has moved on, and the change that moved it brings its own report.
@@ -109,7 +103,7 @@ export default function useAsyncPersistedState<T>(
 
     const loadPersistedValue = async (): Promise<void> => {
       try {
-        const entry = await latestReadEntry.current()
+        const entry = await visitRecord.readEntry()
 
         // A value taken after the load began is newer than what it read.
         // shortcut: that value wins even if its write fails; the next change or load corrects it.

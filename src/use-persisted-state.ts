@@ -20,6 +20,8 @@ export default function usePersistedState<T>(
 
   const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
     key,
+    storage,
+    safeStorageKey,
     () => createKeyRecord<T>(key, initialValue),
     persistence,
   )

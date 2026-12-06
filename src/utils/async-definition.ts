@@ -12,9 +12,15 @@ export type VisitRun = { isActive: boolean }
 /**
  * A key record whose fields three files share. Fields, with who writes and who reads each:
  *
- * - `initialValue`: resolved at creation, because it is shown until the load lands; the factory takes it
- *   wrapped, since it may be a function. `createKeyRecord` in `async-definition.ts` writes it. The load in
- *   `use-async-persisted-state.ts` and the uncommitted and waiting writes in `async-definition.ts` read it.
+ * - `key`, `storage`, `entryKey`: the scope of the visit. `createKeyRecord` in `async-definition.ts` writes them.
+ *   `isSameVisit` in `use-key-record-state.ts` compares them, and the writes in `async-definition.ts` read `key`.
+ * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a
+ *   function, `readPersistedValue` in the load and `resolveStoredUpdate`, take it wrapped. `createKeyRecord` in
+ *   `async-definition.ts` writes it. The load in `use-async-persisted-state.ts` and the uncommitted and waiting
+ *   writes in `async-definition.ts` read it.
+ * - `readEntry`: the read of the definition that made the record, so a definition made during render does not
+ *   rerun the load. `createKeyRecord` in `async-definition.ts` writes it. The load and the report check in
+ *   `use-async-persisted-state.ts` read it.
  * - `takenCount`: bumped by every value the record takes. `takeValue` in `use-key-record-state.ts` writes it.
  *   `hasTakenValue` in `async-definition.ts` and the load in `use-async-persisted-state.ts` read it, to tell
  *   that a newer value overtook what they were doing.
@@ -29,6 +35,7 @@ export type VisitRun = { isActive: boolean }
  */
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
+  readonly readEntry: () => Promise<string | undefined>
   writeCount: number
   waitingCount: number
   run: VisitRun | undefined
@@ -104,6 +111,9 @@ export function createAsyncDefinition(storageKey: string, storage: AsyncStorage)
 
     return {
       key,
+      storage,
+      entryKey: safeStorageKey,
+      readEntry,
       initialValue: resolvedInitialValue,
       latestValue: resolvedInitialValue,
       valueSource: { current: INITIAL_SOURCE },
@@ -120,7 +130,7 @@ export function createAsyncDefinition(storageKey: string, storage: AsyncStorage)
     return queueEntryWrite(entry => getNewItem<T>(target.key, entry, value))
   }
 
-  // Queued behind earlier writes; no writeCount: the hook has committed another key, so the reducer drops this record's reports.
+  // Queued behind earlier writes; no writeCount: the hook has committed another visit, so the reducer drops this record's reports.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
     queueEntryWrite(entry =>
       getNewItem<T>(

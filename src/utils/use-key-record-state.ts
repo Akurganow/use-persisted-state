@@ -7,6 +7,9 @@ import { CALLER_SOURCE, type ValueSource } from './get-persisted-value'
 /** What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields. */
 export interface KeyRecord<T> {
   readonly key: string
+  /** The storage and the entry the key lives in; a visit is to a key of one entry of one storage. */
+  readonly storage: unknown
+  readonly entryKey: string
   readonly initialValue: T | (() => T)
   /** What updaters start from: it runs ahead of the screen while a transition holds a set back. */
   readonly latestValue: T
@@ -17,6 +20,12 @@ export interface KeyRecord<T> {
 }
 
 type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
+
+type VisitScope = Pick<KeyRecord<unknown>, 'key' | 'storage' | 'entryKey'>
+
+function isSameVisit(a: VisitScope, b: VisitScope): boolean {
+  return a.key === b.key && a.storage === b.storage && a.entryKey === b.entryKey
+}
 
 /** For a backend where some sets wait for storage instead of applying at once. */
 export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
@@ -32,7 +41,7 @@ export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
 /** How a hook writes what its setters set. It must keep its identity, because the setter's depends on it. */
 export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   persist: (target: R, value: ValueOf<R>) => P
-  /** Writes for a key the hook has not committed, without showing it; an updater starts from storage. */
+  /** Writes for a visit the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
   waitingUpdates?: WaitingUpdates<R, P>
 }
@@ -49,7 +58,7 @@ interface HeldValue<R extends KeyRecord<unknown>> {
   value: ValueOf<R>
 }
 
-type HeldAction<R extends KeyRecord<unknown>> = { kind: 'key' | 'value'; record: R; value: ValueOf<R> }
+type HeldAction<R extends KeyRecord<unknown>> = { kind: 'visit' | 'value'; record: R; value: ValueOf<R> }
 
 function toHeldValue<R extends KeyRecord<unknown>>(record: R): HeldValue<R> {
   return { record, value: record.latestValue }
@@ -57,10 +66,10 @@ function toHeldValue<R extends KeyRecord<unknown>>(record: R): HeldValue<R> {
 
 function reduceHeldValue<R extends KeyRecord<unknown>>(current: HeldValue<R>, action: HeldAction<R>): HeldValue<R> {
   // The value travels with the action: on rebase React replays it after `latestValue` may have moved on.
-  if (action.kind === 'key') return { record: action.record, value: action.value }
+  if (action.kind === 'visit') return { record: action.record, value: action.value }
 
-  // A late report or a stale setter for a key the state no longer holds.
-  if (action.record.key !== current.record.key) return current
+  // A late report or a stale setter for a visit the state no longer holds.
+  if (!isSameVisit(action.record, current.record)) return current
 
   // Returning the same state is what lets React skip rendering children and running effects.
   if (Object.is(current.value, action.value)) return current
@@ -86,21 +95,23 @@ let lastRecordOrder = 0
 function findSetterTarget<R extends KeyRecord<unknown>>(setterRecord: R, committed: R): R | undefined {
   if ((recordOrder.get(setterRecord) ?? 0) > (recordOrder.get(committed) ?? 0)) return setterRecord
 
-  if (committed.key === setterRecord.key) return committed
+  if (isSameVisit(committed, setterRecord)) return committed
 
   return undefined
 }
 
 /**
- * Keeps one record per visit to `key` and commits a key change as an ordinary update, so a render React
- * discards changes nothing the hook shows.
+ * Keeps one record per visit to `key` in the entry `entryKey` of `storage`, and commits a change of any of the
+ * three as an ordinary update, so a render React discards changes nothing the hook shows.
  */
 export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
   key: string,
+  storage: unknown,
+  entryKey: string,
   createRecord: () => R,
   persistence: SetterPersistence<R, P>,
 ): KeyRecordState<R, P> {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with its key only; consumers pass inline objects that are new on every render.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with the visit only; consumers pass inline objects that are new on every render.
   const keyRecord = useMemo(() => {
     const record = createRecord()
 
@@ -108,15 +119,15 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
     recordOrder.set(record, lastRecordOrder)
 
     return record
-  }, [key])
+  }, [key, storage, entryKey])
   const [state, dispatch] = useReducer(reduceHeldValue<R>, keyRecord, toHeldValue<R>)
 
-  const isStateBehindKey = state.record.key !== key
-  const { record: visitRecord, value } = isStateBehindKey ? toHeldValue<R>(keyRecord) : state
+  const isStateBehindVisit = !isSameVisit(state.record, keyRecord)
+  const { record: visitRecord, value } = isStateBehindVisit ? toHeldValue<R>(keyRecord) : state
 
   const committedRecord = useRef(visitRecord)
 
-  // Insertion effects all run before any layout effect, so a setter called from a layout effect acts for the key
+  // Insertion effects all run before any layout effect, so a setter called from a layout effect acts for the visit
   // that effect's commit shows, even from a child's or an earlier sibling's.
   useInsertionEffect(() => {
     committedRecord.current = visitRecord
@@ -124,8 +135,8 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
   // Not dispatched during render: React drops a render-phase update while lower-priority work is pending.
   useLayoutEffect(() => {
-    if (isStateBehindKey) dispatch({ kind: 'key', record: visitRecord, value: visitRecord.latestValue })
-  }, [visitRecord, isStateBehindKey])
+    if (isStateBehindVisit) dispatch({ kind: 'visit', record: visitRecord, value: visitRecord.latestValue })
+  }, [visitRecord, isStateBehindVisit])
 
   const applyValue = useCallback((target: R, newValue: ValueOf<R>, source: ValueSource): void => {
     takeValue(target, newValue, source)

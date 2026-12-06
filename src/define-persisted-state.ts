@@ -9,21 +9,20 @@ import { createSyncDefinition } from './utils/sync-definition'
 /**
  * Binds a name to a synchronous storage. Pass the result to `usePersistedState` and to `clearPersistedState`.
  *
- * Call it once, at module scope. The result must keep its identity: a new definition on every render
- * renews the storage subscription on every render and starts a separate queue of writes.
+ * Call it once, at module scope. A definition created on every render makes the hook renew its storage
+ * subscription and read the entry again on every render, and gives the setter a new identity on every render.
  *
- * It tells the two kinds of storage apart by reading `get('')` once. Only a `get` declared `async` avoids
- * that read, so a synchronous storage always gets it.
+ * It calls `get` once with `''` to tell the kind of the storage.
  */
 export default function definePersistedState(name: string, storage: Storage): PersistedStateDefinition
 /**
  * Binds a name to an asynchronous storage. Pass the result to `useAsyncPersistedState` and to `clearPersistedState`.
  *
- * Call it once, at module scope. The result must keep its identity: a new definition on every render
- * renews the storage subscription on every render and starts a separate queue of writes.
+ * Call it once, at module scope. A definition created on every render starts a separate queue of writes on each
+ * render, so writes from different renders can overlap and drop each other's keys, and the setter gets a new
+ * identity on every render.
  *
- * It tells the two kinds of storage apart by reading `get('')` once. Only a `get` declared `async` avoids
- * that read, so a synchronous storage always gets it.
+ * It recognises a `get` declared `async` without a call. It calls any other `get` once with `''`.
  */
 export default function definePersistedState(name: string, storage: AsyncStorage): AsyncPersistedStateDefinition
 export default function definePersistedState(

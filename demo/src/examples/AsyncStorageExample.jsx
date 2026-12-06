@@ -114,7 +114,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          setCount(prevCount => prevCount - 1)
+          setCount(prevCount => prevCount - 1).catch(console.error)
         }}
       >
         -
@@ -122,7 +122,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          clearPersistedState(asyncExample)
+          clearPersistedState(asyncExample).catch(console.error)
         }}
       >
         Clear
@@ -130,7 +130,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          setCount(initialValue)
+          setCount(initialValue).catch(console.error)
         }}
       >
         Initial
@@ -138,7 +138,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          setCount(prevCount => prevCount + 1)
+          setCount(prevCount => prevCount + 1).catch(console.error)
         }}
       >
         +

@@ -23,28 +23,37 @@ export interface SyncDefinition {
   readonly clear: () => void
 }
 
+/**
+ * Claims the promise a method returned, since nothing awaits it and an unclaimed rejection would surface as an
+ * uncaught error, then throws. Read as synchronous, an asynchronous storage's entry looks empty and the next
+ * write would drop the entry's other keys, and a removal's failure would go unseen.
+ */
+function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike<unknown>): never {
+  promise.then(undefined, () => undefined)
+
+  throw new TypeError(
+    `use-persisted-state: the storage's ${method} returned a promise, so the storage is asynchronous. Use definePersistedState with useAsyncPersistedState, or the deprecated createAsyncPersistedState. If you passed it to definePersistedState, declare its get async, so it is detected.`,
+  )
+}
+
 export function createSyncDefinition(storageKey: string, storage: Storage): SyncDefinition {
   const safeStorageKey = `persisted_state_hook:${storageKey}`
   const clear = (): void => {
-    storage.remove(safeStorageKey)
+    const removal: unknown = storage.remove(safeStorageKey)
+
+    if (isPromise(removal)) throwAsynchronousStorage('remove', removal)
   }
 
   // Per definition, so its identity stays fixed and the subscription that receives it is not renewed.
   const readEntry = (): string | undefined => {
     const items = storage.get(safeStorageKey)
 
-    // An asynchronous storage reached a synchronous definition (#1002), in one of two ways: the named factory got
-    // one from JavaScript, or an adapter answered `get('')` synchronously and `get(key)` returns a promise. Read as
-    // synchronous, its entry looks empty, and the next write would drop the entry's other keys. Every write reads
-    // first, so this stops it.
-    if (isPromise(items)) {
-      // Nothing awaits this promise, so an unclaimed rejection would surface as an uncaught error.
-      items.then(undefined, () => undefined)
-
-      throw new TypeError(
-        "use-persisted-state: the storage's get returned a promise, so the storage is asynchronous. Use definePersistedState with useAsyncPersistedState, or the deprecated createAsyncPersistedState.",
-      )
-    }
+    // An asynchronous storage reached a synchronous definition (#1002), in one of three ways.
+    // The named factory got one from JavaScript, and it does not detect.
+    // An adapter answered `get('')` synchronously, and `get(key)` returns a promise.
+    // An adapter's `get` threw on `''`, so detection took it for synchronous.
+    // Every write reads first, so this stops each of them.
+    if (isPromise(items)) throwAsynchronousStorage('get', items)
 
     return items[safeStorageKey]
   }
@@ -55,6 +64,8 @@ export function createSyncDefinition(storageKey: string, storage: Storage): Sync
 
     return {
       key,
+      storage,
+      entryKey: safeStorageKey,
       initialValue,
       latestValue: persisted.value,
       valueSource: { current: persisted.source },
