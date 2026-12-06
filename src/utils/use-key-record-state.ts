@@ -7,7 +7,7 @@ import { CALLER_SOURCE, type ValueSource } from './get-persisted-value'
 
 /**
  * What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields. A visit differs
- * by `key` or by the visit scope (see `KEY_ONLY_VISIT_SCOPE`).
+ * by `key` or by the visit scope, which a deprecated factory leaves empty (`KEY_ONLY_VISIT_SCOPE`).
  */
 export interface KeyRecord<T> extends VisitScope {
   readonly key: string
@@ -22,13 +22,13 @@ export interface KeyRecord<T> extends VisitScope {
 
 type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 
-/** A record as its definition builds it: `useKeyRecordState` adds the scope. */
-export type UnscopedKeyRecord<R extends KeyRecord<unknown>> = Omit<R, 'key' | keyof VisitScope>
+/** The fields that tell one visit from another. */
+type VisitIdentity = Pick<KeyRecord<unknown>, 'key' | keyof VisitScope>
 
-function isSameVisit(
-  a: Pick<KeyRecord<unknown>, 'key' | keyof VisitScope>,
-  b: Pick<KeyRecord<unknown>, 'key' | keyof VisitScope>,
-): boolean {
+/** A record as its definition builds it: `useKeyRecordState` adds the key and the visit scope. */
+export type UnscopedKeyRecord<R extends KeyRecord<unknown>> = Omit<R, keyof VisitIdentity>
+
+function isSameVisit(a: VisitIdentity, b: VisitIdentity): boolean {
   return a.key === b.key && a.visitStorage === b.visitStorage && a.visitEntry === b.visitEntry
 }
 
@@ -117,7 +117,8 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 ): KeyRecordState<R, P> {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with the visit only; consumers pass inline objects that are new on every render.
   const keyRecord = useMemo(() => {
-    // The one place that writes the scope, so no definition can leave a record out of step with its hook's arguments.
+    // The one place that writes the key and the visit scope, so no definition can leave a record out of step with
+    // its hook's arguments.
     const record = Object.assign(createRecord(), {
       key,
       visitStorage: visitScope.visitStorage,

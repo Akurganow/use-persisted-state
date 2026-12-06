@@ -96,7 +96,7 @@ const [asyncState, setAsyncState] = useAsyncPersistedState(asyncDefinition, key,
 
 Use `usePersistedState` with a definition of a synchronous storage and `useAsyncPersistedState` with a definition of an asynchronous one. A hook given a definition of the other kind throws a `TypeError` that names the right hook, and TypeScript rejects the call.
 
-The bundled adapters are these kinds: `local-storage` and `session-storage` are synchronous. `browser-storage` and `chrome-storage` are asynchronous.
+Of the bundled adapters, `local-storage` and `session-storage` are synchronous. `browser-storage` and `chrome-storage` are asynchronous.
 
 Both work like `useState`: they return the current state and a setter that accepts either a value or an updater function (`prev => next`). In addition, every update is written to the storage backend, and external changes to the stored value update the state.
 

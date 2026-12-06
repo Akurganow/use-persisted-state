@@ -13,7 +13,8 @@ export type VisitRun = { isActive: boolean }
 /**
  * A key record whose fields three files share. Fields, with who writes and who reads each:
  *
- * - `key`, `visitStorage`, `visitEntry`: tell visits apart (see `KEY_ONLY_VISIT_SCOPE`). `useKeyRecordState` in
+ * - `key`, `visitStorage`, `visitEntry`: tell visits apart.
+ *   A deprecated factory leaves the scope empty (`KEY_ONLY_VISIT_SCOPE`). `useKeyRecordState` in
  *   `use-key-record-state.ts` writes them and `isSameVisit` compares them. The writes in `async-definition.ts`
  *   read `key`.
  * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a

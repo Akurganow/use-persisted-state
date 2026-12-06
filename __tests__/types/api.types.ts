@@ -119,7 +119,8 @@ export function checkFactories(): void {
   assertType<ReturnType<typeof clearAsyncFactory>, Promise<void>>()
   assertType<ReturnType<typeof clearDefaultSync>, void>()
   assertType<ReturnType<typeof clearDefaultAsync>, Promise<void>>()
-  // The generic overload returns the union of both kinds' tuples for any `S`, as in 2.x.
+  // The generic overload returns the union of both kinds' tuples, whatever `S` is.
+  // 2.x returned one tuple with a `void | Promise<void>` clear, also whatever `S` was.
   assertType<typeof explicit, [PersistedState, () => void] | [AsyncPersistedState, () => Promise<void>]>()
   assertType<ReturnType<ReturnType<typeof useDefaultSync<number>>[1]>, void>()
   assertType<ReturnType<ReturnType<typeof useDefaultAsync<number>>[1]>, Promise<void>>()
