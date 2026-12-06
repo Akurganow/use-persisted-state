@@ -1,10 +1,9 @@
 import type React from 'react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { AsyncStorage, Storage, StorageChange } from '../@types/storage'
 import { isFunction } from '@plq/is'
 import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
 import { INITIAL_SOURCE, isSameStoredSource, storedSource, type ValueSource } from './get-persisted-value'
-import useIsomorphicLayoutEffect from './use-isomorphic-layout-effect'
 
 // A stored `null` is a value, so absence needs a status of its own rather than a `null` value.
 type StoredValue<T> = { status: 'stored'; value: T; source: ValueSource } | { status: 'unavailable' }
@@ -117,7 +116,7 @@ export default function useStorageHandler<T>(
   const latestInitialValue = useRef(initialValue)
 
   // An abandoned render must not change the fallback observed by the active listener.
-  useIsomorphicLayoutEffect(() => {
+  useLayoutEffect(() => {
     latestInitialValue.current = initialValue
   }, [initialValue])
 

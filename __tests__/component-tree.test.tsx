@@ -175,9 +175,7 @@ describe('a tree holding the hook', () => {
 
       // StrictMode renders the key change twice. This checks the value shown after
       // the key change and after the next write to `beta`, and what that write
-      // stores. React 18 also throws the first pass away with its state updates,
-      // which is where a key change recorded during render used to show the previous
-      // key's value; that part is verified only on a React 18 run.
+      // stores.
       fireEvent.click(screen.getByTestId('swap'))
 
       expect(screen.getByTestId('value')).toHaveTextContent('50')

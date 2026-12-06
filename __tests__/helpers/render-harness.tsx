@@ -33,8 +33,7 @@ export function createSuspenseGate(promise: Promise<unknown>): SuspenseGate {
 }
 
 /**
- * A component that suspends by throwing the gate's promise until it settles. React 18 and 19 both support a
- * thrown promise; `use()` exists only in 19, and the transition cases have to run on both.
+ * A component that suspends by throwing the gate's promise until it settles.
  */
 export function Suspender({ gate }: { gate: SuspenseGate }): null {
   if (!gate.isSettled) throw gate.promise

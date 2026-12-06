@@ -48,7 +48,7 @@ export default function isAsyncStorage(storage: unknown): storage is AsyncStorag
     return false
   }
 
-  // An unclaimed rejection terminates the process on Node 15+, so the discarded probe still has to be claimed.
+  // An unclaimed rejection terminates the process on Node, so the discarded probe still has to be claimed.
   probe.then(undefined, () => undefined)
 
   return true

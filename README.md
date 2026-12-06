@@ -26,8 +26,7 @@ A React `useState` that persists to `localStorage`, `sessionStorage`, extension 
 
 ## Requirements
 
-To use `@plq/use-persisted-state`, you must use `react@16.8.0` or greater, which includes Hooks.
-The library is tested against React 19. The peer range allows React 16.8 and above, though only 19 is exercised in CI.
+`@plq/use-persisted-state` requires React 19 or later and is tested against React 19. On React 16.8 to 18, use version 2 (`@plq/use-persisted-state@2`).
 
 What the package supports and promises is summarised in the [published claims](https://github.com/Akurganow/use-persisted-state/blob/main/docs/claims.md), which name the document that holds each detail.
 
@@ -94,7 +93,7 @@ Works like `useState`: returns the current state and a setter that accepts eithe
 
 - Values follow `JSON.stringify`: unsupported members may be omitted or transformed, while values that make serialization throw are not persisted. See [Values JSON cannot carry](#values-json-cannot-carry).
 - Setters update React state optimistically before persistence, except a set that waits for storage on an asynchronous backend, which is shown when its queued write runs; see the bullet on updaters given before the hook has a value. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged.
-- **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node 15 and later.
+- **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node.
 - With an asynchronous backend, the hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the factory's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
 - When `key` changes on a synchronous backend, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key. A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows; a setter the consumer calls during that render still writes storage at once, and the write stays.
 - When `key` changes on an asynchronous backend, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.

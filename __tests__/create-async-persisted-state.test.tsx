@@ -517,7 +517,7 @@ describe('a backend that fails the read', () => {
     await flushPendingWork()
 
     // An extension backend rejects on a quota error or an invalidated context.
-    // Left unclaimed the rejection terminates the process on Node 15+, and the
+    // Left unclaimed the rejection terminates the process on Node, and the
     // sync path reports its failures rather than dropping them. Asserting the
     // backend's own error keeps React's logging from satisfying this.
     expect(consoleError).toHaveBeenCalledWith(expect.any(String), failure)

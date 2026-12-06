@@ -7,13 +7,14 @@ defect. A change to an owner that changes a claim updates this list in the same 
 
 ## Supported environments
 
-- **React and React DOM >= 16.8** — `peerDependencies` in [`package.json`](../package.json). CI
-  exercises React 19 only.
-- **Node >= 16** — `engines` in [`package.json`](../package.json). CI runs only the version in
-  [`.node-version`](../.node-version).
+- **React >= 19**, with no React DOM peer — `peerDependencies` in [`package.json`](../package.json).
+  CI exercises only the React version in `package-lock.json`.
+- **Node >= 24** — `engines` in [`package.json`](../package.json). CI runs the version in
+  [`.node-version`](../.node-version) and, on Linux only, Node 26.
 - **Browsers and extension environments** that provide the storage the chosen adapter wraps — see
-  [storage adapters](../README.md#storage-adapters). CI runs no browser: the suite uses jsdom and
-  mocked storage.
+  [storage adapters](../README.md#storage-adapters). Like React 19, the package names no minimum
+  browser versions: it expects a modern browser and uses current built-ins such as `Object.hasOwn`
+  without polyfills. CI runs no browser: the suite uses jsdom and mocked storage.
 - **Server-side rendering** needs precautions — see
   [server-side rendering](../README.md#server-side-rendering). The library targets browsers.
 
