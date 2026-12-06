@@ -1,7 +1,7 @@
 import type { PersistedState } from './@types/hook'
 import type { Storage } from './@types/storage'
 
-import { KEY_ONLY_ENTRY_SCOPE, toPublicSyncDefinition } from './utils/definition'
+import { KEY_ONLY_VISIT_SCOPE, toPublicSyncDefinition } from './utils/definition'
 import { createSyncDefinition } from './utils/sync-definition'
 import usePersistedState from './use-persisted-state'
 
@@ -13,7 +13,7 @@ import usePersistedState from './use-persisted-state'
  * `remove` does.
  */
 export default function createPersistedState(name: string, storage: Storage): [PersistedState, () => void] {
-  const definition = createSyncDefinition(name, storage, KEY_ONLY_ENTRY_SCOPE)
+  const definition = createSyncDefinition(name, storage, KEY_ONLY_VISIT_SCOPE)
   const publicDefinition = toPublicSyncDefinition(definition)
   const useBoundPersistedState: PersistedState = (key, initialValue) =>
     usePersistedState(publicDefinition, key, initialValue)

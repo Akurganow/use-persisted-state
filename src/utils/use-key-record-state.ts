@@ -1,20 +1,16 @@
 import type React from 'react'
 import { useCallback, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
 
-import type { EntryScope } from './definition'
+import type { VisitScope } from './definition'
 import getNewValue from './get-new-value'
 import { CALLER_SOURCE, type ValueSource } from './get-persisted-value'
 
 /**
- * What tells one visit from another: the key and the scope. A deprecated factory's definition leaves the scope
- * empty (`KEY_ONLY_ENTRY_SCOPE`), so its visits differ by key alone.
+ * What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields. A visit differs
+ * by `key` or by the visit scope (see `KEY_ONLY_VISIT_SCOPE`).
  */
-export interface VisitScope extends EntryScope {
-  readonly key: string
-}
-
-/** What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields. */
 export interface KeyRecord<T> extends VisitScope {
+  readonly key: string
   readonly initialValue: T | (() => T)
   /** What updaters start from: it runs ahead of the screen while a transition holds a set back. */
   readonly latestValue: T
@@ -27,9 +23,12 @@ export interface KeyRecord<T> extends VisitScope {
 type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 
 /** A record as its definition builds it: `useKeyRecordState` adds the scope. */
-export type UnscopedKeyRecord<R extends KeyRecord<unknown>> = Omit<R, keyof VisitScope>
+export type UnscopedKeyRecord<R extends KeyRecord<unknown>> = Omit<R, 'key' | keyof VisitScope>
 
-function isSameVisit(a: VisitScope, b: VisitScope): boolean {
+function isSameVisit(
+  a: Pick<KeyRecord<unknown>, 'key' | keyof VisitScope>,
+  b: Pick<KeyRecord<unknown>, 'key' | keyof VisitScope>,
+): boolean {
   return a.key === b.key && a.visitStorage === b.visitStorage && a.visitEntry === b.visitEntry
 }
 
@@ -108,12 +107,11 @@ function findSetterTarget<R extends KeyRecord<unknown>>(setterRecord: R, committ
 
 /**
  * Keeps one record per visit, and commits a new visit as an ordinary update, so a render React discards changes
- * nothing the hook shows. A visit differs from another by `key` or by the scope. A deprecated factory's scope is
- * empty, so its visits differ by key alone.
+ * nothing the hook shows. A visit differs from another by `key` or by `visitScope`.
  */
 export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
   key: string,
-  entryScope: EntryScope,
+  visitScope: VisitScope,
   createRecord: () => UnscopedKeyRecord<R>,
   persistence: SetterPersistence<R, P>,
 ): KeyRecordState<R, P> {
@@ -122,15 +120,15 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
     // The one place that writes the scope, so no definition can leave a record out of step with its hook's arguments.
     const record = Object.assign(createRecord(), {
       key,
-      visitStorage: entryScope.visitStorage,
-      visitEntry: entryScope.visitEntry,
+      visitStorage: visitScope.visitStorage,
+      visitEntry: visitScope.visitEntry,
     }) as R
 
     lastRecordOrder += 1
     recordOrder.set(record, lastRecordOrder)
 
     return record
-  }, [key, entryScope.visitStorage, entryScope.visitEntry])
+  }, [key, visitScope.visitStorage, visitScope.visitEntry])
   const [state, dispatch] = useReducer(reduceHeldValue<R>, keyRecord, toHeldValue<R>)
 
   const isStateBehindVisit = !isSameVisit(state.record, keyRecord)

@@ -4,10 +4,11 @@ import type { AsyncDefinition } from './async-definition'
 import type { SyncDefinition } from './sync-definition'
 
 /**
- * What tells one visit from another besides the key. A hook starts a new visit when either changes.
- * The names differ from the definition's `storage` and `entryKey` because these only identify.
+ * What tells one visit from another besides the key. A hook starts a new visit when the storage or the entry
+ * changes. The names differ from the definition's `storage` and `entryKey` because `visitStorage` and `visitEntry`
+ * only identify.
  */
-export interface EntryScope {
+export interface VisitScope {
   readonly visitStorage: unknown
   readonly visitEntry: string
 }
@@ -16,7 +17,7 @@ export interface EntryScope {
  * The scope of a definition from a deprecated factory, which tells visits apart by key alone, as in 2.x.
  * A factory called during render often gets a storage built during render, and a scope holding it never settles.
  */
-export const KEY_ONLY_ENTRY_SCOPE: EntryScope = { visitStorage: undefined, visitEntry: '' }
+export const KEY_ONLY_VISIT_SCOPE: VisitScope = { visitStorage: undefined, visitEntry: '' }
 
 export function toEntryKey(name: string): string {
   return `persisted_state_hook:${name}`

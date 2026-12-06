@@ -3,7 +3,7 @@ import { isPromise } from '@plq/is'
 
 import type { Storage } from '../@types/storage'
 
-import { toEntryKey, type EntryScope } from './definition'
+import { toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
@@ -18,7 +18,7 @@ export interface SyncDefinition {
   readonly kind: 'sync'
   readonly entryKey: string
   readonly storage: Storage
-  readonly entryScope: EntryScope
+  readonly visitScope: VisitScope
   readonly readEntry: () => string | undefined
   readonly createKeyRecord: <T>(key: string, initialValue: T | (() => T)) => UnscopedKeyRecord<KeyRecord<T>>
   readonly persistence: SyncPersistence
@@ -38,9 +38,9 @@ function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike
   )
 }
 
-export function createSyncDefinition(name: string, storage: Storage, entryScope?: EntryScope): SyncDefinition {
+export function createSyncDefinition(name: string, storage: Storage, scopeOverride?: VisitScope): SyncDefinition {
   const entryKey = toEntryKey(name)
-  const visitScope = entryScope ?? { visitStorage: storage, visitEntry: entryKey }
+  const visitScope = scopeOverride ?? { visitStorage: storage, visitEntry: entryKey }
   const clear = (): void => {
     const removal: unknown = storage.remove(entryKey)
 
@@ -86,7 +86,7 @@ export function createSyncDefinition(name: string, storage: Storage, entryScope?
     kind: 'sync',
     entryKey,
     storage,
-    entryScope: visitScope,
+    visitScope,
     readEntry,
     createKeyRecord,
     persistence: { persist, persistUncommitted },

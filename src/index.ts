@@ -26,12 +26,14 @@ export default function createPersistedState(
   name: string,
   storage: AsyncStorage,
 ): [AsyncPersistedState, () => Promise<void>]
-// `S` keeps 2.x calls with an explicit type argument compiling.
 /**
  * Builds the hook and the clear function of a storage, detecting its kind once.
  *
  * Call it once, at module scope. A factory called on every render builds a new hook each time, and for an
  * asynchronous storage a new queue of writes.
+ *
+ * @typeParam S - Keeps 2.x calls that pass an explicit type argument compiling. The return type is the union
+ * for any `S`, as in 2.x.
  *
  * @deprecated Use `definePersistedState` with `usePersistedState` or `useAsyncPersistedState`, and
  * `clearPersistedState`. Removed in 4.0.0.

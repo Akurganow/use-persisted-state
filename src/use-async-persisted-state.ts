@@ -39,11 +39,11 @@ export default function useAsyncPersistedState<T>(
   key: string,
   initialValue: T | (() => T),
 ): UseAsyncPersistedState<T> {
-  const { entryKey, storage, entryScope, createKeyRecord, persistence } = requireAsyncDefinition(definition)
+  const { entryKey, storage, visitScope, createKeyRecord, persistence } = requireAsyncDefinition(definition)
 
   const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
     key,
-    entryScope,
+    visitScope,
     () => createKeyRecord<T>(initialValue),
     persistence,
   )
