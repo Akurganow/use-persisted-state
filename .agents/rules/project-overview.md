@@ -16,7 +16,7 @@ compatibility checks described in [packaging](../../docs/packaging.md).
 
 - **Runtime dependencies: `@plq/is` only.** Keep it that way — this package is chosen for being small.
 - **Peer:** React >= 19.
-- **Node:** >= 24 (`engines`); CI runs the version in `.node-version` and Node 26.
+- **Node:** >= 24 (`engines`); CI runs the version in `.node-version` and, on Linux only, Node 26.
 - **Entry point** is `src/index.ts`. Storage adapters live in `src/storages/`, internal helpers in
   `src/utils/`, and public types in `src/@types/`.
 - **`lib/` is build output** produced by `tsc`. Never edit it by hand.
