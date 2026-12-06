@@ -1,15 +1,25 @@
 import type { AsyncPersistedStateDefinition, PersistedStateDefinition } from './@types/hook'
 
-import { toInternalDefinition } from './utils/definition'
+import { requireDefinition } from './utils/definition'
 
 /**
- * Removes the entry that holds every key of a definition. For an asynchronous storage the removal
- * joins the queue of writes, so a write queued before it cannot restore what it removed.
+ * Removes the entry that holds every key of a synchronous definition.
+ *
+ * @param definition What `definePersistedState` returned for a synchronous storage.
+ * @throws {TypeError} When `definition` is not from `definePersistedState`.
  */
 export default function clearPersistedState(definition: PersistedStateDefinition): void
+/**
+ * Removes the entry that holds every key of an asynchronous definition. The removal joins the queue of
+ * writes, so a write queued before it cannot restore what it removed.
+ *
+ * @param definition What `definePersistedState` returned for an asynchronous storage.
+ * @returns A promise that resolves once the removal has landed.
+ * @throws {TypeError} When `definition` is not from `definePersistedState`.
+ */
 export default function clearPersistedState(definition: AsyncPersistedStateDefinition): Promise<void>
 export default function clearPersistedState(
   definition: PersistedStateDefinition | AsyncPersistedStateDefinition,
 ): void | Promise<void> {
-  return toInternalDefinition(definition).clear()
+  return requireDefinition(definition).clear()
 }

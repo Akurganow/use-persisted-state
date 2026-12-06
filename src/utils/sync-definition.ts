@@ -33,14 +33,16 @@ export function createSyncDefinition(storageKey: string, storage: Storage): Sync
   const readEntry = (): string | undefined => {
     const items = storage.get(safeStorageKey)
 
-    // An asynchronous storage given to the named factory from JavaScript (#1002). Read as synchronous, its entry
-    // looks empty, and the next write would drop the entry's other keys; every write reads first, so this stops it.
+    // An asynchronous storage reached a synchronous definition (#1002), in one of two ways: the named factory got
+    // one from JavaScript, or an adapter answered `get('')` synchronously and `get(key)` returns a promise. Read as
+    // synchronous, its entry looks empty, and the next write would drop the entry's other keys. Every write reads
+    // first, so this stops it.
     if (isPromise(items)) {
       // Nothing awaits this promise, so an unclaimed rejection would surface as an uncaught error.
       items.then(undefined, () => undefined)
 
       throw new TypeError(
-        "use-persisted-state: the storage's get returned a promise, so the storage is asynchronous. Use createAsyncPersistedState, or definePersistedState with useAsyncPersistedState.",
+        "use-persisted-state: the storage's get returned a promise, so the storage is asynchronous. Use definePersistedState with useAsyncPersistedState, or the deprecated createAsyncPersistedState.",
       )
     }
 

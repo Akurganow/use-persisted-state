@@ -4,6 +4,7 @@ import type { AsyncStorage } from '../src'
 
 import {
   clearPersistedState,
+  createAsyncPersistedState,
   createPersistedState,
   definePersistedState,
   useAsyncPersistedState,
@@ -107,6 +108,15 @@ describe('clearPersistedState', () => {
     expect(localStorage.getItem(SYNC_ENTRY)).toBeNull()
   })
 
+  test('throws a TypeError naming definePersistedState for a value that is no definition', () => {
+    expect(() => clearPersistedState(undefined as never)).toThrow(
+      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('definePersistedState') }),
+    )
+    expect(() => clearPersistedState((() => undefined) as never)).toThrow(
+      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('definePersistedState') }),
+    )
+  })
+
   test('returns a promise for an asynchronous definition, and a clear right after a set leaves no entry', async () => {
     const { result } = renderHook(() => useAsyncPersistedState(asyncDefinition, 'count', 0))
 
@@ -164,6 +174,77 @@ describe('clearPersistedState', () => {
     })
 
     expect(items.get(entry)).toBe(JSON.stringify({ count: 7 }))
+  })
+})
+
+describe('an asynchronous hook whose definition is created during render', () => {
+  const LOOP_GUARD = 50
+  const entry = 'persisted_state_hook:x'
+
+  // A storage that holds `{ a: 1 }` under key `k` and counts reads of its entry. `get` is declared `async`,
+  // so detecting the storage's kind calls nothing and every counted read is the hook's.
+  const createCountingStorage = (): { storage: AsyncStorage; reads: () => number } => {
+    let reads = 0
+    const storage: AsyncStorage = {
+      get: async () => {
+        reads += 1
+
+        return { [entry]: JSON.stringify({ k: { a: 1 } }) }
+      },
+      set: async () => undefined,
+      remove: async () => undefined,
+      onChanged: { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false },
+    }
+
+    return { storage, reads: () => reads }
+  }
+
+  // A render loop would repeat for as long as the test waits; the guard turns it into a failure.
+  const countRenders = (): { render: () => void; count: () => number } => {
+    let renders = 0
+
+    return {
+      render: () => {
+        renders += 1
+        if (renders > LOOP_GUARD) throw new Error('render loop')
+      },
+      count: () => renders,
+    }
+  }
+
+  const settle = (): Promise<void> => act(() => new Promise<void>(resolve => setTimeout(resolve, 50)))
+
+  test('createAsyncPersistedState called in the component body loads once and settles', async () => {
+    const { storage, reads } = createCountingStorage()
+    const renders = countRenders()
+    const { result } = renderHook(() => {
+      renders.render()
+      const [useBodyState] = createAsyncPersistedState('x', storage)
+
+      return useBodyState('k', { a: 0 })
+    })
+
+    await waitFor(() => expect(result.current[0]).toEqual({ a: 1 }))
+    await settle()
+
+    expect(renders.count()).toBe(2)
+    expect(reads()).toBe(1)
+  })
+
+  test('definePersistedState called in the component body loads once and settles', async () => {
+    const { storage, reads } = createCountingStorage()
+    const renders = countRenders()
+    const { result } = renderHook(() => {
+      renders.render()
+
+      return useAsyncPersistedState(definePersistedState('x', storage), 'k', { a: 0 })
+    })
+
+    await waitFor(() => expect(result.current[0]).toEqual({ a: 1 }))
+    await settle()
+
+    expect(renders.count()).toBe(2)
+    expect(reads()).toBe(1)
   })
 })
 

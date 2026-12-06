@@ -9,14 +9,28 @@ import { INITIAL_SOURCE, resolveStoredUpdate } from './get-persisted-value'
 
 export type VisitRun = { isActive: boolean }
 
+/**
+ * A key record whose fields three files share. Fields, with who writes and who reads each:
+ *
+ * - `initialValue`: resolved at creation, because it is shown until the load lands; the factory takes it
+ *   wrapped, since it may be a function. `createKeyRecord` in `async-definition.ts` writes it. The load in
+ *   `use-async-persisted-state.ts` and the uncommitted and waiting writes in `async-definition.ts` read it.
+ * - `takenCount`: bumped by every value the record takes. `takeValue` in `use-key-record-state.ts` writes it.
+ *   `hasTakenValue` in `async-definition.ts` and the load in `use-async-persisted-state.ts` read it, to tell
+ *   that a newer value overtook what they were doing.
+ * - `writeCount`: bumped by each set that takes a value. `persist` and `persistWaiting` in
+ *   `async-definition.ts` write it. The report check in `use-async-persisted-state.ts` reads it, to drop a
+ *   report a set overtook.
+ * - `waitingCount`: sets queued on the waiting route. `persistWaiting` in `async-definition.ts` raises it and
+ *   lowers it when the write ends. `shouldWait` in the same file reads it, so later sets queue behind them.
+ * - `run`: opened by the load effect in `use-async-persisted-state.ts`, which also ends it on cleanup. Work a
+ *   run began applies nothing once it has ended (hidden or unmounted). The report check and the load in
+ *   `use-async-persisted-state.ts` and `persistWaiting` in `async-definition.ts` read it.
+ */
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
-  // Resolved at creation, because it is shown until the load lands; pass it wrapped, since it may be a function.
   readonly initialValue: T
-  // Bumped by each set that takes a value; a report check compares it to drop a report a set overtook.
   writeCount: number
-  // Counts sets queued on the waiting route; `shouldWait` reads it so later sets queue behind them.
   waitingCount: number
-  // Opened by the load effect; work a run began applies nothing once it has ended (hidden or unmounted).
   run: VisitRun | undefined
 }
 

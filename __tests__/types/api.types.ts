@@ -9,7 +9,7 @@ import createDefaultPersistedState, {
   useAsyncPersistedState,
   usePersistedState,
 } from '../../src'
-import type { AsyncPersistedStateDefinition, PersistedStateDefinition } from '../../src'
+import type { AsyncPersistedStateDefinition, AsyncStorage, PersistedStateDefinition, Storage } from '../../src'
 import { local as asyncStorage } from '../../src/storages/browser-storage'
 import syncStorage from '../../src/storages/local-storage'
 
@@ -27,6 +27,9 @@ const [useAsyncFactoryState] = createAsyncPersistedState('async', asyncStorage)
 // definePersistedState gives the definition that matches the adapter.
 const checkedSyncDefinition: PersistedStateDefinition = syncDefinition
 const checkedAsyncDefinition: AsyncPersistedStateDefinition = asyncDefinition
+
+// @ts-expect-error a storage of one kind or the other is not enough: the kind must be known at the call
+definePersistedState('x', syncStorage as Storage | AsyncStorage)
 
 // @ts-expect-error a synchronous definition is not an asynchronous one
 const syncAsAsync: AsyncPersistedStateDefinition = syncDefinition

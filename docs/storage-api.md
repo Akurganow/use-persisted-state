@@ -151,10 +151,10 @@ listener registered.
   rejected. `set` and `remove` are examined for shape but never invoked, so
   detection cannot change what your backend holds. The probe's result is discarded; a rejection from
   it is handled rather than left to terminate the consuming process on Node, and a `get` that
-  throws outright is reported as not asynchronous instead of taking the import down. Declare `get`
-  as `async` on an asynchronous backend to avoid the read. The deprecated default export detects the
-  same way. The deprecated named `createPersistedState` and `createAsyncPersistedState` skip
-  detection; given a storage whose `get` returns a promise, the hook of the named
+  throws outright is reported as not asynchronous instead of taking the import down. A synchronous
+  storage always gets that one `get('')` read; only a `get` declared `async` avoids it. The
+  deprecated default export detects the same way. The deprecated named `createPersistedState` and
+  `createAsyncPersistedState` skip detection; given a storage whose `get` returns a promise, the hook of the named
   `createPersistedState` throws a `TypeError` at its first read, before anything is written.
 
 ## Example

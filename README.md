@@ -83,9 +83,11 @@ const definition = definePersistedState(name, storage)
 
 Returns a `PersistedStateDefinition` for a `Storage` and an `AsyncPersistedStateDefinition` for an `AsyncStorage`.
 
-`definePersistedState` is a plain function, not a hook. Call it once, at module scope, and keep the result: a definition created on every render renews the storage subscription on every render and starts its own write queue.
+`definePersistedState` is a plain function, not a hook. Call it once, at module scope, and keep the result: a definition created on every render renews the storage subscription on every render and starts its own write queue. Pass a hook the same definition on every render.
 
-It detects whether the backend is asynchronous once, when called, from the shape of its methods wherever it can — a `get` declared `async` settles the question without a call. Only when that does not hold does it call `get('')` once, as a method of your storage, to see whether the result is a `Promise`; `set` and `remove` are never invoked, so detection cannot write to your storage. All three members must be functions. The hooks never detect.
+Two definitions with the same name on one storage keep separate write queues and are not coordinated. On an asynchronous storage their writes can overlap and drop each other's keys.
+
+It detects whether the backend is asynchronous once, when called. A `get` declared `async` settles the question from its shape, without a call. Any other `get` is called once, with `''` and as a method of your storage, to see whether the result is a `Promise`. A synchronous storage therefore always gets that one `get('')` read, and only a `get` declared `async` avoids it. `set` and `remove` are never invoked, so detection cannot write to your storage. All three members must be functions. The hooks never detect.
 
 ### `usePersistedState(definition, key, initialValue)` and `useAsyncPersistedState(definition, key, initialValue)`
 
@@ -98,17 +100,25 @@ Use `usePersistedState` with a definition of a synchronous storage and `useAsync
 
 Both work like `useState`: they return the current state and a setter that accepts either a value or an updater function (`prev => next`). In addition, every update is written to the storage backend, and external changes to the stored value update the state.
 
-- `initialValue` is a value or a function that returns it. The function is called when no stored value exists.
+#### Both hooks
+
+- `initialValue` is a value or a function that returns it. The function is called whenever the hook starts on a key, whether or not a value is stored.
 - The synchronous setter returns `void`. The asynchronous setter returns a `Promise<void>`.
 - Values follow `JSON.stringify`: unsupported members may be omitted or transformed, while values that make serialization throw are not persisted. See [Values JSON cannot carry](#values-json-cannot-carry).
 - Setters update React state optimistically before persistence, except a set that waits for storage on an asynchronous backend, which is shown when its queued write runs; see the bullet on updaters given before the hook has a value. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged.
-- **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node.
-- With an asynchronous backend, the hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the definition's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
-- When `key` changes on a synchronous backend, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key. A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows; a setter the consumer calls during that render still writes storage at once, and the write stays.
-- When `key` changes on an asynchronous backend, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.
 - A setter acts for the key it was returned for: it writes that key, and while the hook shows another key, the set does not show its value.
 - A set made during a render React discards, such as one a suspended transition holds back, writes storage but may not show ([#992](https://github.com/Akurganow/use-persisted-state/issues/992)).
+
+#### `usePersistedState` only
+
+- When `key` changes on a synchronous backend, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key. A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows; a setter the consumer calls during that render still writes storage at once, and the write stays.
 - On a synchronous backend, an updater function for the key the hook shows starts from the last value set through this hook's setters or reported by storage, which runs ahead of what is on screen while a transition holds an update back. For a key the hook does not show, it starts from what storage holds, or from the `initialValue` given with that key when storage holds nothing.
+
+#### `useAsyncPersistedState` only
+
+- **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node.
+- With an asynchronous backend, the hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the definition's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
+- When `key` changes on an asynchronous backend, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.
 - On an asynchronous backend, an updater function given to a setter kept for a key the hook does not show starts from what storage holds, or from the `initialValue` given with that key, once the definition's earlier writes have landed.
 - On an asynchronous backend, an updater function given before the hook has a value for its key, at mount or after a key change, waits for storage and starts from what it holds, or from `initialValue` when it holds nothing.
 - Sets made while such an update waits apply in call order.
@@ -195,6 +205,7 @@ function Counter() {
 ```
 
 - `createPersistedState(name, storage)` becomes `definePersistedState(name, storage)`. The storage entry keeps its name, `persisted_state_hook:<name>`, so stored values carry over.
+- A module that kept a destructured `usePersistedState` from a factory, as in `const [usePersistedState, clear] = createPersistedState(...)`, must rename that local before it imports the new `usePersistedState`. Both names cannot share one scope.
 - The returned hook becomes `usePersistedState(definition, key, initialValue)` for a synchronous backend or `useAsyncPersistedState(definition, key, initialValue)` for an asynchronous one.
 - `clear()` becomes `clearPersistedState(definition)`.
 - Given an asynchronous storage, the hook of the named `createPersistedState` now throws a `TypeError` at its first read. It used to read the backend as synchronous and lose the entry's other keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)). Use `definePersistedState` and `useAsyncPersistedState` instead.
@@ -233,6 +244,8 @@ const example = definePersistedState('example', storage)
 
 function Counter() {
   const [count, setCount] = usePersistedState(example, 'count', 0)
+
+  return <button onClick={() => setCount(count + 1)}>{count}</button>
 }
 ```
 
@@ -246,6 +259,8 @@ const example = definePersistedState('example', local)
 
 function Counter() {
   const [count, setCount] = useAsyncPersistedState(example, 'count', 0)
+
+  return <button onClick={() => setCount(count + 1)}>{count}</button>
 }
 ```
 
@@ -273,6 +288,8 @@ const example = definePersistedState('example', myStorage)
 
 function Counter() {
   const [count, setCount] = usePersistedState(example, 'count', 0)
+
+  return <button onClick={() => setCount(count + 1)}>{count}</button>
 }
 ```
 
@@ -319,6 +336,8 @@ const example = definePersistedState('example', local)
 
 function Counter() {
   const [count, setCount] = useAsyncPersistedState(example, 'count', 0)
+
+  return <button onClick={() => setCount(count + 1)}>{count}</button>
 }
 ```
 

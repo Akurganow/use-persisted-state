@@ -11,7 +11,11 @@ export type UseAsyncPersistedState<T> = [T, (value: T | ((previousState: T) => T
  */
 export type PersistedState = <T>(key: string, initialValue: T | (() => T)) => UsePersistedState<T>
 
-/** The hook `createAsyncPersistedState` returns. */
+/**
+ * The hook that the `createAsyncPersistedState` factory returns.
+ *
+ * @deprecated Use {@link AsyncPersistedStateDefinition} with `useAsyncPersistedState`. Removed in 4.0.0.
+ */
 export type AsyncPersistedState = <T>(key: string, initialValue: T | (() => T)) => UseAsyncPersistedState<T>
 
 // Type-only, so no runtime value exists to compare: the brand keeps the two definitions apart for the compiler.

@@ -21,7 +21,7 @@ body:
       label: Steps to reproduce
       description: A minimal code sample or step-by-step instructions. A link to a repository or sandbox that reproduces the issue is even better.
       placeholder: |
-        1. Create a factory with `createPersistedState('example', storage)`
+        1. Create a definition with `definePersistedState('example', storage)`
         2. ...
     validations:
       required: true

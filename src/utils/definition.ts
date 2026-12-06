@@ -3,8 +3,8 @@ import type { AsyncPersistedStateDefinition, PersistedStateDefinition } from '..
 import type { AsyncDefinition } from './async-definition'
 import type { SyncDefinition } from './sync-definition'
 
-// The public definitions are opaque brands with no runtime value; these casts are the only place that
-// turns one into the internal definition, or the reverse.
+// The public definitions are opaque brands with no runtime value; these casts, and the `require` functions
+// below, are the only places that turn one into the internal definition, or the reverse.
 
 export function toPublicSyncDefinition(definition: SyncDefinition): PersistedStateDefinition {
   return definition as unknown as PersistedStateDefinition
@@ -12,12 +12,6 @@ export function toPublicSyncDefinition(definition: SyncDefinition): PersistedSta
 
 export function toPublicAsyncDefinition(definition: AsyncDefinition): AsyncPersistedStateDefinition {
   return definition as unknown as AsyncPersistedStateDefinition
-}
-
-export function toInternalDefinition(
-  definition: PersistedStateDefinition | AsyncPersistedStateDefinition,
-): SyncDefinition | AsyncDefinition {
-  return definition as unknown as SyncDefinition | AsyncDefinition
 }
 
 // Read before the hook calls anything, so a value that is no definition at all fails with the same message.
@@ -43,4 +37,17 @@ export function requireAsyncDefinition(definition: AsyncPersistedStateDefinition
   }
 
   return definition as unknown as AsyncDefinition
+}
+
+/** For `clearPersistedState`, which takes either kind, so the check cannot name one. */
+export function requireDefinition(
+  definition: PersistedStateDefinition | AsyncPersistedStateDefinition,
+): SyncDefinition | AsyncDefinition {
+  const kind = readKind(definition)
+
+  if (kind !== 'sync' && kind !== 'async') {
+    throw new TypeError('use-persisted-state: clearPersistedState needs a definition from definePersistedState.')
+  }
+
+  return definition as unknown as SyncDefinition | AsyncDefinition
 }
