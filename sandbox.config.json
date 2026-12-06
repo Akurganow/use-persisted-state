@@ -6,7 +6,7 @@
   "container": {
     "port": 3000,
     "startScript": "demo:preview",
-    "node": "18"
+    "node": "24"
   },
   "setupTasks": [
     {

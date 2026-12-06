@@ -142,7 +142,7 @@ describe('is-async-storage', () => {
     // Nothing asserts the rejection is claimed, because jest fails this case by itself when it
     // is not. The wait is what makes that failure usable: it holds the rejection inside the
     // test's lifetime, so an unclaimed one surfaces here instead of killing the run outright —
-    // which is what it would do to a consuming application on Node 15+.
+    // which is what it would do to a consuming application on Node.
     await new Promise(resolve => setTimeout(resolve, 0))
   })
 })
