@@ -27,8 +27,12 @@ npm ci
 | Path | Purpose |
 | --- | --- |
 | `src/index.ts` | Public entry point |
-| `src/create-persisted-state.ts` | Synchronous hook factory |
-| `src/create-async-persisted-state.ts` | Asynchronous hook factory |
+| `src/define-persisted-state.ts` | `definePersistedState`, which detects the backend kind once |
+| `src/use-persisted-state.ts` | `usePersistedState`, the hook for a synchronous definition |
+| `src/use-async-persisted-state.ts` | `useAsyncPersistedState`, the hook for an asynchronous definition |
+| `src/clear-persisted-state.ts` | `clearPersistedState` |
+| `src/create-persisted-state.ts` | Deprecated synchronous factory, a shim over the definition and the hook |
+| `src/create-async-persisted-state.ts` | Deprecated asynchronous factory, a shim over the definition and the hook |
 | `src/storages/` | Bundled storage adapters |
 | `src/utils/` | Internal helpers |
 | `src/@types/` | Public type definitions |

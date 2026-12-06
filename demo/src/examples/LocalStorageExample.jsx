@@ -1,13 +1,13 @@
 import React, { useState } from 'react'
-import createPersistedState from '@plq/use-persisted-state'
+import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/local-storage'
 
-const [usePersistedState, clear] = createPersistedState('local_example', storage)
+const localExample = definePersistedState('local_example', storage)
 const initialValue = 0
 
 function Actions() {
   const [key, setKey] = useState('count')
-  const [, setCount] = usePersistedState(key, initialValue)
+  const [, setCount] = usePersistedState(localExample, key, initialValue)
 
   const handleChange = event => {
     const { value } = event.target
@@ -34,7 +34,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          clear()
+          clearPersistedState(localExample)
         }}
       >
         Clear
@@ -60,8 +60,8 @@ function Actions() {
 }
 
 function Count() {
-  const [count] = usePersistedState('count', initialValue)
-  const [number] = usePersistedState('number', initialValue)
+  const [count] = usePersistedState(localExample, 'count', initialValue)
+  const [number] = usePersistedState(localExample, 'number', initialValue)
 
   return (
     <div>

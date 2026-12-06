@@ -1,5 +1,5 @@
 import React from 'react'
-import createPersistedState from '@plq/use-persisted-state'
+import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
 
 let listeners = []
 
@@ -103,11 +103,11 @@ const storage = {
   },
 }
 
-const [usePersistedState, clear] = createPersistedState('async_example', storage)
+const asyncExample = definePersistedState('async_example', storage)
 const initialValue = 0
 
 function Actions() {
-  const [, setCount] = usePersistedState('count', initialValue)
+  const [, setCount] = useAsyncPersistedState(asyncExample, 'count', initialValue)
 
   return (
     <div>
@@ -122,7 +122,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          clear()
+          clearPersistedState(asyncExample)
         }}
       >
         Clear
@@ -148,7 +148,7 @@ function Actions() {
 }
 
 function Count() {
-  const [count] = usePersistedState('count', initialValue)
+  const [count] = useAsyncPersistedState(asyncExample, 'count', initialValue)
 
   return <div>{count}</div>
 }

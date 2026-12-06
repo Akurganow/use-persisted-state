@@ -29,8 +29,8 @@ the total cost of understanding and modifying the system.
   not allow, breaks callers that were written against the interface.
 - **Interface segregation.** Keep `Storage` and `AsyncStorage` minimal. Do not add a method to the
   public interface because one adapter finds it convenient — every implementer then has to provide it.
-- **Dependency inversion.** The hook depends on the `Storage` abstraction, never on a concrete
-  backend. This is the load-bearing design decision of the library: `createPersistedState` accepts any
+- **Dependency inversion.** The hooks depend on the `Storage` abstraction, never on a concrete
+  backend. This is the load-bearing design decision of the library: `definePersistedState` accepts any
   adapter, which is why consumers can supply their own. Never import `localStorage` or `chrome.storage`
   into core logic.
 
