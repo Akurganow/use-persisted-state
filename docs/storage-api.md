@@ -147,7 +147,7 @@ listener registered.
   apart once, when it is called, and the hooks never detect. It looks at the shape of your methods
   first: a `get` declared `async` settles it without any call. Any storage whose `get` is not
   declared `async` gets one call to `get('')`, as a method of your storage, and the result is
-  checked for a `Promise`. All three members must be functions — a promise stored in place of one
+  checked for a `Promise`. All three members must be functions. A promise stored in place of one
   is not a method and is rejected. `set` and `remove` are examined for shape but never invoked, so
   detection cannot change what your backend holds. The probe's result is discarded. A rejection
   from it is handled rather than left to terminate the consuming process on Node. A `get` that

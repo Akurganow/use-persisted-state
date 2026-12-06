@@ -13,8 +13,9 @@ export type VisitRun = { isActive: boolean }
 /**
  * A key record whose fields three files share. Fields, with who writes and who reads each:
  *
- * - `key`, `storage`, `entryKey`: the scope of the visit. `useKeyRecordState` in `use-key-record-state.ts` writes
- *   them and `isSameVisit` compares them. The writes in `async-definition.ts` read `key`.
+ * - `key`, `visitStorage`, `visitEntry`: tell visits apart. `useKeyRecordState` in `use-key-record-state.ts` writes
+ *   them and `isSameVisit` compares them. A deprecated factory's definition leaves the last two empty, so its
+ *   visits differ by key alone. The writes in `async-definition.ts` read `key`.
  * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a
  *   function, `readPersistedValue` in the load and `resolveStoredUpdate`, take it wrapped. `createKeyRecord` in
  *   `async-definition.ts` writes it. The load in `use-async-persisted-state.ts` and the uncommitted and waiting
@@ -70,12 +71,9 @@ export interface AsyncDefinition {
   readonly clear: () => Promise<void>
 }
 
-export function createAsyncDefinition(
-  name: string,
-  storage: AsyncStorage,
-  entryScope: EntryScope = { storage, entryKey: toEntryKey(name) },
-): AsyncDefinition {
+export function createAsyncDefinition(name: string, storage: AsyncStorage, entryScope?: EntryScope): AsyncDefinition {
   const entryKey = toEntryKey(name)
+  const visitScope = entryScope ?? { visitStorage: storage, visitEntry: entryKey }
 
   // Storing is read-merge-write on one shared entry, so overlapping writers would drop each other's keys.
   let entryWrites: Promise<unknown> = Promise.resolve()
@@ -172,7 +170,7 @@ export function createAsyncDefinition(
     kind: 'async',
     entryKey,
     storage,
-    entryScope,
+    entryScope: visitScope,
     createKeyRecord,
     persistence: {
       persist,

@@ -10,6 +10,7 @@ import createDefaultPersistedState, {
   usePersistedState,
 } from '../../src'
 import type { AsyncPersistedStateDefinition, AsyncStorage, PersistedStateDefinition, Storage } from '../../src'
+import type { AsyncPersistedState, PersistedState } from '../../src/@types/hook'
 import { local as asyncStorage } from '../../src/storages/browser-storage'
 import syncStorage from '../../src/storages/local-storage'
 
@@ -112,13 +113,14 @@ export function checkFactories(): void {
   const [useDefaultSync, clearDefaultSync] = createDefaultPersistedState('sync', syncStorage)
   const [useDefaultAsync, clearDefaultAsync] = createDefaultPersistedState('async', asyncStorage)
   // The default export took an explicit type argument in 2.x.
-  const [, clearExplicit] = createDefaultPersistedState<typeof syncStorage>('explicit', syncStorage)
+  const explicit = createDefaultPersistedState<typeof syncStorage>('explicit', syncStorage)
 
   assertType<ReturnType<typeof clearSyncFactory>, void>()
   assertType<ReturnType<typeof clearAsyncFactory>, Promise<void>>()
   assertType<ReturnType<typeof clearDefaultSync>, void>()
   assertType<ReturnType<typeof clearDefaultAsync>, Promise<void>>()
-  void clearExplicit
+  // The type argument is the storage, so the call returns the union of both kinds' tuples.
+  assertType<typeof explicit, [PersistedState, () => void] | [AsyncPersistedState, () => Promise<void>]>()
   assertType<ReturnType<ReturnType<typeof useDefaultSync<number>>[1]>, void>()
   assertType<ReturnType<ReturnType<typeof useDefaultAsync<number>>[1]>, Promise<void>>()
 }

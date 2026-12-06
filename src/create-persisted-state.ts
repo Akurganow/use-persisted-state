@@ -9,8 +9,8 @@ import usePersistedState from './use-persisted-state'
  * Builds the hook and the clear function of a synchronous storage.
  *
  * @deprecated Use `definePersistedState` with `usePersistedState` and `clearPersistedState`. Removed in 4.0.0.
- * @throws {TypeError} From the hook's first read, and from the clear function, when the storage returns a promise
- * from `get` or `remove`.
+ * @throws {TypeError} From the hook's first read when `get` returns a promise, and from the clear function when
+ * `remove` does.
  */
 export default function createPersistedState(name: string, storage: Storage): [PersistedState, () => void] {
   const definition = createSyncDefinition(name, storage, KEY_ONLY_ENTRY_SCOPE)

@@ -17,8 +17,8 @@ export default function createPersistedState(name: string, storage: Storage): [P
 /**
  * Builds the hook and the clear function of an asynchronous storage, detecting its kind once.
  *
- * Call it once, at module scope: a factory called on every render builds a new hook and a new queue of
- * writes each time.
+ * Call it once, at module scope. A factory called on every render builds a new hook and a new queue of writes
+ * each time.
  *
  * @deprecated Use `definePersistedState` with `useAsyncPersistedState` and `clearPersistedState`. Removed in 4.0.0.
  */
@@ -26,6 +26,7 @@ export default function createPersistedState(
   name: string,
   storage: AsyncStorage,
 ): [AsyncPersistedState, () => Promise<void>]
+// `S` keeps 2.x calls with an explicit type argument compiling.
 /**
  * Builds the hook and the clear function of a storage, detecting its kind once.
  *

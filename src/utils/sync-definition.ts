@@ -38,12 +38,9 @@ function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike
   )
 }
 
-export function createSyncDefinition(
-  name: string,
-  storage: Storage,
-  entryScope: EntryScope = { storage, entryKey: toEntryKey(name) },
-): SyncDefinition {
+export function createSyncDefinition(name: string, storage: Storage, entryScope?: EntryScope): SyncDefinition {
   const entryKey = toEntryKey(name)
+  const visitScope = entryScope ?? { visitStorage: storage, visitEntry: entryKey }
   const clear = (): void => {
     const removal: unknown = storage.remove(entryKey)
 
@@ -89,7 +86,7 @@ export function createSyncDefinition(
     kind: 'sync',
     entryKey,
     storage,
-    entryScope,
+    entryScope: visitScope,
     readEntry,
     createKeyRecord,
     persistence: { persist, persistUncommitted },

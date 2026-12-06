@@ -43,8 +43,7 @@ export default function useAsyncPersistedState<T>(
 
   const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
     key,
-    entryScope.storage,
-    entryScope.entryKey,
+    entryScope,
     () => createKeyRecord<T>(initialValue),
     persistence,
   )
