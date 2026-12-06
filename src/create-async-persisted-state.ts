@@ -2,7 +2,7 @@ import type { AsyncPersistedState } from './@types/hook'
 import type { AsyncStorage } from './@types/storage'
 
 import { createAsyncDefinition } from './utils/async-definition'
-import { toPublicAsyncDefinition } from './utils/definition'
+import { KEY_ONLY_ENTRY_SCOPE, toPublicAsyncDefinition } from './utils/definition'
 import useAsyncPersistedState from './use-async-persisted-state'
 
 /**
@@ -11,10 +11,10 @@ import useAsyncPersistedState from './use-async-persisted-state'
  * @deprecated Use `definePersistedState` with `useAsyncPersistedState` and `clearPersistedState`. Removed in 4.0.0.
  */
 export default function createAsyncPersistedState<S extends AsyncStorage>(
-  storageKey: string,
+  name: string,
   storage: S,
 ): [AsyncPersistedState, () => Promise<void>] {
-  const definition = createAsyncDefinition(storageKey, storage)
+  const definition = createAsyncDefinition(name, storage, KEY_ONLY_ENTRY_SCOPE)
   const publicDefinition = toPublicAsyncDefinition(definition)
   const useBoundAsyncPersistedState: AsyncPersistedState = (key, initialValue) =>
     useAsyncPersistedState(publicDefinition, key, initialValue)

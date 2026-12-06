@@ -39,13 +39,13 @@ export default function useAsyncPersistedState<T>(
   key: string,
   initialValue: T | (() => T),
 ): UseAsyncPersistedState<T> {
-  const { safeStorageKey, storage, createKeyRecord, persistence } = requireAsyncDefinition(definition)
+  const { entryKey, storage, entryScope, createKeyRecord, persistence } = requireAsyncDefinition(definition)
 
   const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
     key,
-    storage,
-    safeStorageKey,
-    () => createKeyRecord<T>(key, initialValue),
+    entryScope.storage,
+    entryScope.entryKey,
+    () => createKeyRecord<T>(initialValue),
     persistence,
   )
 
@@ -86,14 +86,7 @@ export default function useAsyncPersistedState<T>(
   // Subscribed before the load, or a write between the read and the subscription would be lost.
   // A removal resets to the `initialValue` passed now, not the record's.
   // shortcut: a skipped report takes no value, so an older load still applies; make it drop the load if asked.
-  useStorageHandler<T>(
-    visitRecord.key,
-    safeStorageKey,
-    applyReportedValue,
-    storage,
-    initialValue,
-    visitRecord.valueSource,
-  )
+  useStorageHandler<T>(visitRecord.key, entryKey, applyReportedValue, storage, initialValue, visitRecord.valueSource)
 
   useEffect(() => {
     const run: VisitRun = { isActive: true }

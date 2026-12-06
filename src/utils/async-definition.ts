@@ -3,7 +3,8 @@ import { isFunction } from '@plq/is'
 
 import type { AsyncStorage } from '../@types/storage'
 
-import type { KeyRecord } from './use-key-record-state'
+import { toEntryKey, type EntryScope } from './definition'
+import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { INITIAL_SOURCE, resolveStoredUpdate } from './get-persisted-value'
 
@@ -12,8 +13,8 @@ export type VisitRun = { isActive: boolean }
 /**
  * A key record whose fields three files share. Fields, with who writes and who reads each:
  *
- * - `key`, `storage`, `entryKey`: the scope of the visit. `createKeyRecord` in `async-definition.ts` writes them.
- *   `isSameVisit` in `use-key-record-state.ts` compares them, and the writes in `async-definition.ts` read `key`.
+ * - `key`, `storage`, `entryKey`: the scope of the visit. `useKeyRecordState` in `use-key-record-state.ts` writes
+ *   them and `isSameVisit` compares them. The writes in `async-definition.ts` read `key`.
  * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a
  *   function, `readPersistedValue` in the load and `resolveStoredUpdate`, take it wrapped. `createKeyRecord` in
  *   `async-definition.ts` writes it. The load in `use-async-persisted-state.ts` and the uncommitted and waiting
@@ -61,34 +62,43 @@ interface AsyncPersistence {
 /** What the hooks and `clear` need of an asynchronous storage; built once, so its identity and write chain stay fixed. */
 export interface AsyncDefinition {
   readonly kind: 'async'
-  readonly safeStorageKey: string
+  readonly entryKey: string
   readonly storage: AsyncStorage
-  readonly readEntry: () => Promise<string | undefined>
-  readonly createKeyRecord: <T>(key: string, initialValue: T | (() => T)) => AsyncKeyRecord<T>
+  readonly entryScope: EntryScope
+  readonly createKeyRecord: <T>(initialValue: T | (() => T)) => UnscopedKeyRecord<AsyncKeyRecord<T>>
   readonly persistence: AsyncPersistence
   readonly clear: () => Promise<void>
 }
 
-export function createAsyncDefinition(storageKey: string, storage: AsyncStorage): AsyncDefinition {
-  const safeStorageKey = `persisted_state_hook:${storageKey}`
+export function createAsyncDefinition(
+  name: string,
+  storage: AsyncStorage,
+  entryScope: EntryScope = { storage, entryKey: toEntryKey(name) },
+): AsyncDefinition {
+  const entryKey = toEntryKey(name)
 
   // Storing is read-merge-write on one shared entry, so overlapping writers would drop each other's keys.
   let entryWrites: Promise<unknown> = Promise.resolve()
 
   const clear = (): Promise<void> => {
     // In the same chain as writes, or a queued write lands after the removal and restores what was cleared.
-    const removal = entryWrites.then(() => storage.remove(safeStorageKey))
+    const removal = entryWrites.then(() => storage.remove(entryKey))
 
     entryWrites = removal.catch(() => undefined)
 
     return removal
   }
 
-  const queueEntryWrite = (toNewItem: (entry: string | undefined) => string): Promise<void> => {
-    const write = entryWrites.then(async () => {
-      const persistedItem = await storage.get(safeStorageKey)
+  const readStoredEntry = async (): Promise<string | undefined> => {
+    const items = await storage.get(entryKey)
 
-      await storage.set({ [safeStorageKey]: toNewItem(persistedItem[safeStorageKey]) })
+    return items[entryKey]
+  }
+
+  const queueEntryWrite = (toNewItem: (entry: string | undefined) => string): Promise<void> => {
+    // Not `readEntry`: that waits for the writes ahead of it, and this write is part of that chain.
+    const write = entryWrites.then(async () => {
+      await storage.set({ [entryKey]: toNewItem(await readStoredEntry()) })
     })
 
     // The chain must outlive a failed write; the rejection still reaches the caller through `write`.
@@ -101,18 +111,13 @@ export function createAsyncDefinition(storageKey: string, storage: AsyncStorage)
   const readEntry = async (): Promise<string | undefined> => {
     await entryWrites
 
-    const items = await storage.get(safeStorageKey)
-
-    return items[safeStorageKey]
+    return readStoredEntry()
   }
 
-  const createKeyRecord = <T>(key: string, initialValue: T | (() => T)): AsyncKeyRecord<T> => {
+  const createKeyRecord = <T>(initialValue: T | (() => T)): UnscopedKeyRecord<AsyncKeyRecord<T>> => {
     const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
 
     return {
-      key,
-      storage,
-      entryKey: safeStorageKey,
       readEntry,
       initialValue: resolvedInitialValue,
       latestValue: resolvedInitialValue,
@@ -165,9 +170,9 @@ export function createAsyncDefinition(storageKey: string, storage: AsyncStorage)
 
   return {
     kind: 'async',
-    safeStorageKey,
+    entryKey,
     storage,
-    readEntry,
+    entryScope,
     createKeyRecord,
     persistence: {
       persist,

@@ -111,11 +111,14 @@ export function checkFactories(): void {
   const [, clearAsyncFactory] = createAsyncPersistedState('async', asyncStorage)
   const [useDefaultSync, clearDefaultSync] = createDefaultPersistedState('sync', syncStorage)
   const [useDefaultAsync, clearDefaultAsync] = createDefaultPersistedState('async', asyncStorage)
+  // The default export took an explicit type argument in 2.x.
+  const [, clearExplicit] = createDefaultPersistedState<typeof syncStorage>('explicit', syncStorage)
 
   assertType<ReturnType<typeof clearSyncFactory>, void>()
   assertType<ReturnType<typeof clearAsyncFactory>, Promise<void>>()
   assertType<ReturnType<typeof clearDefaultSync>, void>()
   assertType<ReturnType<typeof clearDefaultAsync>, Promise<void>>()
+  void clearExplicit
   assertType<ReturnType<ReturnType<typeof useDefaultSync<number>>[1]>, void>()
   assertType<ReturnType<ReturnType<typeof useDefaultAsync<number>>[1]>, Promise<void>>()
 }

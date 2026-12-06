@@ -23,6 +23,9 @@ type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 
 type VisitScope = Pick<KeyRecord<unknown>, 'key' | 'storage' | 'entryKey'>
 
+/** A record as its definition builds it: `useKeyRecordState` adds the scope. */
+export type UnscopedKeyRecord<R extends KeyRecord<unknown>> = Omit<R, keyof VisitScope>
+
 function isSameVisit(a: VisitScope, b: VisitScope): boolean {
   return a.key === b.key && a.storage === b.storage && a.entryKey === b.entryKey
 }
@@ -108,12 +111,13 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
   key: string,
   storage: unknown,
   entryKey: string,
-  createRecord: () => R,
+  createRecord: () => UnscopedKeyRecord<R>,
   persistence: SetterPersistence<R, P>,
 ): KeyRecordState<R, P> {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with the visit only; consumers pass inline objects that are new on every render.
   const keyRecord = useMemo(() => {
-    const record = createRecord()
+    // The one place that writes the scope, so no definition can leave a record out of step with its hook's arguments.
+    const record = Object.assign(createRecord(), { key, storage, entryKey }) as R
 
     lastRecordOrder += 1
     recordOrder.set(record, lastRecordOrder)

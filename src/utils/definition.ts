@@ -3,6 +3,22 @@ import type { AsyncPersistedStateDefinition, PersistedStateDefinition } from '..
 import type { AsyncDefinition } from './async-definition'
 import type { SyncDefinition } from './sync-definition'
 
+/** The storage and entry a hook starts a new visit for when either changes. */
+export interface EntryScope {
+  readonly storage: unknown
+  readonly entryKey: string
+}
+
+/**
+ * The scope of a definition from a deprecated factory, which tells visits apart by key alone, as in 2.x.
+ * A factory called during render often gets a storage built during render, and a scope holding it never settles.
+ */
+export const KEY_ONLY_ENTRY_SCOPE: EntryScope = { storage: undefined, entryKey: '' }
+
+export function toEntryKey(name: string): string {
+  return `persisted_state_hook:${name}`
+}
+
 // The public definitions are opaque brands with no runtime value; these casts, and the `require` functions
 // below, are the only places that turn one into the internal definition, or the reverse.
 
@@ -26,7 +42,7 @@ export function requireSyncDefinition(definition: PersistedStateDefinition): Syn
     throw new TypeError(
       kind === 'async'
         ? 'use-persisted-state: usePersistedState got a definition of an asynchronous storage. Use useAsyncPersistedState with it.'
-        : 'use-persisted-state: usePersistedState got no definition from definePersistedState.',
+        : 'use-persisted-state: usePersistedState got a value that is no definition. Pass the result of definePersistedState(name, storage).',
     )
   }
 
@@ -41,7 +57,7 @@ export function requireAsyncDefinition(definition: AsyncPersistedStateDefinition
     throw new TypeError(
       kind === 'sync'
         ? 'use-persisted-state: useAsyncPersistedState got a definition of a synchronous storage. Use usePersistedState with it. If the storage is asynchronous, declare its get async, so definePersistedState detects it.'
-        : 'use-persisted-state: useAsyncPersistedState got no definition from definePersistedState.',
+        : 'use-persisted-state: useAsyncPersistedState got a value that is no definition. Pass the result of definePersistedState(name, storage).',
     )
   }
 
@@ -55,7 +71,9 @@ export function requireDefinition(
   const kind = readKind(definition)
 
   if (kind !== 'sync' && kind !== 'async') {
-    throw new TypeError('use-persisted-state: clearPersistedState got no definition from definePersistedState.')
+    throw new TypeError(
+      'use-persisted-state: clearPersistedState got a value that is no definition. Pass the result of definePersistedState(name, storage).',
+    )
   }
 
   return definition as unknown as SyncDefinition | AsyncDefinition

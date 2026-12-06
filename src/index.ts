@@ -9,8 +9,7 @@ import type { AsyncPersistedState, PersistedState } from './@types/hook'
 /**
  * Builds the hook and the clear function of a synchronous storage, detecting its kind once.
  *
- * Call it once, at module scope: a factory called on every render builds a new hook and a new queue of
- * writes each time.
+ * Call it once, at module scope. A factory called on every render builds a new hook each time.
  *
  * @deprecated Use `definePersistedState` with `usePersistedState` and `clearPersistedState`. Removed in 4.0.0.
  */
@@ -30,15 +29,15 @@ export default function createPersistedState(
 /**
  * Builds the hook and the clear function of a storage, detecting its kind once.
  *
- * Call it once, at module scope: a factory called on every render builds a new hook and a new queue of
- * writes each time.
+ * Call it once, at module scope. A factory called on every render builds a new hook each time, and for an
+ * asynchronous storage a new queue of writes.
  *
  * @deprecated Use `definePersistedState` with `usePersistedState` or `useAsyncPersistedState`, and
  * `clearPersistedState`. Removed in 4.0.0.
  */
-export default function createPersistedState(
+export default function createPersistedState<S extends Storage | AsyncStorage>(
   name: string,
-  storage: Storage | AsyncStorage,
+  storage: S,
 ): [PersistedState, () => void] | [AsyncPersistedState, () => Promise<void>]
 export default function createPersistedState(
   name: string,

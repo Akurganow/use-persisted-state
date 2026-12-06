@@ -3,7 +3,8 @@ import { isPromise } from '@plq/is'
 
 import type { Storage } from '../@types/storage'
 
-import type { KeyRecord } from './use-key-record-state'
+import { toEntryKey, type EntryScope } from './definition'
+import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
 
@@ -15,10 +16,11 @@ interface SyncPersistence {
 /** What the hooks and `clear` need of a synchronous storage; built once, so its identity stays fixed. */
 export interface SyncDefinition {
   readonly kind: 'sync'
-  readonly safeStorageKey: string
+  readonly entryKey: string
   readonly storage: Storage
+  readonly entryScope: EntryScope
   readonly readEntry: () => string | undefined
-  readonly createKeyRecord: <T>(key: string, initialValue: T | (() => T)) => KeyRecord<T>
+  readonly createKeyRecord: <T>(key: string, initialValue: T | (() => T)) => UnscopedKeyRecord<KeyRecord<T>>
   readonly persistence: SyncPersistence
   readonly clear: () => void
 }
@@ -32,21 +34,25 @@ function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike
   promise.then(undefined, () => undefined)
 
   throw new TypeError(
-    `use-persisted-state: the storage's ${method} returned a promise, so the storage is asynchronous. Use definePersistedState with useAsyncPersistedState, or the deprecated createAsyncPersistedState. If you passed it to definePersistedState, declare its get async, so it is detected.`,
+    `use-persisted-state: the storage's ${method} returned a promise, so the storage is asynchronous. Use definePersistedState with useAsyncPersistedState, or the deprecated createAsyncPersistedState. If the storage was passed to definePersistedState, declare its get async, so it is detected.`,
   )
 }
 
-export function createSyncDefinition(storageKey: string, storage: Storage): SyncDefinition {
-  const safeStorageKey = `persisted_state_hook:${storageKey}`
+export function createSyncDefinition(
+  name: string,
+  storage: Storage,
+  entryScope: EntryScope = { storage, entryKey: toEntryKey(name) },
+): SyncDefinition {
+  const entryKey = toEntryKey(name)
   const clear = (): void => {
-    const removal: unknown = storage.remove(safeStorageKey)
+    const removal: unknown = storage.remove(entryKey)
 
     if (isPromise(removal)) throwAsynchronousStorage('remove', removal)
   }
 
   // Per definition, so its identity stays fixed and the subscription that receives it is not renewed.
   const readEntry = (): string | undefined => {
-    const items = storage.get(safeStorageKey)
+    const items = storage.get(entryKey)
 
     // An asynchronous storage reached a synchronous definition (#1002), in one of three ways.
     // The named factory got one from JavaScript, and it does not detect.
@@ -55,17 +61,14 @@ export function createSyncDefinition(storageKey: string, storage: Storage): Sync
     // Every write reads first, so this stops each of them.
     if (isPromise(items)) throwAsynchronousStorage('get', items)
 
-    return items[safeStorageKey]
+    return items[entryKey]
   }
 
   // `initialValue` is kept as given, so a write for an uncommitted key resolves it afresh.
-  const createKeyRecord = <T>(key: string, initialValue: T | (() => T)): KeyRecord<T> => {
+  const createKeyRecord = <T>(key: string, initialValue: T | (() => T)): UnscopedKeyRecord<KeyRecord<T>> => {
     const persisted = readPersistedValue<T>(key, initialValue, readEntry())
 
     return {
-      key,
-      storage,
-      entryKey: safeStorageKey,
       initialValue,
       latestValue: persisted.value,
       valueSource: { current: persisted.source },
@@ -75,7 +78,7 @@ export function createSyncDefinition(storageKey: string, storage: Storage): Sync
 
   // Read after any updater ran, so a write the updater made to another key survives.
   const persist = <T>(target: KeyRecord<T>, value: T): void => {
-    storage.set({ [safeStorageKey]: getNewItem<T>(target.key, readEntry(), value) })
+    storage.set({ [entryKey]: getNewItem<T>(target.key, readEntry(), value) })
   }
 
   const persistUncommitted = <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>): void => {
@@ -84,8 +87,9 @@ export function createSyncDefinition(storageKey: string, storage: Storage): Sync
 
   return {
     kind: 'sync',
-    safeStorageKey,
+    entryKey,
     storage,
+    entryScope,
     readEntry,
     createKeyRecord,
     persistence: { persist, persistUncommitted },

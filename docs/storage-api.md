@@ -12,7 +12,7 @@ There are two variants of the contract, defined in
 
 `definePersistedState` accepts either and detects which one it received. A `Storage` gives a
 `PersistedStateDefinition` for `usePersistedState`, an `AsyncStorage` an `AsyncPersistedStateDefinition`
-for `useAsyncPersistedState`. The deprecated default export detects too; the deprecated named
+for `useAsyncPersistedState`. The deprecated default export detects too. The deprecated named
 `createPersistedState` and `createAsyncPersistedState` factories each accept exactly one.
 
 ## Methods
@@ -145,17 +145,17 @@ listener registered.
     through as a key named `"null"` leaves every hook showing values that are gone.
 - **Detection reads, and never writes.** `definePersistedState` tells `Storage` and `AsyncStorage`
   apart once, when it is called, and the hooks never detect. It looks at the shape of your methods
-  first: a `get` declared `async` settles it without any call. Only when that does not hold does it
-  call `get('')` once, as a method of your storage, and check whether the result is a `Promise`.
-  All three members must be functions — a promise stored in place of one is not a method and is
-  rejected. `set` and `remove` are examined for shape but never invoked, so
-  detection cannot change what your backend holds. The probe's result is discarded; a rejection from
-  it is handled rather than left to terminate the consuming process on Node, and a `get` that
-  throws outright is reported as not asynchronous instead of taking the import down. A synchronous
-  storage always gets that one `get('')` read; only a `get` declared `async` avoids it. The
+  first: a `get` declared `async` settles it without any call. Any storage whose `get` is not
+  declared `async` gets one call to `get('')`, as a method of your storage, and the result is
+  checked for a `Promise`. All three members must be functions — a promise stored in place of one
+  is not a method and is rejected. `set` and `remove` are examined for shape but never invoked, so
+  detection cannot change what your backend holds. The probe's result is discarded. A rejection
+  from it is handled rather than left to terminate the consuming process on Node. A `get` that
+  throws outright is reported as not asynchronous instead of taking the import down. The
   deprecated default export detects the same way. The deprecated named `createPersistedState` and
-  `createAsyncPersistedState` skip detection; given a storage whose `get` returns a promise, the hook of the named
-  `createPersistedState` throws a `TypeError` at its first read, before anything is written.
+  `createAsyncPersistedState` skip detection. Given a storage whose `get` returns a promise, the
+  hook of the named `createPersistedState` throws a `TypeError` at its first read, before anything
+  is written.
 
 ## Example
 

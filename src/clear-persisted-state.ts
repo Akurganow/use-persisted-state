@@ -7,6 +7,7 @@ import { requireDefinition } from './utils/definition'
  *
  * @param definition What `definePersistedState` returned for a synchronous storage.
  * @throws {TypeError} When `definition` is not from `definePersistedState`.
+ * @throws {TypeError} When the storage's `remove` returns a promise. The removal was still issued.
  */
 export default function clearPersistedState(definition: PersistedStateDefinition): void
 /**

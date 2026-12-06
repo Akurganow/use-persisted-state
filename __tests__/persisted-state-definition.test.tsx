@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 
-import type { AsyncStorage, Storage } from '../src'
+import type { AsyncStorage, Storage, StorageChangeListener } from '../src'
 
 import {
   clearPersistedState,
@@ -20,6 +20,23 @@ const syncDefinition = definePersistedState('sync-definition', syncStorage)
 const asyncDefinition = definePersistedState('async-definition', asyncStorage)
 
 const readAsyncEntry = async (): Promise<string | undefined> => (await asyncStorage.get(ASYNC_ENTRY))[ASYNC_ENTRY]
+
+const LOOP_GUARD = 50
+
+// A render loop would repeat for as long as the test waits; the guard turns it into a failure.
+const countRenders = (): { render: () => void; count: () => number } => {
+  let renders = 0
+
+  return {
+    render: () => {
+      renders += 1
+      if (renders > LOOP_GUARD) throw new Error('render loop')
+    },
+    count: () => renders,
+  }
+}
+
+const settle = (): Promise<void> => act(() => new Promise<void>(resolve => setTimeout(resolve, 50)))
 
 describe('module-level hooks', () => {
   beforeEach(async () => {
@@ -85,7 +102,7 @@ describe('a definition given to the hook of the other kind', () => {
     )
   })
 
-  test('a value that is no definition throws the same TypeError', () => {
+  test('a value that is no definition throws a TypeError naming definePersistedState', () => {
     expect(() => renderHook(() => usePersistedState(undefined as never, 'count', 0))).toThrow(
       expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('definePersistedState') }),
     )
@@ -178,7 +195,6 @@ describe('clearPersistedState', () => {
 })
 
 describe('an asynchronous hook whose definition is created during render', () => {
-  const LOOP_GUARD = 50
   const entry = 'persisted_state_hook:x'
 
   // A storage that holds `{ a: 1 }` under key `k` and counts reads of its entry. `get` is declared `async`,
@@ -198,21 +214,6 @@ describe('an asynchronous hook whose definition is created during render', () =>
 
     return { storage, reads: () => reads }
   }
-
-  // A render loop would repeat for as long as the test waits; the guard turns it into a failure.
-  const countRenders = (): { render: () => void; count: () => number } => {
-    let renders = 0
-
-    return {
-      render: () => {
-        renders += 1
-        if (renders > LOOP_GUARD) throw new Error('render loop')
-      },
-      count: () => renders,
-    }
-  }
-
-  const settle = (): Promise<void> => act(() => new Promise<void>(resolve => setTimeout(resolve, 50)))
 
   test('createAsyncPersistedState called in the component body loads once and settles', async () => {
     const { storage, reads } = createCountingStorage()
@@ -245,6 +246,58 @@ describe('an asynchronous hook whose definition is created during render', () =>
 
     expect(renders.count()).toBe(2)
     expect(reads()).toBe(1)
+  })
+})
+
+describe('a deprecated factory called with a storage built during render', () => {
+  const entry = 'persisted_state_hook:x'
+  const noListeners = { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false }
+
+  // A new object on every call, which holds `{ k: 5 }`. `get` is declared `async` in the asynchronous one.
+  const buildSyncStorage = (): Storage => ({
+    get: () => ({ [entry]: JSON.stringify({ k: 5 }) }),
+    set: () => undefined,
+    remove: () => undefined,
+    onChanged: noListeners,
+  })
+  const buildAsyncStorage = (): AsyncStorage => ({
+    get: async () => ({ [entry]: JSON.stringify({ k: 5 }) }),
+    set: async () => undefined,
+    remove: async () => undefined,
+    onChanged: noListeners,
+  })
+
+  test.each([
+    {
+      label: 'createPersistedState',
+      useBodyState: (): number => {
+        const [useState] = createPersistedState('x', buildSyncStorage())
+
+        return useState('k', 0)[0]
+      },
+    },
+    {
+      label: 'createAsyncPersistedState',
+      useBodyState: (): number => {
+        const [useState] = createAsyncPersistedState('x', buildAsyncStorage())
+
+        return useState('k', 0)[0]
+      },
+    },
+  ])('$label settles after a rerender and shows the stored value', async ({ useBodyState }) => {
+    const renders = countRenders()
+    const { result, rerender } = renderHook(() => {
+      renders.render()
+
+      return useBodyState()
+    })
+
+    rerender()
+
+    await waitFor(() => expect(result.current).toBe(5))
+    await settle()
+
+    expect(renders.count()).toBeLessThan(LOOP_GUARD)
   })
 })
 
@@ -394,6 +447,79 @@ describe('a hook given a definition of another storage or another name', () => {
       expect(stored(first)).toEqual({ k: 1 })
     },
   )
+})
+
+describe('a hook switched to a definition of another storage', () => {
+  // Holds nothing and keeps the listeners it was given. `get` is declared `async` in the asynchronous one.
+  const createListenerStorage = (): { sync: Storage; async: AsyncStorage; listeners: Set<StorageChangeListener> } => {
+    const listeners = new Set<StorageChangeListener>()
+    const onChanged = {
+      addListener: (listener: StorageChangeListener): void => {
+        listeners.add(listener)
+      },
+      removeListener: (listener: StorageChangeListener): void => {
+        listeners.delete(listener)
+      },
+      hasListener: (listener: StorageChangeListener): boolean => listeners.has(listener),
+    }
+
+    return {
+      listeners,
+      sync: { get: () => ({}), set: () => undefined, remove: () => undefined, onChanged },
+      async: { get: async () => ({}), set: async () => undefined, remove: async () => undefined, onChanged },
+    }
+  }
+
+  test.each([
+    {
+      label: 'synchronous',
+      renderHookFor: (
+        first: ReturnType<typeof createListenerStorage>,
+        second: ReturnType<typeof createListenerStorage>,
+      ) => {
+        const firstDefinition = definePersistedState('listeners', first.sync)
+        const secondDefinition = definePersistedState('listeners', second.sync)
+        const { rerender, unmount } = renderHook(({ definition }) => usePersistedState(definition, 'k', 0), {
+          initialProps: { definition: firstDefinition },
+        })
+
+        return { switchToSecond: () => rerender({ definition: secondDefinition }), unmount }
+      },
+    },
+    {
+      label: 'asynchronous',
+      renderHookFor: (
+        first: ReturnType<typeof createListenerStorage>,
+        second: ReturnType<typeof createListenerStorage>,
+      ) => {
+        const firstDefinition = definePersistedState('listeners', first.async)
+        const secondDefinition = definePersistedState('listeners', second.async)
+        const { rerender, unmount } = renderHook(({ definition }) => useAsyncPersistedState(definition, 'k', 0), {
+          initialProps: { definition: firstDefinition },
+        })
+
+        return { switchToSecond: () => rerender({ definition: secondDefinition }), unmount }
+      },
+    },
+  ])('the $label hook moves its listener from the first storage to the second', async ({ renderHookFor }) => {
+    const first = createListenerStorage()
+    const second = createListenerStorage()
+    let hook: ReturnType<typeof renderHookFor> | undefined
+
+    await act(async () => {
+      hook = renderHookFor(first, second)
+    })
+
+    expect([first.listeners.size, second.listeners.size]).toEqual([1, 0])
+
+    await act(async () => hook?.switchToSecond())
+
+    expect([first.listeners.size, second.listeners.size]).toEqual([0, 1])
+
+    await act(async () => hook?.unmount())
+
+    expect([first.listeners.size, second.listeners.size]).toEqual([0, 0])
+  })
 })
 
 describe('createPersistedState given an asynchronous storage', () => {

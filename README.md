@@ -83,16 +83,9 @@ const definition = definePersistedState(name, storage)
 
 Returns a `PersistedStateDefinition` for a `Storage` and an `AsyncPersistedStateDefinition` for an `AsyncStorage`.
 
-`definePersistedState` is a plain function, not a hook. Call it once, at module scope, and keep the result. A definition created on every render costs more, by kind:
+`definePersistedState` is a plain function, not a hook. Call it once, at module scope, and keep the result. [Keeping definitions and storages stable](#keeping-definitions-and-storages-stable) says why.
 
-- A synchronous definition: the hook renews its storage subscription and reads the entry again on every render, and the setter gets a new identity on every render.
-- An asynchronous definition: each render starts a separate queue of writes, so writes from different renders can overlap and drop each other's keys, and the setter gets a new identity on every render.
-
-Create the storage object once too. A hook tells visits apart by storage, name and key, so a new storage object on every render starts a new visit on every render. An asynchronous hook then loads again after every render and never settles.
-
-On an asynchronous storage, two definitions with the same name keep separate write queues and are not coordinated, so their writes can overlap and drop each other's keys. A synchronous storage has no write queue.
-
-It detects whether the backend is asynchronous once, when called. A `get` declared `async` settles the question from its shape, without a call. Any other `get` is called once, with `''` and as a method of your storage, to see whether the result is a `Promise`. A synchronous storage therefore always gets that one `get('')` read, and only a `get` declared `async` avoids it. `set` and `remove` are never invoked, so detection cannot write to your storage. All three members must be functions. The hooks never detect.
+It detects once, when called, whether the backend is asynchronous. A `get` declared `async` is recognised without a call, and any other `get` is called once with `''`.
 
 ### `usePersistedState(definition, key, initialValue)` and `useAsyncPersistedState(definition, key, initialValue)`
 
@@ -103,12 +96,13 @@ const [asyncState, setAsyncState] = useAsyncPersistedState(asyncDefinition, key,
 
 Use `usePersistedState` with a definition of a synchronous storage and `useAsyncPersistedState` with a definition of an asynchronous one. A hook given a definition of the other kind throws a `TypeError` that names the right hook, and TypeScript rejects the call.
 
+The bundled adapters are of these kinds: `local-storage` and `session-storage` are synchronous. `browser-storage` and `chrome-storage` are asynchronous.
+
 Both work like `useState`: they return the current state and a setter that accepts either a value or an updater function (`prev => next`). In addition, every update is written to the storage backend, and external changes to the stored value update the state.
 
 #### Both hooks
 
-- `initialValue` is a value or a function that returns it. The hook calls the function whenever it needs the initial value: when it starts on a key, when a removal resets the key, and when an updater finds nothing stored.
-- A hook given a definition of another storage or another name starts a new visit, like a key change. It shows the new entry's value, or its `initialValue` when nothing is stored.
+- `initialValue` is a value or a function that returns it.
 - The synchronous setter returns `void`. The asynchronous setter returns a `Promise<void>`.
 - Values follow `JSON.stringify`: unsupported members may be omitted or transformed, while values that make serialization throw are not persisted. See [Values JSON cannot carry](#values-json-cannot-carry).
 - Setters update React state optimistically before persistence. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged.
@@ -117,16 +111,22 @@ Both work like `useState`: they return the current state and a setter that accep
 
 #### `usePersistedState` only
 
-- When `key` changes, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key. A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows; a setter the consumer calls during that render still writes storage at once, and the write stays.
-- An updater function for the key the hook shows starts from the last value set through this hook's setters or reported by storage, which runs ahead of what is on screen while a transition holds an update back. For a key the hook does not show, it starts from what storage holds, or from the `initialValue` given with that key when storage holds nothing.
+- The hook calls an `initialValue` function when it starts on a key, when a removal resets the key, and when an updater finds nothing stored.
+- When `key` changes, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key.
+- A hook given a definition of another storage or another name behaves as on a key change. It shows the new entry's value from the first render, or its `initialValue` when nothing is stored.
+- A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows. A setter the consumer calls during that render still writes storage at once, and the write stays.
+- An updater for the key the hook shows starts from the last value set through this hook's setters or reported by storage. That value runs ahead of the screen while a transition holds an update back.
+- An updater for a key the hook does not show starts from what storage holds. When storage holds nothing, it starts from the `initialValue` given with that key.
 
 #### `useAsyncPersistedState` only
 
 - **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node.
+- The hook resolves an `initialValue` function when it starts on a key and when a removal resets the key. Its load and its updaters reuse the value resolved at the start.
 - The hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the definition's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
 - When `key` changes, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.
-- An updater function given to a setter kept for a key the hook does not show starts from what storage holds, or from the `initialValue` given with that key, once the definition's earlier writes have landed.
-- An updater function given before the hook has a value for its key, at mount or after a key change, waits for storage and starts from what it holds, or from `initialValue` when it holds nothing.
+- A hook given a definition of another storage or another name behaves as on a key change. It shows `initialValue` until the new entry's value has loaded.
+- An updater given to a setter kept for a key the hook does not show waits until the definition's earlier writes have landed. It then starts from what storage holds, or from the `initialValue` given with that key.
+- An updater given before the hook has a value for its key waits for storage. That happens at mount and after a key change. It starts from what storage holds, or from `initialValue` when storage holds nothing.
 - A set that waits is the exception to the optimistic update: it is shown when its queued write runs.
 - Sets made while such an update waits apply in call order.
 - A set that waits is not shown if reading storage fails, and its promise rejects. One whose queued write runs before the hook's effects have run, or while `<Activity>` hides the hook, resolves but shows only once a later load reads it.
@@ -138,7 +138,21 @@ clearPersistedState(definition) // void
 await clearPersistedState(asyncDefinition) // Promise<void>
 ```
 
-Removes the definition's whole storage entry. Hooks that use the definition fall back to their initial values. An entry that was not there is not reported as removed, so nothing resets. Returns `void` for a synchronous definition and `Promise<void>` for an asynchronous one, whose removal waits behind the writes queued before it.
+Removes the definition's whole storage entry. Hooks that use the definition fall back to their initial values. An entry that was not there is not reported as removed, so nothing resets.
+
+It returns `void` for a synchronous definition. It throws a `TypeError` when the storage's `remove` returns a promise, after issuing the removal. It returns `Promise<void>` for an asynchronous definition, whose removal waits behind the writes queued before it.
+
+### Keeping definitions and storages stable
+
+Create each definition once, at module scope, and create the storage object once too. A definition or a storage created on every render costs more:
+
+- A synchronous definition created on every render makes the hook renew its storage subscription and read the entry again on every render.
+- An asynchronous definition created on every render starts a separate queue of writes on each render. Writes from different renders can then overlap and drop each other's keys.
+- Either kind gives the setter a new identity on every render.
+- A storage object created on every render makes either hook throw "Maximum update depth exceeded" on the next render.
+- The deprecated factories keep the 2.x behaviour and work with such a storage.
+
+On an asynchronous storage, two definitions with the same name are not coordinated. They keep separate write queues, so their writes can overlap and drop each other's keys. A synchronous storage has no write queue.
 
 ### TypeScript
 
@@ -172,7 +186,7 @@ import { createPersistedState, createAsyncPersistedState } from '@plq/use-persis
 ```
 
 - The default export detects the backend the way `definePersistedState` does.
-- The named `createPersistedState` is for synchronous backends only and does not detect. Given an asynchronous storage, its hook throws a `TypeError` at its first read, before anything is written, and its clear function throws one when `remove` returns a promise.
+- The named `createPersistedState` is for synchronous backends only and does not detect. Given an asynchronous storage, its hook throws a `TypeError` at its first read, before anything is written. Its clear function throws one when `remove` returns a promise.
 - The named `createAsyncPersistedState` skips detection.
 
 ## Migrating from 2.x
@@ -212,7 +226,7 @@ function Counter() {
 ```
 
 - `createPersistedState(name, storage)` becomes `definePersistedState(name, storage)`. The storage entry keeps its name, `persisted_state_hook:<name>`, so stored values carry over.
-- A module that kept a destructured `usePersistedState` from a factory, as in `const [usePersistedState, clear] = createPersistedState(...)`, must rename that local before it imports the new `usePersistedState`. Both names cannot share one scope.
+- Rename a local `usePersistedState` destructured from a factory, as in `const [usePersistedState, clear] = createPersistedState(...)`. Then import the new `usePersistedState`, because both names cannot share one scope.
 - The returned hook becomes `usePersistedState(definition, key, initialValue)` for a synchronous backend or `useAsyncPersistedState(definition, key, initialValue)` for an asynchronous one.
 - `clear()` becomes `clearPersistedState(definition)`.
 - Given an asynchronous storage, the hook of the named `createPersistedState` now throws a `TypeError` at its first read. It used to read the backend as synchronous and lose the entry's other keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)). Use `definePersistedState` and `useAsyncPersistedState` instead.

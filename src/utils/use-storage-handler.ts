@@ -54,14 +54,14 @@ function applyStoredEntry<T>(
 
 function createStorageHandler<T>(
   itemKey: string,
-  storageKey: string,
+  entryKey: string,
   applyValue: ApplyValue<T>,
   latestInitialValue: React.RefObject<T | (() => T)>,
   valueSource: React.RefObject<ValueSource> | undefined,
 ) {
   return (changes: { [key: string]: StorageChange }): void => {
     for (const [key, change] of Object.entries(changes)) {
-      if (key !== storageKey) continue
+      if (key !== entryKey) continue
 
       if (change.newValue === null || change.newValue === undefined) {
         // Applied every time: the listener cannot prove the current React state
@@ -106,7 +106,7 @@ function reconcileEntry<T>(
  */
 export default function useStorageHandler<T>(
   key: string,
-  storageKey: string,
+  entryKey: string,
   applyValue: ApplyValue<T>,
   storage: AsyncStorage | Storage,
   initialValue: T | (() => T),
@@ -128,10 +128,10 @@ export default function useStorageHandler<T>(
       reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource)
     }
 
-    const handleStorage = createStorageHandler<T>(key, storageKey, applyValue, latestInitialValue, valueSource)
+    const handleStorage = createStorageHandler<T>(key, entryKey, applyValue, latestInitialValue, valueSource)
 
     storage.onChanged.addListener(handleStorage)
 
     return () => storage.onChanged.removeListener(handleStorage)
-  }, [key, storage.onChanged, storageKey, applyValue, valueSource, readEntry])
+  }, [key, storage.onChanged, entryKey, applyValue, valueSource, readEntry])
 }
