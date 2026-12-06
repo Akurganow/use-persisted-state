@@ -35,11 +35,11 @@ checks this in CI. The legacy `./lib/*` paths stay resolvable as a compatibility
 Owners: [How values are stored](../README.md#how-values-are-stored) for consumers, and the
 [storage API](storage-api.md) for adapter authors.
 
-- **One entry per factory.** A factory keeps all of its keys in one storage entry,
+- **One entry per definition.** A definition keeps all of its keys in one storage entry,
   `persisted_state_hook:<name>`.
 - **Strings, unencrypted** — see [SECURITY.md](../SECURITY.md).
 - **Nothing is sent** — see [PRIVACY.md](../PRIVACY.md).
-- **Components stay in sync.** Hooks on the same factory and key follow each other; the
+- **Components stay in sync.** Hooks on the same definition and key follow each other; the
   `local-storage` adapter also follows other browser tabs.
 - **Synchronous and asynchronous backends.** On an asynchronous one a hook renders its initial value
   first and takes the stored value once it has loaded.

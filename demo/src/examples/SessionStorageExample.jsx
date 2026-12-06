@@ -1,12 +1,12 @@
 import React from 'react'
-import createPersistedState from '@plq/use-persisted-state'
+import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/session-storage'
 
-const [usePersistedState, clear] = createPersistedState('session_example', storage)
+const sessionExample = definePersistedState('session_example', storage)
 const initialValue = 0
 
 function Actions() {
-  const [, setCount] = usePersistedState('count', initialValue)
+  const [, setCount] = usePersistedState(sessionExample, 'count', initialValue)
 
   return (
     <div>
@@ -21,7 +21,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          clear()
+          clearPersistedState(sessionExample)
         }}
       >
         Clear
@@ -47,7 +47,7 @@ function Actions() {
 }
 
 function Count() {
-  const [count] = usePersistedState('count', initialValue)
+  const [count] = usePersistedState(sessionExample, 'count', initialValue)
 
   return <div>{count}</div>
 }

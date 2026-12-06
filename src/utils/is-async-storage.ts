@@ -10,7 +10,10 @@ type StorageCandidate = {
 // `@plq/is` classifies async functions as their own type, so `isFunction` alone rejects them.
 const isCallableMember = (member: unknown): boolean => isFunction(member) || isAsyncFunction(member)
 
-/** Narrows a storage to {@link AsyncStorage}. Inspecting never writes: `set` and `remove` are never called. */
+/**
+ * Narrows a storage to {@link AsyncStorage}. Detection never calls `set` or `remove`. When all three members are
+ * callable and `get` is not declared `async`, `get('')` runs once, side effects included, and its result is discarded.
+ */
 export default function isAsyncStorage(storage: unknown): storage is AsyncStorage {
   const candidate = storage as StorageCandidate | null | undefined
 

@@ -16,5 +16,9 @@ import bridge from './index.cjs'
 const cjs = bridge.exports
 
 export default cjs.default
+export const definePersistedState = cjs.definePersistedState
+export const usePersistedState = cjs.usePersistedState
+export const useAsyncPersistedState = cjs.useAsyncPersistedState
+export const clearPersistedState = cjs.clearPersistedState
 export const createPersistedState = cjs.createPersistedState
 export const createAsyncPersistedState = cjs.createAsyncPersistedState

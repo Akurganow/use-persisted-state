@@ -9,14 +9,14 @@ promise.
 ## What it stores
 
 The library stores the values the application passes to the hook's setters, serialized with
-`JSON.stringify`, under the factory name and the hook keys the application chose. It stores nothing
+`JSON.stringify`, under the definition name and the hook keys the application chose. It stores nothing
 else and collects nothing of its own: no identifiers, no device information, no usage data, no
 telemetry. Which values are persisted is the application's choice.
 
 ## Where it stores it
 
 Only in the storage backend the application chose, through the adapter it passed to
-`createPersistedState`:
+`definePersistedState`:
 
 - **`storages/local-storage`, `storages/session-storage`** — the browser's Web Storage for the
   application's own origin, on the user's device. A `sessionStorage` entry ends with the tab
@@ -30,7 +30,7 @@ Only in the storage backend the application chose, through the adapter it passed
 - **A custom adapter** — wherever that adapter writes. The contract it implements is in
   [docs/storage-api.md](docs/storage-api.md).
 
-Each factory keeps all of its keys in one entry, `persisted_state_hook:<name>`;
+Each definition keeps all of its keys in one entry, `persisted_state_hook:<name>`;
 [How values are stored](README.md#how-values-are-stored) gives its shape. The entry is a plain,
 unencrypted string — see [SECURITY.md](SECURITY.md).
 
@@ -57,7 +57,7 @@ what it is given.
 
 ## How it is removed
 
-The factory's `clear()` asks the adapter to remove the factory's whole storage entry, and the entry
-is gone once that call succeeds. The library persists the data nowhere else. Two things are outside
-the library: a copy that a sync service or a custom adapter keeps, and the `managed` area, which
+`clearPersistedState(definition)` asks the adapter to remove the definition's whole storage entry, and
+the entry is gone once that call succeeds. The library persists the data nowhere else. Two things are
+outside the library: a copy that a sync service or a custom adapter keeps, and the `managed` area, which
 only administrator policy changes.

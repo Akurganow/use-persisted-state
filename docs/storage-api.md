@@ -10,8 +10,10 @@ There are two variants of the contract, defined in
 - **`Storage`** — synchronous: methods return plain values.
 - **`AsyncStorage`** — asynchronous: the same methods return `Promise`s.
 
-The default `createPersistedState` export accepts either and detects which one it received;
-the named `createPersistedState` / `createAsyncPersistedState` factories each accept exactly one.
+`definePersistedState` accepts either and detects which one it received. A `Storage` gives a
+`PersistedStateDefinition` for `usePersistedState`, an `AsyncStorage` an `AsyncPersistedStateDefinition`
+for `useAsyncPersistedState`. The deprecated default export detects too. The deprecated named
+`createPersistedState` and `createAsyncPersistedState` factories each accept exactly one.
 
 ## Methods
 
@@ -77,7 +79,7 @@ this either; the comparison is against what the hook holds, which is the only th
 vouch for.
 
 On an `AsyncStorage`, a change that would reach a hook is checked before it is applied: the hook calls
-`get` for the entry once more, after every write and removal the factory has queued, and applies the
+`get` for the entry once more, after every write and removal the definition has queued, and applies the
 change only if the entry still holds it — the same item, or for a removal no item for the hook's key —
 and the hook has not set a newer value meanwhile. A report the entry has moved past is dropped. This
 needs no particular order between a write's promise and its report, nor that a backend report its own
@@ -102,13 +104,13 @@ listener registered.
   removal — see
   [`src/utils/extension-storage.ts`](../src/utils/extension-storage.ts) for how the bundled
   adapters do this.
-- **One entry per factory.** Each `createPersistedState(name, storage)` factory reads and writes a
-  single storage key, `persisted_state_hook:<name>`, containing a JSON object with one property per
-  hook key. A write replaces all of it, so on an asynchronous storage the library takes one change
+- **One entry per definition.** Each `definePersistedState(name, storage)` definition reads and
+  writes a single storage key, `persisted_state_hook:<name>`, containing a JSON object with one
+  property per hook key. A write replaces all of it, so on an asynchronous storage the library takes one change
   to that key at a time — writes and `clear` alike: your `set` is never called for an entry merged
   from a snapshot another write has since replaced, and a removal is never undone by a write that
-  was already queued behind it. That queue belongs to one factory: a failed operation rejects its
-  own caller and the operations queued behind it still run, while separate factories and writers
+  was already queued behind it. That queue belongs to one definition: a failed operation rejects its
+  own caller and the operations queued behind it still run, while separate definitions and writers
   outside the library are not coordinated. An entry the library cannot read — a string that will not
   parse, or one that parses to something other than a JSON object — is left untouched: `set` is not
   called at all, and the setter throws on a synchronous backend or rejects on an asynchronous one.
@@ -141,15 +143,19 @@ listener registered.
     again.
   - An adapter of your own over Web Storage has to translate a `null` key the same way; passing it
     through as a key named `"null"` leaves every hook showing values that are gone.
-- **Detection reads, and never writes.** The default export tells `Storage` and `AsyncStorage` apart
-  from the shape of your methods first: a `get` declared `async` settles it without any call. Only
-  when that does not hold does it call `get('')` once, as a method of your storage, and check whether
-  the result is a `Promise`. All three members must be functions — a promise stored in place of one
-  is not a method and is rejected. `set` and `remove` are examined for shape but never invoked, so
-  detection cannot change what your backend holds. The probe's result is discarded; a rejection from
-  it is handled rather than left to terminate the consuming process on Node, and a `get` that
-  throws outright is reported as not asynchronous instead of taking the import down. If even a read
-  during setup is undesirable, use the named factories, which skip detection.
+- **Detection never calls `set` or `remove`.** `definePersistedState` tells `Storage` and `AsyncStorage`
+  apart once, when it is called, and the hooks never detect. It looks at the shape of your methods
+  first: a `get` declared `async` settles it without any call. Any storage whose `get` is not
+  declared `async` gets one call to `get('')`, as a method of your storage, and the result is
+  checked for a `Promise`. All three members must be functions. A promise stored in place of one
+  is not a method and is rejected. A `get` that has side effects runs them during that one call.
+  The probe's result is discarded. A rejection from the probe is handled rather than left to
+  terminate the consuming process on Node. A `get` that
+  throws outright is reported as not asynchronous instead of taking the import down. The
+  deprecated default export detects the same way. The deprecated named `createPersistedState` and
+  `createAsyncPersistedState` skip detection. Given a storage whose `get` returns a promise, the
+  hook of the named `createPersistedState` throws a `TypeError` at its first read, before anything
+  is written.
 
 ## Example
 

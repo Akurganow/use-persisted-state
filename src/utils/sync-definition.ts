@@ -1,0 +1,95 @@
+import type React from 'react'
+import { isPromise } from '@plq/is'
+
+import type { Storage } from '../@types/storage'
+
+import { toEntryKey, type VisitScope } from './definition'
+import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
+import getNewItem from './get-new-item'
+import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
+
+interface SyncPersistence {
+  persist: <T>(target: KeyRecord<T>, value: T) => void
+  persistUncommitted: <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>) => void
+}
+
+/** What the hooks and `clear` need of a synchronous storage; built once, so its identity stays fixed. */
+export interface SyncDefinition {
+  readonly kind: 'sync'
+  readonly entryKey: string
+  readonly storage: Storage
+  readonly visitScope: VisitScope
+  readonly readEntry: () => string | undefined
+  readonly createKeyRecord: <T>(key: string, initialValue: T | (() => T)) => UnscopedKeyRecord<KeyRecord<T>>
+  readonly persistence: SyncPersistence
+  readonly clear: () => void
+}
+
+/**
+ * Claims the promise a method returned, since nothing awaits it and an unclaimed rejection would surface as an
+ * uncaught error, then throws. Read as synchronous, an asynchronous storage's entry looks empty and the next
+ * write would drop the entry's other keys, and a removal's failure would go unseen.
+ */
+function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike<unknown>): never {
+  promise.then(undefined, () => undefined)
+
+  throw new TypeError(
+    `use-persisted-state: the storage's ${method} returned a promise, so the storage is asynchronous. Use definePersistedState with useAsyncPersistedState, or the deprecated createAsyncPersistedState. If the storage was passed to definePersistedState, declare its get async, so it is detected.`,
+  )
+}
+
+export function createSyncDefinition(name: string, storage: Storage, scopeOverride?: VisitScope): SyncDefinition {
+  const entryKey = toEntryKey(name)
+  const visitScope = scopeOverride ?? { visitStorage: storage, visitEntry: entryKey }
+  const clear = (): void => {
+    const removal: unknown = storage.remove(entryKey)
+
+    if (isPromise(removal)) throwAsynchronousStorage('remove', removal)
+  }
+
+  // Per definition, so its identity stays fixed and the subscription that receives it is not renewed.
+  const readEntry = (): string | undefined => {
+    const items = storage.get(entryKey)
+
+    // An asynchronous storage reached a synchronous definition (#1002), in one of three ways.
+    // The named factory got one from JavaScript, and it does not detect.
+    // An adapter answered `get('')` synchronously, and `get(key)` returns a promise.
+    // An adapter's `get` threw on `''`, so detection took it for synchronous.
+    // Every write reads first, so this stops each of them.
+    if (isPromise(items)) throwAsynchronousStorage('get', items)
+
+    return items[entryKey]
+  }
+
+  // `initialValue` is kept as given, so a write for an uncommitted key resolves it afresh.
+  const createKeyRecord = <T>(key: string, initialValue: T | (() => T)): UnscopedKeyRecord<KeyRecord<T>> => {
+    const persisted = readPersistedValue<T>(key, initialValue, readEntry())
+
+    return {
+      initialValue,
+      latestValue: persisted.value,
+      valueSource: { current: persisted.source },
+      takenCount: 0,
+    }
+  }
+
+  // Read after any updater ran, so a write the updater made to another key survives.
+  const persist = <T>(target: KeyRecord<T>, value: T): void => {
+    storage.set({ [entryKey]: getNewItem<T>(target.key, readEntry(), value) })
+  }
+
+  const persistUncommitted = <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>): void => {
+    persist(record, resolveStoredUpdate<T>(record.key, record.initialValue, newState, readEntry()))
+  }
+
+  return {
+    kind: 'sync',
+    entryKey,
+    storage,
+    visitScope,
+    readEntry,
+    createKeyRecord,
+    persistence: { persist, persistUncommitted },
+    clear,
+  }
+}

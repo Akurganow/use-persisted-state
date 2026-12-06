@@ -1,11 +1,15 @@
 import type React from 'react'
 import { useCallback, useInsertionEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
 
+import type { VisitScope } from './definition'
 import getNewValue from './get-new-value'
 import { CALLER_SOURCE, type ValueSource } from './get-persisted-value'
 
-/** What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields. */
-export interface KeyRecord<T> {
+/**
+ * What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields. A visit differs
+ * by `key` or by the visit scope, which a deprecated factory leaves empty (`KEY_ONLY_VISIT_SCOPE`).
+ */
+export interface KeyRecord<T> extends VisitScope {
   readonly key: string
   readonly initialValue: T | (() => T)
   /** What updaters start from: it runs ahead of the screen while a transition holds a set back. */
@@ -17,6 +21,16 @@ export interface KeyRecord<T> {
 }
 
 type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
+
+/** The fields that tell one visit from another. */
+type VisitIdentity = Pick<KeyRecord<unknown>, 'key' | keyof VisitScope>
+
+/** A record as its definition builds it: `useKeyRecordState` adds the key and the visit scope. */
+export type UnscopedKeyRecord<R extends KeyRecord<unknown>> = Omit<R, keyof VisitIdentity>
+
+function isSameVisit(a: VisitIdentity, b: VisitIdentity): boolean {
+  return a.key === b.key && a.visitStorage === b.visitStorage && a.visitEntry === b.visitEntry
+}
 
 /** For a backend where some sets wait for storage instead of applying at once. */
 export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
@@ -32,7 +46,7 @@ export interface WaitingUpdates<R extends KeyRecord<unknown>, P> {
 /** How a hook writes what its setters set. It must keep its identity, because the setter's depends on it. */
 export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   persist: (target: R, value: ValueOf<R>) => P
-  /** Writes for a key the hook has not committed, without showing it; an updater starts from storage. */
+  /** Writes for a visit the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
   waitingUpdates?: WaitingUpdates<R, P>
 }
@@ -49,7 +63,7 @@ interface HeldValue<R extends KeyRecord<unknown>> {
   value: ValueOf<R>
 }
 
-type HeldAction<R extends KeyRecord<unknown>> = { kind: 'key' | 'value'; record: R; value: ValueOf<R> }
+type HeldAction<R extends KeyRecord<unknown>> = { kind: 'visit' | 'value'; record: R; value: ValueOf<R> }
 
 function toHeldValue<R extends KeyRecord<unknown>>(record: R): HeldValue<R> {
   return { record, value: record.latestValue }
@@ -57,10 +71,10 @@ function toHeldValue<R extends KeyRecord<unknown>>(record: R): HeldValue<R> {
 
 function reduceHeldValue<R extends KeyRecord<unknown>>(current: HeldValue<R>, action: HeldAction<R>): HeldValue<R> {
   // The value travels with the action: on rebase React replays it after `latestValue` may have moved on.
-  if (action.kind === 'key') return { record: action.record, value: action.value }
+  if (action.kind === 'visit') return { record: action.record, value: action.value }
 
-  // A late report or a stale setter for a key the state no longer holds.
-  if (action.record.key !== current.record.key) return current
+  // A late report or a stale setter for a visit the state no longer holds.
+  if (!isSameVisit(action.record, current.record)) return current
 
   // Returning the same state is what lets React skip rendering children and running effects.
   if (Object.is(current.value, action.value)) return current
@@ -86,37 +100,44 @@ let lastRecordOrder = 0
 function findSetterTarget<R extends KeyRecord<unknown>>(setterRecord: R, committed: R): R | undefined {
   if ((recordOrder.get(setterRecord) ?? 0) > (recordOrder.get(committed) ?? 0)) return setterRecord
 
-  if (committed.key === setterRecord.key) return committed
+  if (isSameVisit(committed, setterRecord)) return committed
 
   return undefined
 }
 
 /**
- * Keeps one record per visit to `key` and commits a key change as an ordinary update, so a render React
- * discards changes nothing the hook shows.
+ * Keeps one record per visit, and commits a new visit as an ordinary update, so a render React discards changes
+ * nothing the hook shows. A visit differs from another by `key` or by `visitScope`.
  */
 export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
   key: string,
-  createRecord: () => R,
+  visitScope: VisitScope,
+  createRecord: () => UnscopedKeyRecord<R>,
   persistence: SetterPersistence<R, P>,
 ): KeyRecordState<R, P> {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with its key only; consumers pass inline objects that are new on every render.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with the visit only; consumers pass inline objects that are new on every render.
   const keyRecord = useMemo(() => {
-    const record = createRecord()
+    // The one place that writes the key and the visit scope, so no definition can leave a record out of step with
+    // its hook's arguments.
+    const record = Object.assign(createRecord(), {
+      key,
+      visitStorage: visitScope.visitStorage,
+      visitEntry: visitScope.visitEntry,
+    }) as R
 
     lastRecordOrder += 1
     recordOrder.set(record, lastRecordOrder)
 
     return record
-  }, [key])
+  }, [key, visitScope.visitStorage, visitScope.visitEntry])
   const [state, dispatch] = useReducer(reduceHeldValue<R>, keyRecord, toHeldValue<R>)
 
-  const isStateBehindKey = state.record.key !== key
-  const { record: visitRecord, value } = isStateBehindKey ? toHeldValue<R>(keyRecord) : state
+  const isStateBehindVisit = !isSameVisit(state.record, keyRecord)
+  const { record: visitRecord, value } = isStateBehindVisit ? toHeldValue<R>(keyRecord) : state
 
   const committedRecord = useRef(visitRecord)
 
-  // Insertion effects all run before any layout effect, so a setter called from a layout effect acts for the key
+  // Insertion effects all run before any layout effect, so a setter called from a layout effect acts for the visit
   // that effect's commit shows, even from a child's or an earlier sibling's.
   useInsertionEffect(() => {
     committedRecord.current = visitRecord
@@ -124,8 +145,8 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
   // Not dispatched during render: React drops a render-phase update while lower-priority work is pending.
   useLayoutEffect(() => {
-    if (isStateBehindKey) dispatch({ kind: 'key', record: visitRecord, value: visitRecord.latestValue })
-  }, [visitRecord, isStateBehindKey])
+    if (isStateBehindVisit) dispatch({ kind: 'visit', record: visitRecord, value: visitRecord.latestValue })
+  }, [visitRecord, isStateBehindVisit])
 
   const applyValue = useCallback((target: R, newValue: ValueOf<R>, source: ValueSource): void => {
     takeValue(target, newValue, source)

@@ -18,7 +18,7 @@ A React `useState` that persists to `localStorage`, `sessionStorage`, extension 
 ## Features
 
 - Persist state to `localStorage`, `sessionStorage`, extension storage, or almost anything else that implements the [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md)
-- One state factory serves as many keys as needed, so you don't have to call the factory for each variable
+- One definition serves as many keys as needed, so you don't have to define one for each variable
 - Supports both synchronous and asynchronous storage backends
 - Components using the same key stay in sync; with the `localStorage` adapter, changes also propagate across browser tabs
 - Written in TypeScript — type definitions ship with the package
@@ -39,13 +39,13 @@ npm install @plq/use-persisted-state
 ## Quick start
 
 ```jsx
-import createPersistedState from '@plq/use-persisted-state'
+import { definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/local-storage'
 
-const [usePersistedState] = createPersistedState('example', storage)
+const example = definePersistedState('example', storage)
 
 export default function App() {
-  const [count, setCount] = usePersistedState('count', 0)
+  const [count, setCount] = usePersistedState(example, 'count', 0)
   const handleIncrement = () => setCount(prevCount => prevCount + 1)
 
   return (
@@ -63,65 +63,140 @@ To try it locally, run the demo app from a repository checkout: `npm ci && npm r
 
 ## API
 
-### `createPersistedState(name, storage)` — default export
-
 ```ts
-const [usePersistedState, clear] = createPersistedState(name, storage)
+import {
+  clearPersistedState,
+  definePersistedState,
+  useAsyncPersistedState,
+  usePersistedState,
+} from '@plq/use-persisted-state'
 ```
 
-- `name` — a namespace for this factory. All keys created by the returned hook are stored together in a single storage entry named `persisted_state_hook:<name>`.
+### `definePersistedState(name, storage)`
+
+```ts
+const definition = definePersistedState(name, storage)
+```
+
+- `name` — a namespace for this definition. All keys of the hooks that use it are stored together in a single storage entry named `persisted_state_hook:<name>`.
 - `storage` — a synchronous or asynchronous storage backend implementing the [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md).
 
-Returns a `[usePersistedState, clear]` tuple. The default export detects whether the backend is asynchronous from the shape of its methods wherever it can — a `get` declared `async` settles the question without a call. Only when that does not hold does it call `get('')` once, as a method of your storage, to see whether the result is a `Promise`; `set` and `remove` are never invoked, so detection cannot write to your storage. All three members must be functions. If even a read during setup is undesirable, import one of the named factories below instead — they skip detection entirely.
+Returns a `PersistedStateDefinition` for a `Storage` and an `AsyncPersistedStateDefinition` for an `AsyncStorage`.
 
-### Named factories
+`definePersistedState` is a plain function, not a hook. Call it once, at module scope, and keep the result. [Keeping definitions and storages stable](#keeping-definitions-and-storages-stable) says why.
 
-```ts
-import { createPersistedState, createAsyncPersistedState } from '@plq/use-persisted-state'
-```
+It detects once, when called, whether the backend is asynchronous. A `get` declared `async` is recognised without a call, and any other `get` is called once with `''`. Detection never calls `set` or `remove`, and it discards the result of that `get`. A `get` that is called runs its side effects once.
 
-- `createPersistedState(name, storage)` — for synchronous backends only (`localStorage`, `sessionStorage`).
-- `createAsyncPersistedState(name, storage)` — for asynchronous backends only (`browser.storage`, `chrome.storage`, custom promise-based backends).
-
-### `usePersistedState(key, initialValue)`
+### `usePersistedState(definition, key, initialValue)` and `useAsyncPersistedState(definition, key, initialValue)`
 
 ```ts
-const [state, setState] = usePersistedState(key, initialValue)
+const [state, setState] = usePersistedState(definition, key, initialValue)
+const [asyncState, setAsyncState] = useAsyncPersistedState(asyncDefinition, key, initialValue)
 ```
 
-Works like `useState`: returns the current state and a setter that accepts either a value or an updater function (`prev => next`). In addition, every update is written to the storage backend, and external changes to the stored value update the state.
+Use `usePersistedState` with a definition of a synchronous storage and `useAsyncPersistedState` with a definition of an asynchronous one. A hook given a definition of the other kind throws a `TypeError` that names the right hook, and TypeScript rejects the call.
 
+Of the bundled adapters, `local-storage` and `session-storage` are synchronous. `browser-storage` and `chrome-storage` are asynchronous.
+
+Both work like `useState`: they return the current state and a setter that accepts either a value or an updater function (`prev => next`). In addition, every update is written to the storage backend, and external changes to the stored value update the state.
+
+#### Both hooks
+
+- `initialValue` is a value or a function that returns it.
+- The synchronous setter returns `void`. The asynchronous setter returns a `Promise<void>`.
 - Values follow `JSON.stringify`: unsupported members may be omitted or transformed, while values that make serialization throw are not persisted. See [Values JSON cannot carry](#values-json-cannot-carry).
-- Setters update React state optimistically before persistence, except a set that waits for storage on an asynchronous backend, which is shown when its queued write runs; see the bullet on updaters given before the hook has a value. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged.
-- **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node.
-- With an asynchronous backend, the hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the factory's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
-- When `key` changes on a synchronous backend, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key. A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows; a setter the consumer calls during that render still writes storage at once, and the write stays.
-- When `key` changes on an asynchronous backend, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.
+- Setters update React state optimistically before persistence. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged.
 - A setter acts for the key it was returned for: it writes that key, and while the hook shows another key, the set does not show its value.
 - A set made during a render React discards, such as one a suspended transition holds back, writes storage but may not show ([#992](https://github.com/Akurganow/use-persisted-state/issues/992)).
-- On a synchronous backend, an updater function for the key the hook shows starts from the last value set through this hook's setters or reported by storage, which runs ahead of what is on screen while a transition holds an update back. For a key the hook does not show, it starts from what storage holds, or from the `initialValue` given with that key when storage holds nothing.
-- On an asynchronous backend, an updater function given to a setter kept for a key the hook does not show starts from what storage holds, or from the `initialValue` given with that key, once the factory's earlier writes have landed.
-- On an asynchronous backend, an updater function given before the hook has a value for its key, at mount or after a key change, waits for storage and starts from what it holds, or from `initialValue` when it holds nothing.
+
+#### `usePersistedState` only
+
+- The hook calls an `initialValue` function when it starts on a key, when a removal resets the key, and when an updater finds nothing stored.
+- When `key` changes, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key.
+- A hook given a definition of another storage or another name behaves as on a key change. It shows the new entry's value from the first render, or its `initialValue` when nothing is stored.
+- A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows. A setter the consumer calls during that render still writes storage at once, and the write stays.
+- An updater for the key the hook shows starts from the last value set through this hook's setters or reported by storage. That value runs ahead of the screen while a transition holds an update back.
+- An updater for a key the hook does not show starts from what storage holds. When storage holds nothing, it starts from the `initialValue` given with that key.
+
+#### `useAsyncPersistedState` only
+
+- **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node.
+- The hook resolves an `initialValue` function when it starts on a key and when a removal resets the key. Its load and its updaters reuse the value resolved at the start.
+- The hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the definition's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
+- When `key` changes, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.
+- A hook given a definition of another storage or another name behaves as on a key change. It shows `initialValue` until the new entry's value has loaded.
+- An updater given to a setter kept for a key the hook does not show waits until the definition's earlier writes have landed. It then starts from what storage holds, or from the `initialValue` given with that key.
+- An updater given before the hook has a value for its key waits for storage. The hook has no value for its key at mount, after a key change, or after it gets a definition of another storage or name. The updater starts from what storage holds, or from `initialValue` when storage holds nothing.
+- A set that waits is the exception to the optimistic update: it is shown when its queued write runs.
 - Sets made while such an update waits apply in call order.
 - A set that waits is not shown if reading storage fails, and its promise rejects. One whose queued write runs before the hook's effects have run, or while `<Activity>` hides the hook, resolves but shows only once a later load reads it.
 
-### `clear()`
+### `clearPersistedState(definition)`
 
-Removes the factory's whole storage entry. Hooks created by that factory fall back to their initial values. An entry that was not there is not reported as removed, so nothing resets. Returns `void` for synchronous backends and `Promise<void>` for asynchronous ones.
+```ts
+clearPersistedState(definition) // void
+await clearPersistedState(asyncDefinition) // Promise<void>
+```
+
+Removes the definition's whole storage entry. Hooks that use the definition fall back to their initial values. An entry that was not there is not reported as removed, so nothing resets.
+
+It returns `void` for a synchronous definition. It throws a `TypeError` when the storage's `remove` returns a promise, after issuing the removal. It returns `Promise<void>` for an asynchronous definition, whose removal waits behind the writes queued before it.
+
+### Keeping definitions and storages stable
+
+Create each definition once, at module scope, and create the storage object once too. Creating a definition or a storage on every render has these effects:
+
+- A synchronous definition created on every render makes the hook renew its storage subscription and read the entry again on every render.
+- An asynchronous definition created on every render starts a separate queue of writes on each render. Writes from different renders can then overlap and drop each other's keys.
+- Either kind gives the setter a new identity on every render.
+- A storage object created on every render makes either hook throw "Maximum update depth exceeded" on its next render, or at mount under StrictMode.
+
+The deprecated factories keep the 2.x behaviour and work with a storage created on every render.
+
+On an asynchronous storage, two definitions with the same name are not coordinated. They keep separate write queues, so their writes can overlap and drop each other's keys. A synchronous storage has no write queue.
 
 ### TypeScript
 
-The package ships its own type definitions. The storage contract and the hook's own types are exported from the entry point:
+The package ships its own type definitions. The storage contract and the hook types are exported from the entry point:
 
 ```ts
-import type { Storage, AsyncStorage, StorageChange, StorageChangeListener } from '@plq/use-persisted-state'
+import type {
+  AsyncPersistedStateDefinition,
+  AsyncStorage,
+  PersistedStateDefinition,
+  Storage,
+  StorageChange,
+  StorageChangeListener,
+  UseAsyncPersistedState,
+  UsePersistedState,
+} from '@plq/use-persisted-state'
 ```
 
-`Storage` and `AsyncStorage` are the two backend contracts. `StorageChange`, `StorageChangeListener` and `StorageChangeEvent` describe the `onChanged` event an adapter provides. `PersistedState` and `UsePersistedState` type the hook and the tuple it returns.
+`Storage` and `AsyncStorage` are the two backend contracts. `StorageChange`, `StorageChangeListener` and `StorageChangeEvent` describe the `onChanged` event an adapter provides. `PersistedStateDefinition` and `AsyncPersistedStateDefinition` type what `definePersistedState` returns. `UsePersistedState<T>` types the tuple of `usePersistedState`, whose setter returns `void`. `UseAsyncPersistedState<T>` types the tuple of `useAsyncPersistedState`, whose setter returns `Promise<void>`. `PersistedState` is deprecated: it types the hook that a synchronous factory returns.
 
 The longer `@plq/use-persisted-state/lib/@types/storage` path that earlier versions documented continues to work and resolves to the same types. Prefer the entry point: `lib/` is kept open for compatibility only.
 
-## Clear storage
+### Deprecated factories
+
+The default export and the named `createPersistedState` and `createAsyncPersistedState` are deprecated and go in 4.0.0 ([#1018](https://github.com/Akurganow/use-persisted-state/issues/1018)). They still work. Each returns a `[hook, clear]` tuple as before, built on the hooks above.
+
+```ts
+import createPersistedState from '@plq/use-persisted-state' // default export
+// or
+import { createPersistedState, createAsyncPersistedState } from '@plq/use-persisted-state' // named exports
+```
+
+- The default export detects the backend the way `definePersistedState` does.
+- The named `createPersistedState` is for synchronous backends only and does not detect. Given an asynchronous storage, its hook throws a `TypeError` at its first read, before anything is written. Its clear function throws one when `remove` returns a promise.
+- The named `createAsyncPersistedState` skips detection.
+
+## Migrating from 2.x
+
+Version 3 requires React 19. On React 16.8 to 18, stay on version 2 (`@plq/use-persisted-state@2`).
+
+A factory becomes a definition at module scope plus a hook that takes it.
+
+Before:
 
 ```jsx
 import createPersistedState from '@plq/use-persisted-state'
@@ -129,9 +204,48 @@ import storage from '@plq/use-persisted-state/storages/local-storage'
 
 const [usePersistedState, clear] = createPersistedState('example', storage)
 
-export default function App() {
+function Counter() {
   const [count, setCount] = usePersistedState('count', 0)
+
+  return <button onClick={clear}>{count}</button>
+}
+```
+
+After:
+
+```jsx
+import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
+import storage from '@plq/use-persisted-state/storages/local-storage'
+
+const example = definePersistedState('example', storage)
+
+function Counter() {
+  const [count, setCount] = usePersistedState(example, 'count', 0)
+
+  return <button onClick={() => clearPersistedState(example)}>{count}</button>
+}
+```
+
+- `createPersistedState(name, storage)` becomes `definePersistedState(name, storage)`. The storage entry keeps its name, `persisted_state_hook:<name>`, so stored values carry over.
+- Rename a local `usePersistedState` destructured from a factory, as in `const [usePersistedState, clear] = createPersistedState(...)`, because both names cannot share one scope.
+- Import the new `usePersistedState`.
+- The returned hook becomes `usePersistedState(definition, key, initialValue)` for a synchronous backend or `useAsyncPersistedState(definition, key, initialValue)` for an asynchronous one.
+- `clear()` becomes `clearPersistedState(definition)`.
+- Given an asynchronous storage, the hook of the named `createPersistedState` now throws a `TypeError` at its first read. It used to read the backend as synchronous and lose the entry's other keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)). Use `definePersistedState` and `useAsyncPersistedState` instead.
+- The setter of `UsePersistedState` returns `void`. Code that awaits a setter types its hook with `UseAsyncPersistedState`, whose setter returns `Promise<void>`. `initialValue` is typed as a value or a function that returns it.
+
+## Clear storage
+
+```jsx
+import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
+import storage from '@plq/use-persisted-state/storages/local-storage'
+
+const example = definePersistedState('example', storage)
+
+export default function App() {
+  const [count, setCount] = usePersistedState(example, 'count', 0)
   const increment = () => setCount(prevCount => prevCount + 1)
+  const clear = () => clearPersistedState(example)
 
   return (
     <div>
@@ -146,21 +260,31 @@ export default function App() {
 ## Use sessionStorage
 
 ```jsx
-import createPersistedState from '@plq/use-persisted-state'
+import { definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/session-storage'
 
-const [usePersistedState, clear] = createPersistedState('example', storage)
+const example = definePersistedState('example', storage)
+
+function Counter() {
+  const [count, setCount] = usePersistedState(example, 'count', 0)
+
+  return <button onClick={() => setCount(count + 1)}>{count}</button>
+}
 ```
 
 ## Use async storage
 
 ```jsx
-import createPersistedState from '@plq/use-persisted-state'
-// or, to skip async detection:
-import { createAsyncPersistedState } from '@plq/use-persisted-state'
+import { definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
 import { local } from '@plq/use-persisted-state/storages/browser-storage'
 
-const [usePersistedState, clear] = createPersistedState('example', local)
+const example = definePersistedState('example', local)
+
+function Counter() {
+  const [count, setCount] = useAsyncPersistedState(example, 'count', 0)
+
+  return <button onClick={() => setCount(count + 1).catch(console.error)}>{count}</button>
+}
 ```
 
 ## Use custom storage
@@ -168,7 +292,7 @@ const [usePersistedState, clear] = createPersistedState('example', local)
 The [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md) is similar to the WebExtensions `browser.storage` API, with a few differences. Any object implementing it works:
 
 ```jsx
-import createPersistedState from '@plq/use-persisted-state'
+import { definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 
 const storageListeners = new Set()
 
@@ -183,8 +307,16 @@ const myStorage = {
   },
 }
 
-const [usePersistedState, clear] = createPersistedState('example', myStorage)
+const example = definePersistedState('example', myStorage)
+
+function Counter() {
+  const [count, setCount] = usePersistedState(example, 'count', 0)
+
+  return <button onClick={() => setCount(count + 1)}>{count}</button>
+}
 ```
+
+This storage is synchronous. If its methods return promises, use `useAsyncPersistedState` with the definition instead.
 
 Your adapter owns that listener set and calls every listener when the backing store changes, which is what keeps components on the same key in sync. The [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md) documents the change payload and carries the complete example, including how to forward a backend's own events to the listeners.
 
@@ -198,32 +330,38 @@ path does not.
 ### [localStorage](https://developer.mozilla.org/docs/Web/API/Window/localStorage) `@plq/use-persisted-state/storages/local-storage`
 
 - Useful for the average web application.
-- Synchronous. Changes made in other browser tabs are picked up through the [`storage` event](https://developer.mozilla.org/docs/Web/API/Window/storage_event), including `localStorage.clear()`, which resets every mounted hook whose entry it removed to its initial value.
+- Synchronous: use it with `usePersistedState`. Changes made in other browser tabs are picked up through the [`storage` event](https://developer.mozilla.org/docs/Web/API/Window/storage_event), including `localStorage.clear()`, which resets every mounted hook whose entry it removed to its initial value.
 
 ### [sessionStorage](https://developer.mozilla.org/docs/Web/API/Window/sessionStorage) `@plq/use-persisted-state/storages/session-storage`
 
 - Useful for state that should not outlive the browser session.
-- Synchronous.
+- Synchronous: use it with `usePersistedState`.
 
 ### [browser.storage](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/storage) `@plq/use-persisted-state/storages/browser-storage`
 
-- Only for web extensions. Asynchronous.
+- Only for web extensions. Asynchronous: use it with `useAsyncPersistedState`.
 - Named exports for each storage area: `local`, `sync` and `managed` (note that the [managed area](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/storage/managed) is read-only for the extension).
 - Chrome provides the `browser` namespace itself from [Chrome 148](https://developer.chrome.com/docs/extensions/develop/concepts/browser-namespace), or from Chrome 152 in an extension that declares a `devtools_page`, and the [polyfill](https://github.com/mozilla/webextension-polyfill) does nothing there. To support earlier Chrome versions, define `browser` with the polyfill or with the guard from that guide, `if (!globalThis.browser) globalThis.browser = chrome`. It has to run in a module imported before this adapter, because the adapter reads `browser.storage` as soon as it is imported.
 - You need to declare the "storage" [permission](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/manifest.json/permissions) in your `manifest.json` file.
 
 ### [chrome.storage](https://developer.chrome.com/docs/extensions/reference/api/storage) `@plq/use-persisted-state/storages/chrome-storage`
 
-- Only for Chromium-based web extensions. Asynchronous.
+- Only for Chromium-based web extensions. Asynchronous: use it with `useAsyncPersistedState`.
 - Named exports for each storage area: `local`, `sync` and `managed` (the managed area is read-only for the extension).
 - If your extension runs only in Chromium-based browsers, you can use this adapter without the polyfill.
 - You must declare the "storage" permission in the [extension manifest](https://developer.chrome.com/docs/extensions/reference/manifest) to use this adapter.
 
 ```jsx
-import createPersistedState from '@plq/use-persisted-state'
+import { definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
 import { local } from '@plq/use-persisted-state/storages/chrome-storage'
 
-const [usePersistedState, clear] = createPersistedState('example', local)
+const example = definePersistedState('example', local)
+
+function Counter() {
+  const [count, setCount] = useAsyncPersistedState(example, 'count', 0)
+
+  return <button onClick={() => setCount(count + 1).catch(console.error)}>{count}</button>
+}
 ```
 
 ## Server-side rendering
@@ -237,7 +375,7 @@ When using an SSR framework (Next.js, Remix, etc.), make sure the components usi
 
 ## How values are stored
 
-Each factory keeps all of its keys in a single storage entry named `persisted_state_hook:<name>`, holding a JSON object with one property per key:
+Each definition keeps all of its keys in a single storage entry named `persisted_state_hook:<name>`, holding a JSON object with one property per key:
 
 ```
 persisted_state_hook:example → {"count":0}
@@ -246,19 +384,19 @@ persisted_state_hook:example → {"count":0}
 Storage backends only ever see serialized strings. Anything you persist ends up unencrypted in the underlying storage — do not store secrets or sensitive data (see [SECURITY.md](https://github.com/Akurganow/use-persisted-state/blob/main/SECURITY.md)). The library itself sends nothing anywhere — see [PRIVACY.md](https://github.com/Akurganow/use-persisted-state/blob/main/PRIVACY.md).
 
 A change reported with an absent or `null` `newValue` is the backend's removal signal: every hook on
-that entry resets to its latest initial value, whatever `oldValue` holds. On an asynchronous backend a factory
+that entry resets to its latest initial value, whatever `oldValue` holds. On an asynchronous backend a definition
 serializes its own writes and removals, so a failed operation rejects its caller without stopping
-the ones queued behind it. Separate factories and writers outside the library are not coordinated.
+the ones queued behind it. Separate definitions and writers outside the library are not coordinated.
 
 An asynchronous backend can report a change after newer writes have already landed — extension
 storage reports each write on its own schedule, possibly after the write's promise has settled. So
 before an asynchronous hook applies a reported change to its key, it reads the entry again behind the
-factory's pending writes and applies the change only if storage still holds it and the hook has not
+definition's pending writes and applies the change only if storage still holds it and the hook has not
 set a newer value since. A report that storage has moved past is dropped; the change that moved it is
 reported in turn. A hook therefore never steps back to a value its own newer write or anyone else's
 has replaced, and a removal, too, resets a hook only while its key is still absent.
 
-Every write replaces the factory's whole entry, but a hook whose value came from storage, and whose
+Every write replaces the definition's whole entry, but a hook whose value came from storage, and whose
 stored item a change leaves as it was, keeps the value it holds, with the same identity, so an effect
 or memo keyed on it does not run again. A hook whose own key changed, including through its own
 write, takes the stored value, decoded from storage. A value you set is not one read from storage:
@@ -272,7 +410,7 @@ write from a sibling component's mount effect.
 
 ### An entry the library cannot read
 
-A write replaces the factory's whole entry, so there is nothing safe to store when the entry already
+A write replaces the definition's whole entry, so there is nothing safe to store when the entry already
 there is a string that will not parse — the empty string included — or parses to something that is
 not an object: another library writing under the same key, or a write cut short. Such an entry is
 never rebuilt, and every other hook's key stays exactly where it is:
@@ -283,7 +421,7 @@ never rebuilt, and every other hook's key stays exactly where it is:
   backend or rejects on an asynchronous one, so the failure is yours to handle. Earlier versions
   reported it on `console.error` instead; nothing is logged for a failed write now.
 
-The factory's `clear` removes the entry and lets writing resume.
+`clearPersistedState` removes the entry and lets writing resume.
 
 This reaches as far as the adapter reports. Web storage holds only strings, so anything under the
 key comes back and is checked. Extension storage holds arbitrary JSON, and the bundled adapters
