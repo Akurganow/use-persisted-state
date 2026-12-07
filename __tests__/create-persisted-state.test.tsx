@@ -2112,10 +2112,9 @@ describe('concurrent writers on one factory', () => {
       beta.result.current[1]('two')
     })
 
-    // The asynchronous factory loses one of these: its setter awaits between reading the entry
-    // and writing it back, so a second writer starts from a snapshot taken before the first one
-    // landed. Here the read, the merge and the write run with nothing in between. Keeping that
-    // difference as a case rather than as a measurement is what stops it being rediscovered.
+    // The asynchronous path awaits between reading the entry and writing it back, so it keeps both
+    // keys only because its writes queue behind each other. Here the read, the merge and the write
+    // run with nothing in between, so no queue is needed.
     expect(JSON.parse(entries.get(entryKey) ?? '{}')).toEqual({ alpha: 'one', beta: 'two' })
   })
 })

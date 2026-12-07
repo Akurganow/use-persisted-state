@@ -11,7 +11,8 @@ import type * as Package from '../src'
 import type * as LocalStorage from '../src/storages/local-storage'
 
 // The hook is reached inside `Counter` through `requireActual`, because the package root may load only after the
-// storage globals are gone. Passing the hook as a prop is not allowed, so `Counter` takes the definition instead.
+// storage globals are gone. React's rules forbid passing a hook as a prop. Biome 2.6's `noComponentHookFactories`
+// flags a hook defined inside the test. So `Counter` takes the definition instead.
 const Counter = ({ definition }: { definition: Package.PersistedStateDefinition }) => (
   <span>{jest.requireActual<typeof Package>('../src').usePersistedState(definition, 'count', 7)[0]}</span>
 )

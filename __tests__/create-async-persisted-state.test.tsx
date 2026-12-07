@@ -212,7 +212,8 @@ function createFakeAsyncStorage(
 
 /**
  * A definition on a fresh fake, seeded with `item` when given; a fresh fake lets every case share one name.
- * The options are passed to `createFakeAsyncStorage`.
+ * The options are passed to `createFakeAsyncStorage`. The calls are cleared after the definition is made, so `get`
+ * counts exclude the kind probe.
  */
 function setupAsync(
   item?: object,
@@ -320,6 +321,7 @@ describe('mount order', () => {
     const order: string[] = []
     const tracedStorage: AsyncStorage = {
       ...asyncStorage,
+      // Declared async, so the kind probe of definePersistedState calls nothing and `order` records the hook alone.
       get: async keys => {
         order.push('read')
 

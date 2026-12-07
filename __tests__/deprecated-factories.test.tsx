@@ -8,8 +8,8 @@ import storage from '../src/storages/local-storage'
 import { local as asyncStorage } from '../src/storages/browser-storage'
 import { countRenders, createCountingStorage, LOOP_GUARD, settle } from './helpers/render-loop'
 
-const [useSyncPersistedState, clearSync] = createDefaultPersistedState('test', storage)
-const [useAsyncPersistedState, clearAsync] = createDefaultPersistedState('test', asyncStorage)
+const [useDeprecatedSyncState, clearSync] = createDefaultPersistedState('test', storage)
+const [useDeprecatedAsyncState, clearAsync] = createDefaultPersistedState('test', asyncStorage)
 
 interface CountProps {
   initialValue: number
@@ -17,12 +17,12 @@ interface CountProps {
 }
 
 const Counter = ({ initialValue, testId }: CountProps) => {
-  const [count] = useSyncPersistedState('count', initialValue)
+  const [count] = useDeprecatedSyncState('count', initialValue)
 
   return <span data-testid={testId}>{count}</span>
 }
 const IncrementButton = ({ initialValue, testId }: CountProps) => {
-  const [, setCount] = useSyncPersistedState('count', initialValue)
+  const [, setCount] = useDeprecatedSyncState('count', initialValue)
 
   return (
     <button type="button" onClick={() => setCount(prev => prev + 1)} data-testid={testId}>
@@ -31,7 +31,7 @@ const IncrementButton = ({ initialValue, testId }: CountProps) => {
   )
 }
 const SetButton = ({ initialValue, testId, value }: CountProps & { value: number }) => {
-  const [, setCount] = useSyncPersistedState('count', initialValue)
+  const [, setCount] = useDeprecatedSyncState('count', initialValue)
 
   return (
     <button type="button" onClick={() => setCount(value)} data-testid={testId}>
@@ -51,7 +51,7 @@ describe('Integration Tests', () => {
   })
 
   test('should create async hook if provided async storage', async function () {
-    const { result } = renderHook(() => useAsyncPersistedState('foo', 'bar'))
+    const { result } = renderHook(() => useDeprecatedAsyncState('foo', 'bar'))
     const [, setValue] = result.current
 
     await act(() => expect(setValue('baz')).resolves.toBeUndefined())
@@ -60,7 +60,7 @@ describe('Integration Tests', () => {
   })
 
   test('should remove the entry of an async storage on clear', async () => {
-    const { result } = renderHook(() => useAsyncPersistedState('foo', 'bar'))
+    const { result } = renderHook(() => useDeprecatedAsyncState('foo', 'bar'))
 
     await act(() => result.current[1]('baz'))
     await act(() => clearAsync())

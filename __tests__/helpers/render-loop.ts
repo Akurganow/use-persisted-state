@@ -24,7 +24,8 @@ const COUNTING_ENTRY = 'persisted_state_hook:x'
 
 /**
  * A storage that holds `{ a: 1 }` under key `k` and counts reads of its entry. `get` is declared `async`, so
- * detecting the storage's kind calls nothing and every counted read is the hook's.
+ * detecting the storage's kind calls nothing and every counted read is the hook's. The entry belongs to the name
+ * `'x'`, so a caller must name its definition or factory `'x'`.
  */
 export const createCountingStorage = (): { storage: AsyncStorage; reads: () => number } => {
   let reads = 0
