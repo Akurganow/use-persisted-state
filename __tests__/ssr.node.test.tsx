@@ -10,9 +10,11 @@ import { renderToString } from 'react-dom/server'
 import type * as Package from '../src'
 import type * as LocalStorage from '../src/storages/local-storage'
 
-// At module scope so React never sees a new component type; the hook arrives as a prop because the package
-// is only imported inside the test, after the globals are gone.
-const Counter = ({ useCount }: { useCount: () => number }) => <span>{useCount()}</span>
+// The hook is reached inside `Counter` through `requireActual`, because the package root may load only after the
+// storage globals are gone. Passing the hook as a prop is not allowed, so `Counter` takes the definition instead.
+const Counter = ({ definition }: { definition: Package.PersistedStateDefinition }) => (
+  <span>{jest.requireActual<typeof Package>('../src').usePersistedState(definition, 'count', 7)[0]}</span>
+)
 
 describe('a hook rendered on the server', () => {
   test('renders the initial value without a DOM and without logging an error', () => {
@@ -22,14 +24,12 @@ describe('a hook rendered on the server', () => {
     delete (globalThis as { sessionStorage?: unknown }).sessionStorage
 
     const consoleError = jest.spyOn(console, 'error')
-    const { createPersistedState } = jest.requireActual<typeof Package>('../src')
+    const { definePersistedState } = jest.requireActual<typeof Package>('../src')
     const { default: storage } = jest.requireActual<typeof LocalStorage>('../src/storages/local-storage')
-    const [usePersistedState] = createPersistedState('ssr', storage)
-
-    const useCount = (): number => usePersistedState('count', 7)[0]
+    const definition = definePersistedState('ssr', storage)
 
     expect(typeof globalThis.window).toBe('undefined')
-    expect(renderToString(<Counter useCount={useCount} />)).toBe('<span>7</span>')
+    expect(renderToString(<Counter definition={definition} />)).toBe('<span>7</span>')
     expect(consoleError).not.toHaveBeenCalled()
   })
 })

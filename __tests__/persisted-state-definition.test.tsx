@@ -2,16 +2,10 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 
 import type { AsyncStorage, Storage, StorageChangeListener } from '../src'
 
-import {
-  clearPersistedState,
-  createAsyncPersistedState,
-  createPersistedState,
-  definePersistedState,
-  useAsyncPersistedState,
-  usePersistedState,
-} from '../src'
+import { clearPersistedState, definePersistedState, useAsyncPersistedState, usePersistedState } from '../src'
 import { local as asyncStorage } from '../src/storages/browser-storage'
 import syncStorage from '../src/storages/local-storage'
+import { countRenders, createCountingStorage, settle } from './helpers/render-loop'
 
 const SYNC_ENTRY = 'persisted_state_hook:sync-definition'
 const ASYNC_ENTRY = 'persisted_state_hook:async-definition'
@@ -20,23 +14,6 @@ const syncDefinition = definePersistedState('sync-definition', syncStorage)
 const asyncDefinition = definePersistedState('async-definition', asyncStorage)
 
 const readAsyncEntry = async (): Promise<string | undefined> => (await asyncStorage.get(ASYNC_ENTRY))[ASYNC_ENTRY]
-
-const LOOP_GUARD = 50
-
-// A render loop would repeat for as long as the test waits; the guard turns it into a failure.
-const countRenders = (): { render: () => void; count: () => number } => {
-  let renders = 0
-
-  return {
-    render: () => {
-      renders += 1
-      if (renders > LOOP_GUARD) throw new Error('render loop')
-    },
-    count: () => renders,
-  }
-}
-
-const settle = (): Promise<void> => act(() => new Promise<void>(resolve => setTimeout(resolve, 50)))
 
 describe('module-level hooks', () => {
   beforeEach(async () => {
@@ -197,43 +174,6 @@ describe('clearPersistedState', () => {
 })
 
 describe('an asynchronous hook whose definition is created during render', () => {
-  const entry = 'persisted_state_hook:x'
-
-  // A storage that holds `{ a: 1 }` under key `k` and counts reads of its entry. `get` is declared `async`,
-  // so detecting the storage's kind calls nothing and every counted read is the hook's.
-  const createCountingStorage = (): { storage: AsyncStorage; reads: () => number } => {
-    let reads = 0
-    const storage: AsyncStorage = {
-      get: async () => {
-        reads += 1
-
-        return { [entry]: JSON.stringify({ k: { a: 1 } }) }
-      },
-      set: async () => undefined,
-      remove: async () => undefined,
-      onChanged: { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false },
-    }
-
-    return { storage, reads: () => reads }
-  }
-
-  test('createAsyncPersistedState called in the component body loads once and settles', async () => {
-    const { storage, reads } = createCountingStorage()
-    const renders = countRenders()
-    const { result } = renderHook(() => {
-      renders.render()
-      const [useBodyState] = createAsyncPersistedState('x', storage)
-
-      return useBodyState('k', { a: 0 })
-    })
-
-    await waitFor(() => expect(result.current[0]).toEqual({ a: 1 }))
-    await settle()
-
-    expect(renders.count()).toBe(2)
-    expect(reads()).toBe(1)
-  })
-
   test('definePersistedState called in the component body loads once and settles', async () => {
     const { storage, reads } = createCountingStorage()
     const renders = countRenders()
@@ -248,58 +188,6 @@ describe('an asynchronous hook whose definition is created during render', () =>
 
     expect(renders.count()).toBe(2)
     expect(reads()).toBe(1)
-  })
-})
-
-describe('a deprecated factory called with a storage built during render', () => {
-  const entry = 'persisted_state_hook:x'
-  const noListeners = { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false }
-
-  // A new object on every call, which holds `{ k: 5 }`. `get` is declared `async` in the asynchronous one.
-  const buildSyncStorage = (): Storage => ({
-    get: () => ({ [entry]: JSON.stringify({ k: 5 }) }),
-    set: () => undefined,
-    remove: () => undefined,
-    onChanged: noListeners,
-  })
-  const buildAsyncStorage = (): AsyncStorage => ({
-    get: async () => ({ [entry]: JSON.stringify({ k: 5 }) }),
-    set: async () => undefined,
-    remove: async () => undefined,
-    onChanged: noListeners,
-  })
-
-  test.each([
-    {
-      label: 'createPersistedState',
-      useBodyState: (): number => {
-        const [useState] = createPersistedState('x', buildSyncStorage())
-
-        return useState('k', 0)[0]
-      },
-    },
-    {
-      label: 'createAsyncPersistedState',
-      useBodyState: (): number => {
-        const [useState] = createAsyncPersistedState('x', buildAsyncStorage())
-
-        return useState('k', 0)[0]
-      },
-    },
-  ])('$label settles after a rerender and shows the stored value', async ({ useBodyState }) => {
-    const renders = countRenders()
-    const { result, rerender } = renderHook(() => {
-      renders.render()
-
-      return useBodyState()
-    })
-
-    rerender()
-
-    await waitFor(() => expect(result.current).toBe(5))
-    await settle()
-
-    expect(renders.count()).toBeLessThan(LOOP_GUARD)
   })
 })
 
@@ -521,54 +409,5 @@ describe('a hook switched to a definition of another storage', () => {
     await act(async () => hook?.unmount())
 
     expect([first.listeners.size, second.listeners.size]).toEqual([0, 0])
-  })
-})
-
-describe('createPersistedState given an asynchronous storage', () => {
-  test('makes its hook throw a TypeError naming createAsyncPersistedState at the first read, and writes nothing', () => {
-    const set = jest.spyOn(asyncStorage, 'set')
-    const remove = jest.spyOn(asyncStorage, 'remove')
-    const get = jest.spyOn(asyncStorage, 'get')
-    const [useRejectedState] = createPersistedState('rejected', asyncStorage as never)
-
-    // The named factory does not detect, so creating it reads nothing.
-    expect(get).not.toHaveBeenCalled()
-    expect(() => renderHook(() => useRejectedState('count', 0))).toThrow(
-      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('createAsyncPersistedState') }),
-    )
-    expect(set).not.toHaveBeenCalled()
-    expect(remove).not.toHaveBeenCalled()
-  })
-
-  test('claims a rejection of the promise its storage returned', () => {
-    const rejection = Promise.reject(new Error('backend unavailable'))
-    const then = jest.spyOn(rejection, 'then')
-    const rejectingStorage = {
-      get: () => rejection,
-      set: () => undefined,
-      remove: () => undefined,
-      onChanged: { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false },
-    }
-    const [useRejectingState] = createPersistedState('rejecting', rejectingStorage as never)
-
-    expect(() => renderHook(() => useRejectingState('count', 0))).toThrow(TypeError)
-    expect(then).toHaveBeenCalledWith(undefined, expect.any(Function))
-  })
-
-  test('makes clear throw a TypeError and claims a rejection of the promise remove returned', () => {
-    const rejection = Promise.reject(new Error('backend unavailable'))
-    const then = jest.spyOn(rejection, 'then')
-    const removingStorage = {
-      get: () => ({}),
-      set: () => undefined,
-      remove: () => rejection,
-      onChanged: { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false },
-    }
-    const [, clear] = createPersistedState('removing', removingStorage as never)
-
-    expect(clear).toThrow(
-      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('createAsyncPersistedState') }),
-    )
-    expect(then).toHaveBeenCalledWith(undefined, expect.any(Function))
   })
 })

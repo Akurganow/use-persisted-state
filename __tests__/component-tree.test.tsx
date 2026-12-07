@@ -1,18 +1,18 @@
 import React, { Profiler, memo, useEffect, useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 
-import createPersistedState from '../src'
+import { definePersistedState, usePersistedState } from '../src'
 import storage from '../src/storages/local-storage'
 import type { UsePersistedState } from '../src/@types/hook'
 import { STRICT_MODES, renderWithHeldBackKeyChange } from './helpers/render-harness'
 
 const entryKey = 'persisted_state_hook:component-tree'
-const [usePersistedState] = createPersistedState('component-tree', storage)
+const definition = definePersistedState('component-tree', storage)
 
 type CountSetter = UsePersistedState<number>[1]
 
 const Reader = ({ itemKey }: { itemKey: string }) => {
-  const [count] = usePersistedState(itemKey, 0)
+  const [count] = usePersistedState(definition, itemKey, 0)
 
   return <span data-testid="reader">{count}</span>
 }
@@ -33,7 +33,7 @@ const MemoizedWriteButton = memo(({ onWrite }: { onWrite: CountSetter }) => (
   </Profiler>
 ))
 const MemoParent = () => {
-  const [count, setCount] = usePersistedState('memo', 0)
+  const [count, setCount] = usePersistedState(definition, 'memo', 0)
   const [unrelated, setUnrelated] = useState(0)
 
   return (
@@ -47,7 +47,7 @@ const MemoParent = () => {
   )
 }
 const IncrementButton = ({ itemKey }: { itemKey: string }) => {
-  const [, setCount] = usePersistedState(itemKey, 0)
+  const [, setCount] = usePersistedState(definition, itemKey, 0)
 
   return (
     <button type="button" data-testid="writer" onClick={() => setCount(previous => previous + 1)}>
@@ -56,7 +56,7 @@ const IncrementButton = ({ itemKey }: { itemKey: string }) => {
   )
 }
 const ValueConsumer = ({ itemKey }: { itemKey: string }) => {
-  const [value] = usePersistedState(itemKey, 'initial')
+  const [value] = usePersistedState(definition, itemKey, 'initial')
 
   return <span data-testid="value">{value}</span>
 }
@@ -73,7 +73,7 @@ const TickParent = () => {
   )
 }
 const KeyedButton = ({ itemKey }: { itemKey: string }) => {
-  const [count, setCount] = usePersistedState(itemKey, 0)
+  const [count, setCount] = usePersistedState(definition, itemKey, 0)
 
   return (
     <button type="button" data-testid="value" onClick={() => setCount(previous => previous + 1)}>
@@ -258,7 +258,7 @@ describe('a key change in a render React discards', () => {
 })
 
 const MountEffectWriter = ({ itemKey, value }: { itemKey: string; value: number }) => {
-  const [, setCount] = usePersistedState(itemKey, 0)
+  const [, setCount] = usePersistedState(definition, itemKey, 0)
 
   useEffect(() => {
     setCount(value)
@@ -292,7 +292,7 @@ const SettingsRecorder = ({
   initialValue: unknown
   onSettingsSeen: (settings: unknown) => void
 }) => {
-  const [settings] = usePersistedState('settings', initialValue)
+  const [settings] = usePersistedState(definition, 'settings', initialValue)
 
   useEffect(() => {
     onSettingsSeen(settings)
@@ -301,7 +301,7 @@ const SettingsRecorder = ({
   return null
 }
 const ThemeConsumer = ({ onSettingsSeen }: { onSettingsSeen: (settings: { theme: string }) => void }) => {
-  const [settings] = usePersistedState('settings', { theme: 'light' })
+  const [settings] = usePersistedState(definition, 'settings', { theme: 'light' })
 
   useEffect(() => {
     onSettingsSeen(settings)

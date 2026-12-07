@@ -1,13 +1,14 @@
-import { createAsyncPersistedState } from '../src'
+import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../src'
 import { local as storage } from '../src/storages/browser-storage'
 import React, { Suspense, startTransition, useEffect, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncStorage, StorageChange, StorageChangeListener } from '../src/@types/storage'
-import type { UsePersistedState } from '../src/@types/hook'
+import type { AsyncPersistedStateDefinition, UsePersistedState } from '../src/@types/hook'
 import {
   STRICT_MODES,
   Suspender,
+  type SuspenseGate,
   createSuspenseGate,
   flushPendingWork,
   renderWithHeldBackKeyChange,
@@ -76,6 +77,9 @@ function createFakeAsyncStorage(
   }
   const toKeyList = (keys: string | string[]): string[] => (Array.isArray(keys) ? keys : [keys])
   const get = jest.fn(async (keys: string | string[]) => {
+    // The empty key is only the kind probe of isAsyncStorage, so it must not count as a read or take a deferred slot.
+    if (keys === '') return {}
+
     const result: { [key: string]: string } = {}
 
     for (const key of toKeyList(keys)) {
@@ -207,7 +211,7 @@ function createFakeAsyncStorage(
 }
 
 /**
- * A factory on a fresh fake, seeded with `item` when given; a fresh fake lets every case share one name.
+ * A definition on a fresh fake, seeded with `item` when given; a fresh fake lets every case share one name.
  * The options are passed to `createFakeAsyncStorage`.
  */
 function setupAsync(
@@ -216,9 +220,11 @@ function setupAsync(
 ) {
   const entryKey = 'persisted_state_hook:fixture'
   const fake = createFakeAsyncStorage(item ? { [entryKey]: JSON.stringify(item) } : {}, deferredReads, ownChanges)
-  const [usePersistedState, clear] = createAsyncPersistedState('fixture', fake.asyncStorage)
+  const definition = definePersistedState('fixture', fake.asyncStorage)
 
-  return { ...fake, entryKey, usePersistedState, clear, readEntry: (): unknown => JSON.parse(fake.stored[entryKey]) }
+  fake.get.mockClear()
+
+  return { ...fake, entryKey, definition, readEntry: (): unknown => JSON.parse(fake.stored[entryKey]) }
 }
 
 /** Rerenders a keyed hook with `itemKey`, then flushes the work that starts, such as the load of that key. */
@@ -228,17 +234,17 @@ async function visit(hook: { rerender: (props: { itemKey: string }) => void }, i
 }
 
 describe('hook defined correctly', () => {
-  const [usePersistedState, clear] = createAsyncPersistedState('test', storage)
+  const definition = definePersistedState('test', storage)
 
   // Awaited, or the removal settles inside the next test and fires a change
   // event at whatever listener that test has registered by then.
   beforeEach(async () => {
-    await clear()
+    await clearPersistedState(definition)
     localStorage.clear()
   })
 
   test('localstorage called correctly', async () => {
-    const { result } = renderHook(() => usePersistedState('foo', 'bar'))
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'foo', 'bar'))
     const expected = JSON.stringify({ foo: 'baz' })
 
     act(() => {
@@ -253,7 +259,7 @@ describe('hook defined correctly', () => {
 
 describe('reference initial values', () => {
   test('does not re-render endlessly when initialValue is an inline object and a value is already persisted', async () => {
-    const { get, usePersistedState } = setupAsync({ inlineObject: { count: 1 } })
+    const { get, definition } = setupAsync({ inlineObject: { count: 1 } })
 
     // With the defect present the load effect re-runs on every render, so the
     // run is capped by an explicit render budget instead of hanging jest.
@@ -267,7 +273,7 @@ describe('reference initial values', () => {
         throw new Error(`exceeded render budget of ${renderBudget}: infinite render loop`)
       }
 
-      return usePersistedState('inlineObject', { count: 0 })
+      return useAsyncPersistedState(definition, 'inlineObject', { count: 0 })
     })
 
     await waitFor(() => expect(result.current[0]).toEqual({ count: 1 }))
@@ -282,8 +288,8 @@ describe('a stored falsy value', () => {
     ['0', 0, 7],
     ['false', false, true],
   ])('%s is shown once the load completes', async (_label, stored, initial) => {
-    const { usePersistedState } = setupAsync({ flag: stored })
-    const { result } = renderHook(() => usePersistedState('flag', initial)[0])
+    const { definition } = setupAsync({ flag: stored })
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'flag', initial)[0])
 
     await flushPendingWork()
 
@@ -293,8 +299,8 @@ describe('a stored falsy value', () => {
 
 describe('functional updates', () => {
   test('persists every functional update queued in one batch', async () => {
-    const { readEntry, usePersistedState } = setupAsync()
-    const { result } = renderHook(() => usePersistedState('count', 0))
+    const { readEntry, definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'count', 0))
 
     await act(async () => {
       const first = result.current[1](previous => previous + 1)
@@ -314,7 +320,7 @@ describe('mount order', () => {
     const order: string[] = []
     const tracedStorage: AsyncStorage = {
       ...asyncStorage,
-      get: keys => {
+      get: async keys => {
         order.push('read')
 
         return asyncStorage.get(keys)
@@ -327,10 +333,10 @@ describe('mount order', () => {
         },
       },
     }
-    const [useTracedPersistedState] = createAsyncPersistedState('order', tracedStorage)
+    const definition = definePersistedState('order', tracedStorage)
 
     await act(async () => {
-      renderHook(() => useTracedPersistedState('foo', 'initial'))
+      renderHook(() => useAsyncPersistedState(definition, 'foo', 'initial'))
     })
 
     // Reading first leaves the interval between the read and the subscription:
@@ -340,30 +346,40 @@ describe('mount order', () => {
   })
 })
 
+/** Reads `itemKey` and, for `second`, suspends on the gate until it settles. */
+const KeyedState = ({
+  definition,
+  gate,
+  itemKey,
+  initialValue,
+}: {
+  definition: AsyncPersistedStateDefinition
+  gate: SuspenseGate
+  itemKey: string
+  initialValue: string
+}) => {
+  const [value] = useAsyncPersistedState(definition, itemKey, initialValue)
+
+  if (itemKey === 'second' && !gate.isSettled) throw gate.promise
+
+  return <div role="status">{`${itemKey}:${value}`}</div>
+}
+
 describe('changing key', () => {
   test('keeps the committed key initial value while a new key render is suspended', async () => {
-    const { asyncStorage, entryKey, releaseReads, usePersistedState } = setupAsync(
+    const { asyncStorage, entryKey, releaseReads, definition } = setupAsync(
       { unrelated: 'persisted' },
       { deferredReads: 1 },
     )
-    let isSecondRenderPending = true
     let releaseSecondRender: DeferredResolve = () => undefined
-    const secondRenderPending = new Promise<void>(resolve => {
-      releaseSecondRender = () => {
-        isSecondRenderPending = false
-        resolve()
-      }
-    })
-    const KeyedState = ({ itemKey, initialValue }: { itemKey: string; initialValue: string }) => {
-      const [value] = usePersistedState(itemKey, initialValue)
-
-      if (itemKey === 'second' && isSecondRenderPending) throw secondRenderPending
-
-      return <div role="status">{`${itemKey}:${value}`}</div>
-    }
+    const secondRenderGate = createSuspenseGate(
+      new Promise<void>(resolve => {
+        releaseSecondRender = resolve
+      }),
+    )
     const { rerender } = render(
       <Suspense fallback="loading">
-        <KeyedState itemKey="first" initialValue="initial-first" />
+        <KeyedState definition={definition} gate={secondRenderGate} itemKey="first" initialValue="initial-first" />
       </Suspense>,
     )
 
@@ -373,7 +389,12 @@ describe('changing key', () => {
       startTransition(() => {
         rerender(
           <Suspense fallback="loading">
-            <KeyedState itemKey="second" initialValue="initial-second" />
+            <KeyedState
+              definition={definition}
+              gate={secondRenderGate}
+              itemKey="second"
+              initialValue="initial-second"
+            />
           </Suspense>,
         )
       })
@@ -401,15 +422,15 @@ describe('changing key', () => {
   })
 
   test('ignores a load left in flight by the previous key', async () => {
-    const { get, releaseReads, usePersistedState } = setupAsync(
+    const { get, releaseReads, definition } = setupAsync(
       { first: 'value-first', second: 'value-second' },
       { deferredReads: 2 },
     )
-    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState(itemKey, 'initial'), {
+    const { result, rerender } = renderHook(({ itemKey }) => useAsyncPersistedState(definition, itemKey, 'initial'), {
       initialProps: { itemKey: 'first' },
     })
 
-    // A load reads behind the factory's queued writes, so its `get` starts a microtask after the effect.
+    // A load reads behind the definition's queued writes, so its `get` starts a microtask after the effect.
     await flushPendingWork()
 
     await visit({ rerender }, 'second')
@@ -426,10 +447,13 @@ describe('changing key', () => {
   })
 
   test('uses the new key initial value when no value is persisted', async () => {
-    const { usePersistedState } = setupAsync({ first: 'persisted-first' })
-    const { result, rerender } = renderHook(({ itemKey, initialValue }) => usePersistedState(itemKey, initialValue), {
-      initialProps: { itemKey: 'first', initialValue: 'initial-first' },
-    })
+    const { definition } = setupAsync({ first: 'persisted-first' })
+    const { result, rerender } = renderHook(
+      ({ itemKey, initialValue }) => useAsyncPersistedState(definition, itemKey, initialValue),
+      {
+        initialProps: { itemKey: 'first', initialValue: 'initial-first' },
+      },
+    )
 
     await waitFor(() => expect(result.current[0]).toBe('persisted-first'))
 
@@ -441,8 +465,8 @@ describe('changing key', () => {
 
 describe('setter identity', () => {
   test('survives a write made through it', async () => {
-    const { usePersistedState } = setupAsync()
-    const { result } = renderHook(() => usePersistedState('written', 'initial'))
+    const { definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'written', 'initial'))
     const setterBeforeWrite = result.current[1]
 
     await act(async () => {
@@ -461,8 +485,8 @@ describe('setter identity', () => {
 
 describe('pending loads', () => {
   test('does not overwrite a value set before the initial load resolved', async () => {
-    const { releaseReads, usePersistedState } = setupAsync({ foo: 'persisted' }, { deferredReads: 1 })
-    const { result } = renderHook(() => usePersistedState('foo', 'initial'))
+    const { releaseReads, definition } = setupAsync({ foo: 'persisted' }, { deferredReads: 1 })
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'foo', 'initial'))
 
     await act(async () => {
       result.current[1]('set by the user')
@@ -476,8 +500,8 @@ describe('pending loads', () => {
   })
 
   test('starts an updater called before the initial load resolved from what storage holds', async () => {
-    const { releaseReads, readEntry, usePersistedState } = setupAsync({ count: 5 }, { deferredReads: 1 })
-    const { result } = renderHook(() => usePersistedState('count', 0))
+    const { releaseReads, readEntry, definition } = setupAsync({ count: 5 }, { deferredReads: 1 })
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'count', 0))
     const write = startWrite(() => result.current[1](previous => previous + 1))
 
     expect(result.current[0]).toBe(0)
@@ -511,8 +535,8 @@ describe('a backend that fails the read', () => {
         hasListener: () => false,
       },
     }
-    const [useFailingPersistedState] = createAsyncPersistedState('failing', failingStorage)
-    const { result } = renderHook(() => useFailingPersistedState('foo', 'initial'))
+    const definition = definePersistedState('failing', failingStorage)
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'foo', 'initial'))
 
     await flushPendingWork()
 
@@ -559,10 +583,10 @@ describe('concurrent writers on one factory', () => {
 
   test('should keep both keys when two hooks write at the same time', async () => {
     const memory = createMemoryStorage()
-    const [useConcurrentState] = createAsyncPersistedState('concurrent', memory.storage)
+    const definition = definePersistedState('concurrent', memory.storage)
 
-    const alpha = renderHook(() => useConcurrentState<string>('alpha', 'initial'))
-    const beta = renderHook(() => useConcurrentState<string>('beta', 'initial'))
+    const alpha = renderHook(() => useAsyncPersistedState<string>(definition, 'alpha', 'initial'))
+    const beta = renderHook(() => useAsyncPersistedState<string>(definition, 'beta', 'initial'))
 
     await act(async () => {
       // Started together on purpose: the setter reads the entry, awaits, then writes it back
@@ -579,8 +603,8 @@ describe('concurrent writers on one factory', () => {
 
 describe('storage round-trips', () => {
   test('applies the storage event emitted by its own write', async () => {
-    const { usePersistedState } = setupAsync()
-    const { result } = renderHook(() => usePersistedState<{ count: number }>('own', { count: 0 }))
+    const { definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState<{ count: number }>(definition, 'own', { count: 0 }))
     const applied = { count: 1 }
 
     await act(async () => {
@@ -594,12 +618,12 @@ describe('storage round-trips', () => {
   test.each(STRICT_MODES)(
     'keeps the identity of a loaded value whose key a write left unchanged (%s)',
     async (_, reactStrictMode) => {
-      const { usePersistedState } = setupAsync({ settings: { theme: 'dark' } })
+      const { definition } = setupAsync({ settings: { theme: 'dark' } })
       const effectRuns = jest.fn()
       const { result } = renderHook(
         () => {
-          const [settings] = usePersistedState('settings', { theme: 'light' })
-          const [count, setCount] = usePersistedState('count', 0)
+          const [settings] = useAsyncPersistedState(definition, 'settings', { theme: 'light' })
+          const [count, setCount] = useAsyncPersistedState(definition, 'count', 0)
 
           React.useEffect(() => {
             effectRuns(settings)
@@ -629,8 +653,8 @@ describe('storage round-trips', () => {
   )
 
   test('applies the stored null again after the caller sets NaN a second time', async () => {
-    const { usePersistedState } = setupAsync()
-    const { result } = renderHook(() => usePersistedState<number | null>('nan', 0))
+    const { definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState<number | null>(definition, 'nan', 0))
 
     await act(async () => {
       await result.current[1](Number.NaN)
@@ -648,8 +672,8 @@ describe('storage round-trips', () => {
   test('rewrites the entry without the key when a setter receives undefined', async () => {
     // Seeded with the target key, so a setter that never persists leaves
     // 'persisted' behind for the fresh reader instead of its initial value.
-    const { readEntry, usePersistedState } = setupAsync({ target: 'persisted', sibling: 'kept' })
-    const { result } = renderHook(() => usePersistedState<string | undefined>('target', 'initial'))
+    const { readEntry, definition } = setupAsync({ target: 'persisted', sibling: 'kept' })
+    const { result } = renderHook(() => useAsyncPersistedState<string | undefined>(definition, 'target', 'initial'))
 
     await flushPendingWork()
 
@@ -660,7 +684,9 @@ describe('storage round-trips', () => {
     expect(result.current[0]).toBeUndefined()
     expect(readEntry()).toEqual({ sibling: 'kept' })
 
-    const { result: reader } = renderHook(() => usePersistedState<string | undefined>('target', 'fresh initial'))
+    const { result: reader } = renderHook(() =>
+      useAsyncPersistedState<string | undefined>(definition, 'target', 'fresh initial'),
+    )
 
     await flushPendingWork()
 
@@ -674,12 +700,12 @@ describe('write failures', () => {
     ['an unreadable entry', '{"alpha":"one"', SyntaxError],
     ['a non-object entry', 'null', TypeError],
   ])('rejects for %s, preserves its bytes, and recovers the queue', async (_name, persistedEntry, ErrorType) => {
-    const { entryKey, set, stored, usePersistedState } = setupAsync()
+    const { entryKey, set, stored, definition } = setupAsync()
 
     stored[entryKey] = persistedEntry
 
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    const { result } = renderHook(() => usePersistedState('gamma', 'initial'))
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'gamma', 'initial'))
     let rejection: unknown
 
     await flushPendingWork()
@@ -709,8 +735,8 @@ describe('write failures', () => {
   })
 
   test('rejects, rather than throws, when an updater throws', async () => {
-    const { usePersistedState } = setupAsync({})
-    const { result } = renderHook(() => usePersistedState<number>('gamma', 0))
+    const { definition } = setupAsync({})
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'gamma', 0))
 
     await flushPendingWork()
 
@@ -725,8 +751,8 @@ describe('write failures', () => {
 
   test('rejects on serialization failure, preserves the entry, and recovers the queue', async () => {
     const persistedEntry = '{"alpha":"one"}'
-    const { entryKey, set, stored, usePersistedState } = setupAsync({ alpha: 'one' })
-    const { result } = renderHook(() => usePersistedState<object>('gamma', {}))
+    const { entryKey, set, stored, definition } = setupAsync({ alpha: 'one' })
+    const { result } = renderHook(() => useAsyncPersistedState<object>(definition, 'gamma', {}))
     const circular: { self?: unknown } = {}
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     let rejection: unknown
@@ -757,8 +783,8 @@ describe('write failures', () => {
 
   test('propagates a write-time backend get failure and recovers the queue', async () => {
     const failure = new Error('get failed')
-    const { entryKey, get, set, stored, usePersistedState } = setupAsync()
-    const { result } = renderHook(() => usePersistedState('gamma', 'initial'))
+    const { entryKey, get, set, stored, definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'gamma', 'initial'))
 
     await flushPendingWork()
     get.mockRejectedValueOnce(failure)
@@ -779,8 +805,8 @@ describe('write failures', () => {
 
   test('propagates a backend set failure and recovers the queue', async () => {
     const failure = new Error('set failed')
-    const { entryKey, set, stored, usePersistedState } = setupAsync()
-    const { result } = renderHook(() => usePersistedState('gamma', 'initial'))
+    const { entryKey, set, stored, definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'gamma', 'initial'))
 
     await flushPendingWork()
     set.mockRejectedValueOnce(failure)
@@ -802,18 +828,18 @@ describe('write failures', () => {
   test('propagates a backend remove failure and recovers the queue', async () => {
     const failure = new Error('remove failed')
     const persistedEntry = '{"gamma":"kept"}'
-    const { entryKey, remove, stored, clear: clearFailedEntry } = setupAsync({ gamma: 'kept' })
+    const { entryKey, remove, stored, definition } = setupAsync({ gamma: 'kept' })
 
     remove.mockRejectedValueOnce(failure)
 
     await act(async () => {
-      await expect(clearFailedEntry()).rejects.toBe(failure)
+      await expect(clearPersistedState(definition)).rejects.toBe(failure)
     })
 
     expect(stored[entryKey]).toBe(persistedEntry)
 
     await act(async () => {
-      await clearFailedEntry()
+      await clearPersistedState(definition)
     })
 
     expect(stored[entryKey]).toBeUndefined()
@@ -822,8 +848,8 @@ describe('write failures', () => {
 
 describe('clearing', () => {
   test('is not undone by a write already on its way to storage', async () => {
-    const { entryKey, stored, usePersistedState, clear: clearDrafts } = setupAsync()
-    const { result } = renderHook(() => usePersistedState<string>('draft', 'initial'))
+    const { entryKey, stored, definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'draft', 'initial'))
 
     await act(async () => {
       // Requested while a write is still in flight, which is what the button doing it competes
@@ -831,7 +857,7 @@ describe('clearing', () => {
       // putting back what was asked to be gone - and "clear this data" is the one request that
       // must not half happen.
       const write = result.current[1]('typed just before')
-      const cleared = clearDrafts()
+      const cleared = clearPersistedState(definition)
 
       await Promise.all([write, cleared])
     })
@@ -840,14 +866,37 @@ describe('clearing', () => {
   })
 })
 
+/** Records what a layout effect sees on each commit, so a render with a stale value shows up. */
+const LayoutRecorder = ({ itemKey, value, shown }: { itemKey: string; value: number; shown: string[] }) => {
+  useLayoutEffect(() => {
+    shown.push(`${itemKey}=${value}`)
+  }, [itemKey, value, shown])
+
+  return null
+}
+
+const ShownRecorder = ({
+  definition,
+  itemKey,
+  shown,
+}: {
+  definition: AsyncPersistedStateDefinition
+  itemKey: string
+  shown: string[]
+}) => {
+  const [value] = useAsyncPersistedState<number>(definition, itemKey, 0)
+
+  return <LayoutRecorder itemKey={itemKey} value={value} shown={shown} />
+}
+
 describe('a key change before the new key has loaded', () => {
   test.each(STRICT_MODES)(
     'shows and updates the new key from its own initial value (%s)',
     async (_, reactStrictMode) => {
       // Holds back every load: StrictMode runs the mount load twice, and the key change adds one more.
       const loads = reactStrictMode ? 3 : 2
-      const { get, releaseReads, readEntry, usePersistedState } = setupAsync({ a: 10 }, { deferredReads: loads })
-      const { result, rerender } = renderHook(({ itemKey }) => usePersistedState<number>(itemKey, 0), {
+      const { get, releaseReads, readEntry, definition } = setupAsync({ a: 10 }, { deferredReads: loads })
+      const { result, rerender } = renderHook(({ itemKey }) => useAsyncPersistedState<number>(definition, itemKey, 0), {
         initialProps: { itemKey: 'a' },
         reactStrictMode,
       })
@@ -885,9 +934,9 @@ describe('a key change before the new key has loaded', () => {
   )
 
   test('falls back to the new key initial value when its load fails', async () => {
-    const { get, usePersistedState } = setupAsync({ a: 10 })
+    const { get, definition } = setupAsync({ a: 10 })
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState<number>(itemKey, 0), {
+    const { result, rerender } = renderHook(({ itemKey }) => useAsyncPersistedState<number>(definition, itemKey, 0), {
       initialProps: { itemKey: 'a' },
     })
 
@@ -904,11 +953,11 @@ describe('a key change before the new key has loaded', () => {
 
   test('keeps a setter returned for the previous key from changing what the new key shows', async () => {
     // Unreported, so no report of the write can put the right value back afterwards and hide the defect.
-    const { readEntry, usePersistedState } = setupAsync({ a: 10, b: 20 }, { ownChanges: 'unreported' })
+    const { readEntry, definition } = setupAsync({ a: 10, b: 20 }, { ownChanges: 'unreported' })
     const rendered: number[] = []
     const { result, rerender } = renderHook(
       ({ itemKey }) => {
-        const state = usePersistedState<number>(itemKey, 0)
+        const state = useAsyncPersistedState<number>(definition, itemKey, 0)
 
         rendered.push(state[0])
 
@@ -939,26 +988,14 @@ describe('a key change before the new key has loaded', () => {
   })
 
   test('shows the new key initial value from the first render with that key', async () => {
-    const { holdReads, releaseReads, usePersistedState } = setupAsync({ a: 1, b: 2 }, { ownChanges: 'unreported' })
+    const { holdReads, releaseReads, definition } = setupAsync({ a: 1, b: 2 }, { ownChanges: 'unreported' })
     const shown: string[] = []
-    const Child = ({ itemKey, value }: { itemKey: string; value: number }) => {
-      useLayoutEffect(() => {
-        shown.push(`${itemKey}=${value}`)
-      }, [itemKey, value])
-
-      return null
-    }
-    const Parent = ({ itemKey }: { itemKey: string }) => {
-      const [value] = usePersistedState<number>(itemKey, 0)
-
-      return <Child itemKey={itemKey} value={value} />
-    }
-    const { rerender } = render(<Parent itemKey="a" />)
+    const { rerender } = render(<ShownRecorder definition={definition} shown={shown} itemKey="a" />)
 
     await flushPendingWork()
 
     holdReads()
-    rerender(<Parent itemKey="b" />)
+    rerender(<ShownRecorder definition={definition} shown={shown} itemKey="b" />)
 
     await flushPendingWork()
 
@@ -972,6 +1009,26 @@ describe('a key change before the new key has loaded', () => {
   })
 })
 
+const SetOnMount = ({ onMount }: { onMount: (value: number) => unknown }) => {
+  // Child effects run before the parent's, so this set lands ahead of the parent's load.
+  React.useEffect(() => {
+    void onMount(42)
+  }, [onMount])
+
+  return null
+}
+
+const MountSetterParent = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
+  const [value, setValue] = useAsyncPersistedState<number>(definition, 'k', 0)
+
+  return (
+    <>
+      <div role="status">{value}</div>
+      <SetOnMount onMount={setValue} />
+    </>
+  )
+}
+
 describe('a value set in the commit that starts the load', () => {
   test.each([
     ['an adapter that reports its own writes', 'immediate', false],
@@ -979,27 +1036,9 @@ describe('a value set in the commit that starts the load', () => {
     ['an adapter that does not report its own writes', 'unreported', false],
     ['an adapter that does not report its own writes, under StrictMode', 'unreported', true],
   ] as const)('survives the load (%s)', async (_, ownChanges, reactStrictMode) => {
-    const { readEntry, usePersistedState } = setupAsync(undefined, { ownChanges })
-    const Child = ({ onMount }: { onMount: (value: number) => unknown }) => {
-      // Child effects run before the parent's, so this set lands ahead of the parent's load.
-      React.useEffect(() => {
-        void onMount(42)
-      }, [onMount])
+    const { readEntry, definition } = setupAsync(undefined, { ownChanges })
 
-      return null
-    }
-    const Parent = () => {
-      const [value, setValue] = usePersistedState<number>('k', 0)
-
-      return (
-        <>
-          <div role="status">{value}</div>
-          <Child onMount={setValue} />
-        </>
-      )
-    }
-
-    render(<Parent />, { reactStrictMode })
+    render(<MountSetterParent definition={definition} />, { reactStrictMode })
 
     await flushPendingWork()
 
@@ -1012,8 +1051,8 @@ describe('changes a backend reports after the write that caused them', () => {
   test.each(STRICT_MODES)(
     'does not roll back to an echo a newer write has superseded (%s)',
     async (_, reactStrictMode) => {
-      const { deliverChanges, readEntry, usePersistedState } = setupAsync(undefined, { ownChanges: 'queued' })
-      const { result } = renderHook(() => usePersistedState<number>('c', 0), { reactStrictMode })
+      const { deliverChanges, readEntry, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+      const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0), { reactStrictMode })
 
       await flushPendingWork()
 
@@ -1042,8 +1081,8 @@ describe('changes a backend reports after the write that caused them', () => {
   )
 
   test('does not apply a report that a write made while it was being checked has overtaken', async () => {
-    const { deliverChanges, readEntry, usePersistedState } = setupAsync(undefined, { ownChanges: 'queued' })
-    const { result } = renderHook(() => usePersistedState<number>('c', 0))
+    const { deliverChanges, readEntry, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
 
     await flushPendingWork()
 
@@ -1068,19 +1107,14 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('does not reset to a removal that its own later write has replaced', async () => {
-    const {
-      deliverChanges,
-      readEntry,
-      usePersistedState,
-      clear: clearEchoes,
-    } = setupAsync(undefined, { ownChanges: 'queued' })
-    const { result } = renderHook(() => usePersistedState<string>('c', 'initial'))
+    const { deliverChanges, readEntry, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
 
     await flushPendingWork()
 
     await act(async () => {
       await result.current[1]('before clear')
-      await clearEchoes()
+      await clearPersistedState(definition)
       await result.current[1]('after clear')
     })
 
@@ -1099,10 +1133,10 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('does not take a value from a report whose entry has since been removed', async () => {
-    const { entryKey, deliverChanges, writeExternally, remove, usePersistedState } = setupAsync(undefined, {
+    const { entryKey, deliverChanges, writeExternally, remove, definition } = setupAsync(undefined, {
       ownChanges: 'queued',
     })
-    const { result } = renderHook(() => usePersistedState<string>('c', 'initial'))
+    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
 
     await flushPendingWork()
 
@@ -1123,14 +1157,14 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('resets on a removal that storage still reflects', async () => {
-    const { deliverChanges, usePersistedState, clear: clearEchoes } = setupAsync(undefined, { ownChanges: 'queued' })
-    const { result } = renderHook(() => usePersistedState<string>('c', 'initial'))
+    const { deliverChanges, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
 
     await flushPendingWork()
 
     await act(async () => {
       await result.current[1]('set')
-      await clearEchoes()
+      await clearPersistedState(definition)
     })
 
     await act(async () => {
@@ -1142,11 +1176,11 @@ describe('changes a backend reports after the write that caused them', () => {
 
   test('keeps a checked report over the older snapshot of a mount load still in flight', async () => {
     // The mount load's read is held; the check of the report below reads, and settles, first.
-    const { entryKey, get, releaseReads, writeExternally, usePersistedState } = setupAsync(undefined, {
+    const { entryKey, get, releaseReads, writeExternally, definition } = setupAsync(undefined, {
       deferredReads: 1,
       ownChanges: 'unreported',
     })
-    const { result } = renderHook(() => usePersistedState<string>('c', 'initial'))
+    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
 
     await flushPendingWork()
 
@@ -1168,10 +1202,10 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('checks a report only once its own pending write has landed', async () => {
-    const { set, deliverChanges, holdWrites, releaseWrites, readEntry, usePersistedState } = setupAsync(undefined, {
+    const { set, deliverChanges, holdWrites, releaseWrites, readEntry, definition } = setupAsync(undefined, {
       ownChanges: 'queued',
     })
-    const { result } = renderHook(() => usePersistedState<number>('c', 0))
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
 
     await flushPendingWork()
 
@@ -1215,8 +1249,8 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('keeps its value and reports the failure when checking a report cannot read', async () => {
-    const { entryKey, get, writeExternally, usePersistedState } = setupAsync()
-    const { result } = renderHook(() => usePersistedState<number>('c', 0))
+    const { entryKey, get, writeExternally, definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
     const failure = new Error('storage unavailable')
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
 
@@ -1241,12 +1275,12 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('decodes its item once when two reports that leave it unchanged are checked together', async () => {
-    const { entryKey, get, holdReads, releaseReads, writeExternally, usePersistedState } = setupAsync(undefined, {
+    const { entryKey, get, holdReads, releaseReads, writeExternally, definition } = setupAsync(undefined, {
       ownChanges: 'unreported',
     })
     const effectRuns = jest.fn()
     const { result } = renderHook(() => {
-      const state = usePersistedState<{ n: number }>('c', { n: 0 })
+      const state = useAsyncPersistedState<{ n: number }>(definition, 'c', { n: 0 })
 
       React.useEffect(() => {
         effectRuns(state[0])
@@ -1293,10 +1327,10 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('does not apply a report when the entry it reads back cannot be parsed', async () => {
-    const { entryKey, deliverChanges, writeExternally, usePersistedState } = setupAsync(undefined, {
+    const { entryKey, deliverChanges, writeExternally, definition } = setupAsync(undefined, {
       ownChanges: 'queued',
     })
-    const { result } = renderHook(() => usePersistedState<number>('c', 0))
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
 
     await flushPendingWork()
@@ -1320,8 +1354,8 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('applies the report of its latest write, as the backend stored it', async () => {
-    const { deliverChanges, usePersistedState } = setupAsync(undefined, { ownChanges: 'queued' })
-    const { result } = renderHook(() => usePersistedState<number | null>('c', 0))
+    const { deliverChanges, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<number | null>(definition, 'c', 0))
 
     await flushPendingWork()
 
@@ -1340,10 +1374,10 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('takes another tab write that lands after its own', async () => {
-    const { entryKey, deliverChanges, writeExternally, readEntry, usePersistedState } = setupAsync(undefined, {
+    const { entryKey, deliverChanges, writeExternally, readEntry, definition } = setupAsync(undefined, {
       ownChanges: 'queued',
     })
-    const { result } = renderHook(() => usePersistedState<number>('c', 0))
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
 
     await flushPendingWork()
 
@@ -1370,10 +1404,10 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('keeps its own write over another tab write that its write replaced', async () => {
-    const { entryKey, deliverChanges, writeExternally, readEntry, usePersistedState } = setupAsync(undefined, {
+    const { entryKey, deliverChanges, writeExternally, readEntry, definition } = setupAsync(undefined, {
       ownChanges: 'queued',
     })
-    const { result } = renderHook(() => usePersistedState<number>('c', 0))
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
 
     await flushPendingWork()
 
@@ -1402,8 +1436,8 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('takes another tab write equal to an earlier value of its own on an adapter that does not report its writes', async () => {
-    const { entryKey, writeExternally, usePersistedState } = setupAsync(undefined, { ownChanges: 'unreported' })
-    const { result } = renderHook(() => usePersistedState<boolean>('on', false))
+    const { entryKey, writeExternally, definition } = setupAsync(undefined, { ownChanges: 'unreported' })
+    const { result } = renderHook(() => useAsyncPersistedState<boolean>(definition, 'on', false))
 
     await flushPendingWork()
 
@@ -1420,17 +1454,18 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 })
 
+const ShownEntry = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
+  const [value] = useAsyncPersistedState(definition, 'k', 'initial')
+
+  return <div role="status">{value}</div>
+}
+
 describe('a hook hidden by Activity', () => {
   test('reads the entry again when it is shown, having missed changes while hidden', async () => {
-    const { entryKey, listenerCount, writeExternally, usePersistedState } = setupAsync({ k: 'before' })
-    const Shown = () => {
-      const [value] = usePersistedState('k', 'initial')
-
-      return <div role="status">{value}</div>
-    }
+    const { entryKey, listenerCount, writeExternally, definition } = setupAsync({ k: 'before' })
     const tree = (mode: 'visible' | 'hidden') => (
       <React.Activity mode={mode}>
-        <Shown />
+        <ShownEntry definition={definition} />
       </React.Activity>
     )
     const { rerender } = render(tree('visible'))
@@ -1458,18 +1493,13 @@ describe('a hook hidden by Activity', () => {
 
 describe('a hook shown again while its earlier load is still in flight', () => {
   test('ignores the earlier load in favour of the one started when it was shown', async () => {
-    const { entryKey, get, releaseReads, writeExternally, usePersistedState } = setupAsync(
+    const { entryKey, get, releaseReads, writeExternally, definition } = setupAsync(
       { k: 'before' },
       { deferredReads: 2 },
     )
-    const Shown = () => {
-      const [value] = usePersistedState('k', 'initial')
-
-      return <div role="status">{value}</div>
-    }
     const tree = (mode: 'visible' | 'hidden') => (
       <React.Activity mode={mode}>
-        <Shown />
+        <ShownEntry definition={definition} />
       </React.Activity>
     )
     const { rerender } = render(tree('visible'))
@@ -1501,11 +1531,14 @@ describe('subscription lifecycle', () => {
   test.each(STRICT_MODES)(
     'holds one listener per hook and removes it on key change and unmount (%s)',
     async (_, reactStrictMode) => {
-      const { entryKey, listenerCount, writeExternally, usePersistedState } = setupAsync()
-      const { result, rerender, unmount } = renderHook(({ itemKey }) => usePersistedState<string>(itemKey, 'initial'), {
-        initialProps: { itemKey: 'first' },
-        reactStrictMode,
-      })
+      const { entryKey, listenerCount, writeExternally, definition } = setupAsync()
+      const { result, rerender, unmount } = renderHook(
+        ({ itemKey }) => useAsyncPersistedState<string>(definition, itemKey, 'initial'),
+        {
+          initialProps: { itemKey: 'first' },
+          reactStrictMode,
+        },
+      )
 
       await flushPendingWork()
 
@@ -1532,14 +1565,11 @@ describe('subscription lifecycle', () => {
 describe('a write while a key change is held back', () => {
   test('is shown, with the setter and the subscription kept', async () => {
     // Unreported, so only the write itself can change what is shown.
-    const { asyncStorage, readEntry, usePersistedState } = setupAsync(
-      { alpha: 5, beta: 50 },
-      { ownChanges: 'unreported' },
-    )
+    const { asyncStorage, readEntry, definition } = setupAsync({ alpha: 5, beta: 50 }, { ownChanges: 'unreported' })
     const addListener = jest.spyOn(asyncStorage.onChanged, 'addListener')
     let committedSetter: UsePersistedState<number>[1] = async () => undefined
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
-      const [count, setCount] = usePersistedState<number>(itemKey, 0)
+      const [count, setCount] = useAsyncPersistedState<number>(definition, itemKey, 0)
 
       if (itemKey === 'alpha') committedSetter = setCount
 
@@ -1569,13 +1599,13 @@ describe('a write while a key change is held back', () => {
 
 describe('a setter that escaped a render React discarded', () => {
   test('starts each updater from what storage holds, though an earlier updater of its own has landed', async () => {
-    const { entryKey, writeExternally, readEntry, usePersistedState } = setupAsync(
+    const { entryKey, writeExternally, readEntry, definition } = setupAsync(
       { alpha: 5, beta: 50 },
       { ownChanges: 'unreported' },
     )
     let escapedSetter: UsePersistedState<number>[1] | undefined
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
-      const [count, setCount] = usePersistedState<number>(itemKey, 0)
+      const [count, setCount] = useAsyncPersistedState<number>(definition, itemKey, 0)
 
       if (itemKey === 'beta') escapedSetter = setCount
 
@@ -1604,48 +1634,79 @@ describe('a setter that escaped a render React discarded', () => {
   })
 })
 
+type TransitionValue = { n: number }
+
+type TransitionControls = {
+  setItemKey: (itemKey: string) => void
+  setIsSuspended: (isSuspended: boolean) => void
+  setValue: UsePersistedState<TransitionValue>[1]
+  shownValue: TransitionValue | undefined
+}
+
+const CountedSuspender = ({ gate, onRender }: { gate: SuspenseGate; onRender: () => void }) => {
+  onRender()
+
+  return <Suspender gate={gate} />
+}
+
+/** Hands its setters and its shown value to `controls` on every render, so the test can drive it from outside. */
+const TransitionHolder = ({
+  definition,
+  controls,
+  gate,
+  onSuspenderRender,
+}: {
+  definition: AsyncPersistedStateDefinition
+  controls: TransitionControls
+  gate: SuspenseGate
+  onSuspenderRender: () => void
+}) => {
+  const [itemKey, setKey] = useState('a')
+  const [isSuspended, setSuspended] = useState(false)
+  const [value, setPersisted] = useAsyncPersistedState<TransitionValue>(definition, itemKey, { n: 0 })
+
+  controls.setItemKey = setKey
+  controls.setIsSuspended = setSuspended
+  controls.setValue = setPersisted
+  controls.shownValue = value
+
+  return (
+    <>
+      <span data-testid="value">{JSON.stringify(value)}</span>
+      <Suspense fallback={null}>
+        {isSuspended && <CountedSuspender gate={gate} onRender={onSuspenderRender} />}
+      </Suspense>
+    </>
+  )
+}
+
 /** React drops a render-phase update while a lower-priority transition update is still pending. */
 describe('a key change made while a transition update is still pending', () => {
   test('reads the new key once and keeps the setter, the subscription and the caller value', async () => {
-    type Value = { n: number }
-
-    const { asyncStorage, get, holdReads, releaseReads, usePersistedState } = setupAsync(
+    const { asyncStorage, get, holdReads, releaseReads, definition } = setupAsync(
       { a: { n: 1 }, b: { n: 3 } },
       { ownChanges: 'unreported' },
     )
     const addListener = jest.spyOn(asyncStorage.onChanged, 'addListener')
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
     let suspendedRenders = 0
-    const CountedSuspender = () => {
-      suspendedRenders += 1
-
-      return <Suspender gate={gate} />
-    }
-    const controls = {
+    const controls: TransitionControls = {
       setItemKey: (_: string): void => undefined,
       setIsSuspended: (_: boolean): void => undefined,
-      setValue: (async () => undefined) as UsePersistedState<Value>[1],
-      shownValue: undefined as Value | undefined,
-    }
-    const Holder = () => {
-      const [itemKey, setKey] = useState('a')
-      const [isSuspended, setSuspended] = useState(false)
-      const [value, setPersisted] = usePersistedState<Value>(itemKey, { n: 0 })
-
-      controls.setItemKey = setKey
-      controls.setIsSuspended = setSuspended
-      controls.setValue = setPersisted
-      controls.shownValue = value
-
-      return (
-        <>
-          <span data-testid="value">{JSON.stringify(value)}</span>
-          <Suspense fallback={null}>{isSuspended && <CountedSuspender />}</Suspense>
-        </>
-      )
+      setValue: (async () => undefined) as UsePersistedState<TransitionValue>[1],
+      shownValue: undefined,
     }
 
-    render(<Holder />)
+    render(
+      <TransitionHolder
+        definition={definition}
+        controls={controls}
+        gate={gate}
+        onSuspenderRender={() => {
+          suspendedRenders += 1
+        }}
+      />,
+    )
 
     await flushPendingWork()
 
@@ -1694,36 +1755,79 @@ describe('a key change made while a transition update is still pending', () => {
   })
 })
 
+const LayoutCaller = ({
+  itemKey,
+  setCount,
+  call,
+}: {
+  itemKey: string
+  setCount: UsePersistedState<number>[1]
+  call: (setCount: UsePersistedState<number>[1]) => void
+}) => {
+  useLayoutEffect(() => {
+    if (itemKey === 'b') call(setCount)
+  }, [itemKey, setCount, call])
+
+  return null
+}
+
+const LayoutCallHolder = ({
+  definition,
+  itemKey,
+  call,
+}: {
+  definition: AsyncPersistedStateDefinition
+  itemKey: string
+  call: (setCount: UsePersistedState<number>[1]) => void
+}) => {
+  const [count, setCount] = useAsyncPersistedState(definition, itemKey, 0)
+
+  return (
+    <>
+      <span data-testid="value">{`${itemKey}:${count}`}</span>
+      <LayoutCaller itemKey={itemKey} setCount={setCount} call={call} />
+    </>
+  )
+}
+
+const LayoutWriter = ({
+  itemKey,
+  setCount,
+  writes,
+}: {
+  itemKey: string
+  setCount: UsePersistedState<number>[1]
+  writes: Promise<void>[]
+}) => {
+  useLayoutEffect(() => {
+    if (itemKey === 'b') writes.push(Promise.resolve(setCount(previous => previous + 1)))
+  }, [itemKey, setCount, writes])
+
+  return null
+}
+
+const KeptSetterHolder = ({
+  definition,
+  itemKey,
+  writes,
+}: {
+  definition: AsyncPersistedStateDefinition
+  itemKey: string
+  writes: Promise<void>[]
+}) => {
+  const [, setCount] = useAsyncPersistedState(definition, itemKey, 0)
+  const [keptSetCount] = useState(() => setCount)
+
+  return <LayoutWriter itemKey={itemKey} setCount={keptSetCount} writes={writes} />
+}
+
 describe('a setter called from a layout effect in the commit that changes the key', () => {
-  const renderLayoutCall = (call: (setCount: UsePersistedState<number>[1]) => void) => {
-    const fixture = setupAsync({ a: 1, b: 10 }, { ownChanges: 'unreported' })
-    const { usePersistedState } = fixture
-    const Child = ({ itemKey, setCount }: { itemKey: string; setCount: UsePersistedState<number>[1] }) => {
-      useLayoutEffect(() => {
-        if (itemKey === 'b') call(setCount)
-      }, [itemKey, setCount])
-
-      return null
-    }
-    const Holder = ({ itemKey }: { itemKey: string }) => {
-      const [count, setCount] = usePersistedState(itemKey, 0)
-
-      return (
-        <>
-          <span data-testid="value">{`${itemKey}:${count}`}</span>
-          <Child itemKey={itemKey} setCount={setCount} />
-        </>
-      )
-    }
-
-    return { ...fixture, Holder }
-  }
-
   test('starts an updater for the new key from storage, shown once its write runs', async () => {
-    const { holdReads, releaseReads, readEntry, Holder } = renderLayoutCall(setCount => {
+    const { holdReads, releaseReads, readEntry, definition } = setupAsync({ a: 1, b: 10 }, { ownChanges: 'unreported' })
+    const call = (setCount: UsePersistedState<number>[1]): void => {
       void setCount(previous => previous + 1)
-    })
-    const { rerender } = render(<Holder itemKey="a" />)
+    }
+    const { rerender } = render(<LayoutCallHolder definition={definition} itemKey="a" call={call} />)
 
     await flushPendingWork()
 
@@ -1732,7 +1836,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
     holdReads()
 
     act(() => {
-      rerender(<Holder itemKey="b" />)
+      rerender(<LayoutCallHolder definition={definition} itemKey="b" call={call} />)
     })
 
     expect(screen.getByTestId('value')).toHaveTextContent('b:0')
@@ -1748,32 +1852,16 @@ describe('a setter called from a layout effect in the commit that changes the ke
   })
 
   test('starts an updater from storage for a setter kept for the key being left', async () => {
-    const { entryKey, stored, readEntry, usePersistedState } = setupAsync(
-      { a: 10, b: 20 },
-      { ownChanges: 'unreported' },
-    )
+    const { entryKey, stored, readEntry, definition } = setupAsync({ a: 10, b: 20 }, { ownChanges: 'unreported' })
     const writes: Promise<void>[] = []
-    const Child = ({ itemKey, setCount }: { itemKey: string; setCount: UsePersistedState<number>[1] }) => {
-      useLayoutEffect(() => {
-        if (itemKey === 'b') writes.push(Promise.resolve(setCount(previous => previous + 1)))
-      }, [itemKey, setCount])
-
-      return null
-    }
-    const Holder = ({ itemKey }: { itemKey: string }) => {
-      const [, setCount] = usePersistedState(itemKey, 0)
-      const [keptSetCount] = useState(() => setCount)
-
-      return <Child itemKey={itemKey} setCount={keptSetCount} />
-    }
-    const { rerender } = render(<Holder itemKey="a" />)
+    const { rerender } = render(<KeptSetterHolder definition={definition} itemKey="a" writes={writes} />)
 
     await flushPendingWork()
 
     stored[entryKey] = JSON.stringify({ a: 30, b: 20 })
 
     act(() => {
-      rerender(<Holder itemKey="b" />)
+      rerender(<KeptSetterHolder definition={definition} itemKey="b" writes={writes} />)
     })
     await act(async () => {
       await Promise.all(writes)
@@ -1787,9 +1875,12 @@ describe('a setter called from a layout effect in the commit that changes the ke
 describe('a setter kept while the key changes and changes back', () => {
   const mountRoundTripHook = (item?: object, initialValue = 0) => {
     const fixture = setupAsync(item, { ownChanges: 'unreported' })
-    const hook = renderHook(({ itemKey }) => fixture.usePersistedState<number>(itemKey, initialValue), {
-      initialProps: { itemKey: 'a' },
-    })
+    const hook = renderHook(
+      ({ itemKey }) => useAsyncPersistedState<number>(fixture.definition, itemKey, initialValue),
+      {
+        initialProps: { itemKey: 'a' },
+      },
+    )
 
     return { ...fixture, hook }
   }
@@ -1917,19 +2008,22 @@ describe('a setter kept while the key changes and changes back', () => {
   })
 })
 
+const ShownNumber = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
+  const [value] = useAsyncPersistedState<number>(definition, 'k', 0)
+
+  return <div role="status">{String(value)}</div>
+}
+
 describe('a report still being checked when its visit ends', () => {
   test('does not apply after <Activity> hides the hook and shows it again', async () => {
     // A check keeps the run it started in; the record's run at settle time would be the new, open one.
-    const { entryKey, heldRead, holdReads, heldReadCount, releaseAllBut, writeExternally, usePersistedState } =
-      setupAsync({ k: 1 }, { ownChanges: 'unreported' })
-    const Shown = () => {
-      const [value] = usePersistedState<number>('k', 0)
-
-      return <div role="status">{String(value)}</div>
-    }
+    const { entryKey, heldRead, holdReads, heldReadCount, releaseAllBut, writeExternally, definition } = setupAsync(
+      { k: 1 },
+      { ownChanges: 'unreported' },
+    )
     const tree = (mode: 'visible' | 'hidden') => (
       <React.Activity mode={mode}>
-        <Shown />
+        <ShownNumber definition={definition} />
       </React.Activity>
     )
     const { rerender } = render(tree('visible'))
@@ -1976,14 +2070,11 @@ describe('a report still being checked when its visit ends', () => {
 describe('a plain value set while an updater waits for storage', () => {
   test('is shown and stored, as the value set last', async () => {
     // Fails if the waiting update applies at its turn while later sets apply at once: 11 shown, 7 stored.
-    const { holdReads, releaseReads, readEntry, usePersistedState } = setupAsync(
-      { a: 10 },
-      { ownChanges: 'unreported' },
-    )
+    const { holdReads, releaseReads, readEntry, definition } = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
 
     holdReads()
 
-    const hook = renderHook(() => usePersistedState<number>('a', 0))
+    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
     await flushPendingWork()
 
@@ -2006,14 +2097,11 @@ describe('a plain value set while an updater waits for storage', () => {
 describe('an update that waits for storage, for a visit that has ended or never ran', () => {
   test('does not reach a later visit of the same key', async () => {
     // Fails if the update applies once its visit has ended: 11 shown while storage holds the 7 set after it.
-    const { holdReads, releaseReads, readEntry, usePersistedState } = setupAsync(
-      { a: 10 },
-      { ownChanges: 'unreported' },
-    )
+    const { holdReads, releaseReads, readEntry, definition } = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
 
     holdReads()
 
-    const hook = renderHook(({ itemKey }) => usePersistedState<number>(itemKey, 0), {
+    const hook = renderHook(({ itemKey }) => useAsyncPersistedState<number>(definition, itemKey, 0), {
       initialProps: { itemKey: 'a' },
     })
 
@@ -2038,21 +2126,45 @@ describe('an update that waits for storage, for a visit that has ended or never 
   })
 })
 
+/** Hands its latest setter to `held`, so the test can call it while the tree is hidden. */
+const SetterHolder = ({
+  definition,
+  held,
+}: {
+  definition: AsyncPersistedStateDefinition
+  held: { setter: UsePersistedState<number>[1] }
+}) => {
+  const [count, setCount] = useAsyncPersistedState<number>(definition, 'a', 0)
+
+  held.setter = setCount
+
+  return <span data-testid="value">{count}</span>
+}
+
+const VisitCounter = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
+  const [visits, setVisits] = useAsyncPersistedState<number>(definition, 'visits', 0)
+  const hasCounted = React.useRef(false)
+
+  useEffect(() => {
+    if (hasCounted.current) return
+
+    hasCounted.current = true
+    void setVisits(previous => previous + 1)
+  }, [setVisits])
+
+  return <span data-testid="value">{visits}</span>
+}
+
 describe('an update that waits for storage while its visit is paused or run again', () => {
   test('keeps a value whose turn came while <Activity> hid the hook as the base of a set made while hidden', async () => {
-    const { entryKey, stored, heldRead, heldReadCount, holdReads, releaseReads, readEntry, usePersistedState } =
-      setupAsync({ a: 10 }, { ownChanges: 'unreported' })
-    let setter: UsePersistedState<number>[1] = async () => undefined
-    const Holder = () => {
-      const [count, setCount] = usePersistedState<number>('a', 0)
-
-      setter = setCount
-
-      return <span data-testid="value">{count}</span>
-    }
+    const { entryKey, stored, heldRead, heldReadCount, holdReads, releaseReads, readEntry, definition } = setupAsync(
+      { a: 10 },
+      { ownChanges: 'unreported' },
+    )
+    const held: { setter: UsePersistedState<number>[1] } = { setter: async () => undefined }
     const view = (mode: 'visible' | 'hidden') => (
       <React.Activity mode={mode}>
-        <Holder />
+        <SetterHolder definition={definition} held={held} />
       </React.Activity>
     )
 
@@ -2062,7 +2174,7 @@ describe('an update that waits for storage while its visit is paused or run agai
 
     await flushPendingWork()
 
-    const write = startWrite(() => setter(previous => previous + 1))
+    const write = startWrite(() => held.setter(previous => previous + 1))
 
     await flushPendingWork()
 
@@ -2090,7 +2202,7 @@ describe('an update that waits for storage while its visit is paused or run agai
     stored[entryKey] = JSON.stringify({ a: 40 })
 
     await act(async () => {
-      await setter(previous => previous + 1)
+      await held.setter(previous => previous + 1)
     })
 
     expect(readEntry()).toEqual({ a: 12 })
@@ -2106,22 +2218,9 @@ describe('an update that waits for storage while its visit is paused or run agai
   })
 
   test('is shown when StrictMode runs the effects again after an effect gave it only in the first run', async () => {
-    const { readEntry, usePersistedState } = setupAsync({ visits: 5 }, { ownChanges: 'unreported' })
-    const Counter = () => {
-      const [visits, setVisits] = usePersistedState<number>('visits', 0)
-      const hasCounted = React.useRef(false)
+    const { readEntry, definition } = setupAsync({ visits: 5 }, { ownChanges: 'unreported' })
 
-      useEffect(() => {
-        if (hasCounted.current) return
-
-        hasCounted.current = true
-        void setVisits(previous => previous + 1)
-      }, [setVisits])
-
-      return <span data-testid="value">{visits}</span>
-    }
-
-    render(<Counter />, { reactStrictMode: true })
+    render(<VisitCounter definition={definition} />, { reactStrictMode: true })
 
     await flushPendingWork()
     await flushPendingWork()
@@ -2131,50 +2230,79 @@ describe('an update that waits for storage while its visit is paused or run agai
   })
 })
 
+const FirstLayoutSetter = ({
+  setCount,
+  order,
+  progress,
+}: {
+  setCount: UsePersistedState<number>[1]
+  order: string[]
+  progress: { hasSetFromChild: boolean }
+}) => {
+  useLayoutEffect(() => {
+    if (progress.hasSetFromChild) return
+
+    progress.hasSetFromChild = true
+    void Promise.resolve(setCount(previous => previous + 1)).then(() => {
+      order.push('write settled')
+    })
+  }, [setCount, order, progress])
+
+  return null
+}
+
+const OrderedHolder = ({
+  definition,
+  order,
+  countWrites,
+  holdReads,
+  progress,
+}: {
+  definition: AsyncPersistedStateDefinition
+  order: string[]
+  countWrites: () => number
+  holdReads: () => void
+  progress: { hasSetFromChild: boolean }
+}) => {
+  const [count, setCount] = useAsyncPersistedState<number>(definition, 'a', 0)
+
+  useEffect(() => {
+    order.push(`holder passive effect, after ${countWrites()} write`)
+    // The hook's load effect ran just before this one; its read is still behind a microtask, so it is held.
+    holdReads()
+  }, [order, countWrites, holdReads])
+
+  return (
+    <>
+      <span>{count}</span>
+      <FirstLayoutSetter setCount={setCount} order={order} progress={progress} />
+    </>
+  )
+}
+
 describe('an update whose queued write runs before its visit has run its effects', () => {
   test('resolves, stays unshown, and is shown by the load the visit starts afterwards', async () => {
     // Off `act`, which would flush passive effects before the write queue settles.
     const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     const wasActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
     const fixture = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
-    const { usePersistedState } = fixture
     const order: string[] = []
-    let hasSetFromChild = false
-    const Child = ({ setCount }: { setCount: UsePersistedState<number>[1] }) => {
-      useLayoutEffect(() => {
-        if (hasSetFromChild) return
-
-        hasSetFromChild = true
-        void Promise.resolve(setCount(previous => previous + 1)).then(() => {
-          order.push('write settled')
-        })
-      }, [setCount])
-
-      return null
-    }
-    const Holder = () => {
-      const [count, setCount] = usePersistedState<number>('a', 0)
-
-      useEffect(() => {
-        order.push(`holder passive effect, after ${fixture.set.mock.calls.length} write`)
-        // The hook's load effect ran just before this one; its read is still behind a microtask, so it is held.
-        fixture.holdReads()
-      }, [])
-
-      return (
-        <>
-          <span>{count}</span>
-          <Child setCount={setCount} />
-        </>
-      )
-    }
+    const holder = (
+      <OrderedHolder
+        definition={fixture.definition}
+        order={order}
+        countWrites={() => fixture.set.mock.calls.length}
+        holdReads={fixture.holdReads}
+        progress={{ hasSetFromChild: false }}
+      />
+    )
     const container = document.createElement('div')
     const root = createRoot(container)
 
     actEnvironment.IS_REACT_ACT_ENVIRONMENT = false
 
     try {
-      root.render(<Holder />)
+      root.render(holder)
 
       for (let tick = 0; tick < 50 && fixture.heldReadCount() === 0; tick += 1) {
         await new Promise(resolve => setTimeout(resolve, 0))
@@ -2202,8 +2330,8 @@ describe('an update whose queued write runs before its visit has run its effects
 
 describe('a function held as the value', () => {
   test('stays the shown value once a load finds nothing stored', async () => {
-    const { usePersistedState } = setupAsync(undefined, { ownChanges: 'unreported' })
-    const hook = renderHook(() => usePersistedState<unknown>('f', () => () => 7))
+    const { definition } = setupAsync(undefined, { ownChanges: 'unreported' })
+    const hook = renderHook(() => useAsyncPersistedState<unknown>(definition, 'f', () => () => 7))
 
     await flushPendingWork()
 
@@ -2214,8 +2342,8 @@ describe('a function held as the value', () => {
     ['waits for the load', 'functionWaiting'],
     ['is given to a setter kept for a key the hook has left', 'functionKept'],
   ])('is the base of an updater that %s, not called', async (_, scenario) => {
-    const { readEntry, usePersistedState } = setupAsync(undefined, { ownChanges: 'unreported' })
-    const hook = renderHook(({ itemKey }) => usePersistedState<unknown>(itemKey, () => () => 7), {
+    const { readEntry, definition } = setupAsync(undefined, { ownChanges: 'unreported' })
+    const hook = renderHook(({ itemKey }) => useAsyncPersistedState<unknown>(definition, itemKey, () => () => 7), {
       initialProps: { itemKey: 'f' },
     })
     const setter = hook.result.current[1]
@@ -2235,15 +2363,15 @@ describe('a function held as the value', () => {
 
 describe("updaters given before the load, queued around a sibling hook's sets", () => {
   test('each start from what storage holds at their turn, so the sets apply in call order', async () => {
-    const { heldRead, holdReads, releaseReads, readEntry, usePersistedState } = setupAsync(
+    const { heldRead, holdReads, releaseReads, readEntry, definition } = setupAsync(
       { a: 10 },
       { ownChanges: 'unreported' },
     )
 
     holdReads()
 
-    const hook = renderHook(() => usePersistedState<number>('a', 0))
-    const sibling = renderHook(() => usePersistedState<number>('a', 0))
+    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const sibling = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
     await flushPendingWork()
 
@@ -2280,11 +2408,11 @@ describe("updaters given before the load, queued around a sibling hook's sets", 
 describe('an updater queued behind one that waits for storage', () => {
   test('starts from what storage holds, not from a value the earlier one failed to write', async () => {
     // The `1` holds the mount's load, so the record has taken nothing and both updaters wait.
-    const { releaseReads, set, readEntry, usePersistedState } = setupAsync(
+    const { releaseReads, set, readEntry, definition } = setupAsync(
       { a: 10 },
       { deferredReads: 1, ownChanges: 'unreported' },
     )
-    const hook = renderHook(() => usePersistedState<number>('a', 0))
+    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
     await flushPendingWork()
 
@@ -2318,8 +2446,8 @@ describe('an updater queued behind one that waits for storage', () => {
 describe('a waiting update whose read fails', () => {
   test('rejects, leaves the updater unrun, and lets a later plain value apply at once', async () => {
     // The `1` holds the mount's load, so the record has taken nothing and the updater waits.
-    const { get, usePersistedState } = setupAsync({ a: 10 }, { deferredReads: 1 })
-    const hook = renderHook(() => usePersistedState<number>('a', 0))
+    const { get, definition } = setupAsync({ a: 10 }, { deferredReads: 1 })
+    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
     const updater = jest.fn((previous: number) => previous + 1)
 
     await flushPendingWork()
@@ -2354,12 +2482,14 @@ describe('a report checked while an updater waits for storage', () => {
     ],
     ['gives way to the value the updater takes', (previous: number) => previous + 1, 21, undefined],
   ])('%s', async (_, updater, expected, outcome) => {
-    const { entryKey, heldReadCount, holdReads, readEntry, releaseReads, writeExternally, usePersistedState } =
-      setupAsync({ a: 10 }, { ownChanges: 'unreported' })
+    const { entryKey, heldReadCount, holdReads, readEntry, releaseReads, writeExternally, definition } = setupAsync(
+      { a: 10 },
+      { ownChanges: 'unreported' },
+    )
 
     holdReads()
 
-    const hook = renderHook(() => usePersistedState<number>('a', 0))
+    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
     await flushPendingWork()
 
@@ -2389,9 +2519,9 @@ describe('a report checked while an updater waits for storage', () => {
 
 describe('a lazy initial value', () => {
   test('runs once per key visit, not on every render', async () => {
-    const { usePersistedState } = setupAsync(undefined, { ownChanges: 'unreported' })
+    const { definition } = setupAsync(undefined, { ownChanges: 'unreported' })
     const initialValue = jest.fn(() => 0)
-    const hook = renderHook(({ itemKey }) => usePersistedState(itemKey, initialValue), {
+    const hook = renderHook(({ itemKey }) => useAsyncPersistedState(definition, itemKey, initialValue), {
       initialProps: { itemKey: 'a', tick: 0 },
     })
 
@@ -2417,10 +2547,13 @@ describe('a lazy initial value', () => {
 
 describe('a removal another writer makes', () => {
   test('resets the hook to the initial value it is given now, not the one its key started with', async () => {
-    const { entryKey, remove, usePersistedState } = setupAsync({ k: 'stored' })
-    const { result, rerender } = renderHook(({ initialValue }) => usePersistedState('k', initialValue), {
-      initialProps: { initialValue: 'first' },
-    })
+    const { entryKey, remove, definition } = setupAsync({ k: 'stored' })
+    const { result, rerender } = renderHook(
+      ({ initialValue }) => useAsyncPersistedState(definition, 'k', initialValue),
+      {
+        initialProps: { initialValue: 'first' },
+      },
+    )
 
     await flushPendingWork()
 

@@ -1,4 +1,4 @@
-import { createPersistedState } from '../src'
+import { clearPersistedState, definePersistedState, usePersistedState } from '../src'
 import storage from '../src/storages/local-storage'
 import createStorage from '../src/utils/create-web-storage'
 import React, {
@@ -14,8 +14,14 @@ import React, {
 } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { Storage as StorageAdapter, StorageChangeListener } from '../src/@types/storage'
-import type { UsePersistedState } from '../src/@types/hook'
-import { STRICT_MODES, Suspender, createSuspenseGate, renderWithHeldBackKeyChange } from './helpers/render-harness'
+import type { PersistedStateDefinition, UsePersistedState } from '../src/@types/hook'
+import {
+  STRICT_MODES,
+  type SuspenseGate,
+  Suspender,
+  createSuspenseGate,
+  renderWithHeldBackKeyChange,
+} from './helpers/render-harness'
 import { catchThrown } from './helpers/outcomes'
 
 /** A silent backend: unlike the async fake, it never fires a change event for its own writes. */
@@ -50,13 +56,13 @@ function createFakeSyncStorage(entries: { [key: string]: string } = {}) {
   return { fakeStorage, get, set, remove, stored }
 }
 
-/** A factory on a fresh silent fake, seeded with `item` when given; a fresh fake lets every case share one name. */
+/** A definition on a fresh silent fake, seeded with `item` when given; a fresh fake lets every case share one name. */
 function setupSync(item?: object) {
   const entryKey = 'persisted_state_hook:fixture'
   const fake = createFakeSyncStorage(item ? { [entryKey]: JSON.stringify(item) } : {})
-  const [usePersistedState, clear] = createPersistedState('fixture', fake.fakeStorage)
+  const definition = definePersistedState('fixture', fake.fakeStorage)
 
-  return { ...fake, entryKey, usePersistedState, clear, readEntry: (): unknown => JSON.parse(fake.stored[entryKey]) }
+  return { ...fake, entryKey, definition, readEntry: (): unknown => JSON.parse(fake.stored[entryKey]) }
 }
 
 // Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
@@ -65,14 +71,14 @@ beforeEach(() => {
 })
 
 describe('hook defined correctly', () => {
-  const [usePersistedState, clear] = createPersistedState('test', storage)
+  const definition = definePersistedState('test', storage)
 
   beforeEach(() => {
-    clear()
+    clearPersistedState(definition)
   })
 
   test('localstorage called correctly', () => {
-    const { result } = renderHook(() => usePersistedState('foo', 'bar'))
+    const { result } = renderHook(() => usePersistedState(definition, 'foo', 'bar'))
     const expected = JSON.stringify({ foo: 'baz' })
 
     act(() => {
@@ -86,10 +92,10 @@ describe('hook defined correctly', () => {
 
 describe('a web storage with no backing area', () => {
   const unbackedStorage = createStorage(undefined as unknown as Storage)
-  const [usePersistedState] = createPersistedState('test', unbackedStorage)
+  const definition = definePersistedState('test', unbackedStorage)
 
   test('keeps the value the hook sets', () => {
-    const { result } = renderHook(() => usePersistedState('foo', 'bar'))
+    const { result } = renderHook(() => usePersistedState(definition, 'foo', 'bar'))
 
     act(() => {
       result.current[1]('baz')
@@ -100,7 +106,7 @@ describe('a web storage with no backing area', () => {
 })
 
 describe('reference initial values', () => {
-  const [usePersistedState] = createPersistedState('loop', storage)
+  const definition = definePersistedState('loop', storage)
 
   test('does not re-render endlessly when initialValue is an inline object and a value is already persisted', () => {
     localStorage.setItem('persisted_state_hook:loop', JSON.stringify({ inlineObject: { count: 1 } }))
@@ -117,7 +123,7 @@ describe('reference initial values', () => {
         throw new Error(`exceeded render budget of ${renderBudget}: infinite render loop`)
       }
 
-      return usePersistedState('inlineObject', { count: 0 })
+      return usePersistedState(definition, 'inlineObject', { count: 0 })
     })
 
     expect(result.current[0]).toEqual({ count: 1 })
@@ -125,10 +131,10 @@ describe('reference initial values', () => {
 })
 
 describe('functional updates', () => {
-  const [usePersistedState] = createPersistedState('updates', storage)
+  const definition = definePersistedState('updates', storage)
 
   test('persists every functional update queued in one batch', () => {
-    const { result } = renderHook(() => usePersistedState('count', 0))
+    const { result } = renderHook(() => usePersistedState(definition, 'count', 0))
 
     act(() => {
       result.current[1](previous => previous + 1)
@@ -140,13 +146,34 @@ describe('functional updates', () => {
   })
 })
 
+const ShownRecorder = ({ itemKey, value, shown }: { itemKey: string; value: number; shown: string[] }) => {
+  useLayoutEffect(() => {
+    shown.push(`${itemKey}=${value}`)
+  }, [itemKey, value, shown])
+
+  return null
+}
+const FirstRenderParent = ({
+  definition,
+  itemKey,
+  shown,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  shown: string[]
+}) => {
+  const [value] = usePersistedState<number>(definition, itemKey, 0)
+
+  return <ShownRecorder itemKey={itemKey} value={value} shown={shown} />
+}
+
 describe('changing key', () => {
-  const [usePersistedState] = createPersistedState('keys', storage)
+  const localStorageDefinition = definePersistedState('keys', storage)
 
   test('follows the key it is given and writes under it', () => {
     localStorage.setItem('persisted_state_hook:keys', JSON.stringify({ alpha: 'ALPHA', beta: 'BETA' }))
 
-    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState(itemKey, ''), {
+    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState(localStorageDefinition, itemKey, ''), {
       initialProps: { itemKey: 'alpha' },
     })
 
@@ -178,8 +205,8 @@ describe('changing key', () => {
     const effectRuns = jest.fn()
     const { result, rerender } = renderHook(
       ({ itemKey }) => {
-        const [record] = usePersistedState(itemKey, { name: '' })
-        const [, setCount] = usePersistedState('count', 0)
+        const [record] = usePersistedState(localStorageDefinition, itemKey, { name: '' })
+        const [, setCount] = usePersistedState(localStorageDefinition, 'count', 0)
 
         useEffect(() => {
           effectRuns(record)
@@ -209,11 +236,11 @@ describe('changing key', () => {
 
   test('keeps a setter returned for the previous key from changing what the new key shows', () => {
     // Silent, so no report of the write can put the right value back afterwards and hide the defect.
-    const { usePersistedState: useRekeyedState, readEntry } = setupSync({ a: 10, b: 20 })
+    const { definition, readEntry } = setupSync({ a: 10, b: 20 })
     const rendered: number[] = []
     const { result, rerender } = renderHook(
       ({ itemKey }) => {
-        const state = useRekeyedState<number>(itemKey, 0)
+        const state = usePersistedState<number>(definition, itemKey, 0)
 
         rendered.push(state[0])
 
@@ -241,23 +268,11 @@ describe('changing key', () => {
   })
 
   test('shows the new key stored value from the first render with that key', () => {
-    const { usePersistedState: useFirstRenderState } = setupSync({ a: 1, b: 2 })
+    const { definition } = setupSync({ a: 1, b: 2 })
     const shown: string[] = []
-    const Child = ({ itemKey, value }: { itemKey: string; value: number }) => {
-      useLayoutEffect(() => {
-        shown.push(`${itemKey}=${value}`)
-      }, [itemKey, value])
+    const { rerender } = render(<FirstRenderParent definition={definition} itemKey="a" shown={shown} />)
 
-      return null
-    }
-    const Parent = ({ itemKey }: { itemKey: string }) => {
-      const [value] = useFirstRenderState<number>(itemKey, 0)
-
-      return <Child itemKey={itemKey} value={value} />
-    }
-    const { rerender } = render(<Parent itemKey="a" />)
-
-    rerender(<Parent itemKey="b" />)
+    rerender(<FirstRenderParent definition={definition} itemKey="b" shown={shown} />)
 
     expect(shown).toEqual(['a=1', 'b=2'])
   })
@@ -270,14 +285,14 @@ describe('changing key', () => {
 describe('a write while a key change is held back', () => {
   test('keeps the setter, the subscription, the storage reads and the caller value of a plain write', async () => {
     // Silent, so the write is never reported back and the hook keeps the caller's own object.
-    const { fakeStorage, get, usePersistedState } = setupSync({ alpha: { n: 5 }, beta: { n: 50 } })
+    const { fakeStorage, get, definition } = setupSync({ alpha: { n: 5 }, beta: { n: 50 } })
     const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
     let shownValue: { n: number } | undefined
     let committedSetter: UsePersistedState<{ n: number }>[1] = () => undefined
     let alphaRenderReads = 0
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
       const readsBeforeHook = get.mock.calls.length
-      const [value, setValue] = usePersistedState(itemKey, { n: 0 })
+      const [value, setValue] = usePersistedState(definition, itemKey, { n: 0 })
 
       if (itemKey === 'alpha') {
         alphaRenderReads += get.mock.calls.length - readsBeforeHook
@@ -328,10 +343,10 @@ describe('a write while a key change is held back', () => {
   })
 
   test('derives an update from the value it shows, not from what storage holds', async () => {
-    const { entryKey, stored, readEntry, usePersistedState } = setupSync({ alpha: 5, beta: 50 })
+    const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
     let committedSetter: UsePersistedState<number>[1] = () => undefined
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
-      const [count, setCount] = usePersistedState(itemKey, 0)
+      const [count, setCount] = usePersistedState(definition, itemKey, 0)
 
       if (itemKey === 'alpha') committedSetter = setCount
 
@@ -355,10 +370,10 @@ describe('a write while a key change is held back', () => {
   })
 
   test('keeps the value it set when the write throws', async () => {
-    const { set, readEntry, usePersistedState } = setupSync({ alpha: 5, beta: 50 })
+    const { set, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
     let committedSetter: UsePersistedState<number>[1] = () => undefined
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
-      const [count, setCount] = usePersistedState(itemKey, 0)
+      const [count, setCount] = usePersistedState(definition, itemKey, 0)
 
       if (itemKey === 'alpha') committedSetter = setCount
 
@@ -382,6 +397,62 @@ describe('a write while a key change is held back', () => {
   })
 })
 
+const PendingTransitionHolder = ({
+  definition,
+  gate,
+  onRender,
+}: {
+  definition: PersistedStateDefinition
+  gate: SuspenseGate
+  onRender: (rendered: {
+    setItemKey: (itemKey: string) => void
+    setIsSuspended: (isSuspended: boolean) => void
+    setValue: UsePersistedState<{ n: number }>[1]
+    shownValue: { n: number }
+  }) => void
+}) => {
+  const [itemKey, setKey] = useState('a')
+  const [isSuspended, setSuspended] = useState(false)
+  const [value, setPersisted] = usePersistedState(definition, itemKey, { n: 0 })
+
+  onRender({ setItemKey: setKey, setIsSuspended: setSuspended, setValue: setPersisted, shownValue: value })
+
+  return (
+    <>
+      <span data-testid="value">{value.n}</span>
+      <Suspense fallback={null}>{isSuspended && <Suspender gate={gate} />}</Suspense>
+    </>
+  )
+}
+const UrgentRenderHolder = ({
+  definition,
+  gate,
+  onRender,
+}: {
+  definition: PersistedStateDefinition
+  gate: SuspenseGate
+  onRender: (rendered: {
+    setItemKey: (itemKey: string) => void
+    setIsSuspended: (isSuspended: boolean) => void
+    setTick: (tick: number) => void
+    setValue: UsePersistedState<number>[1]
+  }) => void
+}) => {
+  const [itemKey, setKey] = useState('a')
+  const [isSuspended, setSuspended] = useState(false)
+  const [tick, setTickState] = useState(0)
+  const [value, setPersisted] = usePersistedState(definition, itemKey, 0)
+
+  onRender({ setItemKey: setKey, setIsSuspended: setSuspended, setTick: setTickState, setValue: setPersisted })
+
+  return (
+    <>
+      <span data-testid="value">{`${value}|${tick}`}</span>
+      <Suspense fallback={null}>{isSuspended && <Suspender gate={gate} />}</Suspense>
+    </>
+  )
+}
+
 /**
  * React keeps an update made during render only while nothing of lower priority is pending; otherwise it
  * replays later updates on a state that predates it. A key change made while this hook still has a
@@ -389,32 +460,26 @@ describe('a write while a key change is held back', () => {
  */
 describe('a key change made while a transition update is still pending', () => {
   test('keeps the setter, the subscription, the caller value and the optimistic value of the new key', async () => {
-    const { fakeStorage, set, usePersistedState } = setupSync({ a: { n: 1 }, b: { n: 3 } })
+    const { fakeStorage, set, definition } = setupSync({ a: { n: 1 }, b: { n: 3 } })
     const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
     let setItemKey: (itemKey: string) => void = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
     let setValue: UsePersistedState<{ n: number }>[1] = () => undefined
     let shownValue: { n: number } | undefined
-    const Holder = () => {
-      const [itemKey, setKey] = useState('a')
-      const [isSuspended, setSuspended] = useState(false)
-      const [value, setPersisted] = usePersistedState(itemKey, { n: 0 })
 
-      setItemKey = setKey
-      setIsSuspended = setSuspended
-      setValue = setPersisted
-      shownValue = value
-
-      return (
-        <>
-          <span data-testid="value">{value.n}</span>
-          <Suspense fallback={null}>{isSuspended && <Suspender gate={gate} />}</Suspense>
-        </>
-      )
-    }
-
-    render(<Holder />)
+    render(
+      <PendingTransitionHolder
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setItemKey = rendered.setItemKey
+          setIsSuspended = rendered.setIsSuspended
+          setValue = rendered.setValue
+          shownValue = rendered.shownValue
+        }}
+      />,
+    )
 
     // A write to `a` that a held-back transition keeps pending for good.
     await act(async () => {
@@ -465,32 +530,25 @@ describe('a key change made while a transition update is still pending', () => {
     // An urgent render shows what urgent updates produced: the new key's read. A key change dispatched
     // during render would take the record's latest value instead, which a held-back transition has
     // already moved to 7, and show it in a render that transition is not part of.
-    const { usePersistedState } = setupSync({ a: 1, b: 3 })
+    const { definition } = setupSync({ a: 1, b: 3 })
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
     let setItemKey: (itemKey: string) => void = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
     let setTick: (tick: number) => void = () => undefined
     let setValue: UsePersistedState<number>[1] = () => undefined
-    const Holder = () => {
-      const [itemKey, setKey] = useState('a')
-      const [isSuspended, setSuspended] = useState(false)
-      const [tick, setTickState] = useState(0)
-      const [value, setPersisted] = usePersistedState(itemKey, 0)
 
-      setItemKey = setKey
-      setIsSuspended = setSuspended
-      setTick = setTickState
-      setValue = setPersisted
-
-      return (
-        <>
-          <span data-testid="value">{`${value}|${tick}`}</span>
-          <Suspense fallback={null}>{isSuspended && <Suspender gate={gate} />}</Suspense>
-        </>
-      )
-    }
-
-    render(<Holder />)
+    render(
+      <UrgentRenderHolder
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setItemKey = rendered.setItemKey
+          setIsSuspended = rendered.setIsSuspended
+          setTick = rendered.setTick
+          setValue = rendered.setValue
+        }}
+      />,
+    )
 
     await act(async () => {
       startTransition(() => {
@@ -521,28 +579,48 @@ describe('a key change made while a transition update is still pending', () => {
   })
 })
 
+const TransitionValueHolder = ({
+  definition,
+  gate,
+  onRender,
+}: {
+  definition: PersistedStateDefinition
+  gate: SuspenseGate
+  onRender: (rendered: {
+    setValue: UsePersistedState<number>[1]
+    setIsSuspended: (isSuspended: boolean) => void
+  }) => void
+}) => {
+  const [value, setPersisted] = usePersistedState(definition, 'count', 0)
+  const [isSuspended, setSuspended] = useState(false)
+
+  onRender({ setValue: setPersisted, setIsSuspended: setSuspended })
+
+  return (
+    <>
+      <span data-testid="value">{value}</span>
+      <Suspense fallback={null}>{isSuspended && <Suspender gate={gate} />}</Suspense>
+    </>
+  )
+}
+
 describe('a value a transition set but never committed', () => {
   test('does not keep an urgent update to that same value from showing', async () => {
-    const { usePersistedState } = setupSync()
+    const { definition } = setupSync()
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
     let setValue: UsePersistedState<number>[1] = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
-    const Holder = () => {
-      const [value, setPersisted] = usePersistedState('count', 0)
-      const [isSuspended, setSuspended] = useState(false)
 
-      setValue = setPersisted
-      setIsSuspended = setSuspended
-
-      return (
-        <>
-          <span data-testid="value">{value}</span>
-          <Suspense fallback={null}>{isSuspended && <Suspender gate={gate} />}</Suspense>
-        </>
-      )
-    }
-
-    render(<Holder />)
+    render(
+      <TransitionValueHolder
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setValue = rendered.setValue
+          setIsSuspended = rendered.setIsSuspended
+        }}
+      />,
+    )
 
     await act(async () => {
       startTransition(() => {
@@ -564,26 +642,21 @@ describe('a value a transition set but never committed', () => {
   test('starts an urgent updater from the value the transition set, which storage already holds', async () => {
     // An updater starts from the last value set for the key, which runs ahead of what is shown while a
     // transition holds it back; starting from the shown 0 would store 1 over the 5 already written.
-    const { readEntry, usePersistedState } = setupSync()
+    const { readEntry, definition } = setupSync()
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
     let setValue: UsePersistedState<number>[1] = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
-    const Holder = () => {
-      const [value, setPersisted] = usePersistedState('count', 0)
-      const [isSuspended, setSuspended] = useState(false)
 
-      setValue = setPersisted
-      setIsSuspended = setSuspended
-
-      return (
-        <>
-          <span data-testid="value">{value}</span>
-          <Suspense fallback={null}>{isSuspended && <Suspender gate={gate} />}</Suspense>
-        </>
-      )
-    }
-
-    render(<Holder />)
+    render(
+      <TransitionValueHolder
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setValue = rendered.setValue
+          setIsSuspended = rendered.setIsSuspended
+        }}
+      />,
+    )
 
     await act(async () => {
       startTransition(() => {
@@ -604,6 +677,145 @@ describe('a value a transition set but never committed', () => {
   })
 })
 
+const SilentWriteChild = ({
+  entryKey,
+  stored,
+  itemKey,
+  setCount,
+}: {
+  entryKey: string
+  stored: { [key: string]: string }
+  itemKey: string
+  setCount: UsePersistedState<number>[1]
+}) => {
+  useLayoutEffect(() => {
+    if (itemKey !== 'b') return
+
+    stored[entryKey] = JSON.stringify({ a: 1, b: 50 })
+    setCount(previous => previous + 1)
+  }, [entryKey, stored, itemKey, setCount])
+
+  return null
+}
+const SilentWriteHolder = ({
+  definition,
+  entryKey,
+  stored,
+  itemKey,
+}: {
+  definition: PersistedStateDefinition
+  entryKey: string
+  stored: { [key: string]: string }
+  itemKey: string
+}) => {
+  const [count, setCount] = usePersistedState(definition, itemKey, 0)
+
+  return (
+    <>
+      <span data-testid="value">{count}</span>
+      <SilentWriteChild entryKey={entryKey} stored={stored} itemKey={itemKey} setCount={setCount} />
+    </>
+  )
+}
+const UndefinedSettingChild = ({
+  itemKey,
+  setValue,
+}: {
+  itemKey: string
+  setValue: UsePersistedState<number | undefined>[1]
+}) => {
+  useLayoutEffect(() => {
+    if (itemKey === 'b') setValue(undefined)
+  }, [itemKey, setValue])
+
+  return null
+}
+const UndefinedSettingHolder = ({
+  definition,
+  itemKey,
+  onRender,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  onRender: (rendered: { value: number | undefined; setValue: UsePersistedState<number | undefined>[1] }) => void
+}) => {
+  const [value, setValue] = usePersistedState<number | undefined>(definition, itemKey, 0)
+
+  onRender({ value, setValue })
+
+  return <UndefinedSettingChild itemKey={itemKey} setValue={setValue} />
+}
+
+type KeptSetterCallerKind = 'child' | 'earlier sibling' | 'later sibling'
+
+interface KeptSetterProps {
+  definition: PersistedStateDefinition
+  caller: KeptSetterCallerKind
+  entryKey: string
+  stored: { [key: string]: string }
+  keptSetter: { current: UsePersistedState<number>[1] | undefined }
+  itemKey: string
+  shouldCall: boolean
+}
+
+const CallKept = ({
+  entryKey,
+  stored,
+  keptSetter,
+  shouldCall,
+}: Pick<KeptSetterProps, 'entryKey' | 'stored' | 'keptSetter' | 'shouldCall'>) => {
+  useLayoutEffect(() => {
+    if (!shouldCall) return
+
+    stored[entryKey] = JSON.stringify({ a: 50, b: 10 })
+    keptSetter.current?.(previous => previous + 1)
+  }, [entryKey, stored, keptSetter, shouldCall])
+
+  return null
+}
+const KeptSetterHolder = ({
+  definition,
+  caller,
+  entryKey,
+  stored,
+  keptSetter,
+  itemKey,
+  shouldCall,
+}: KeptSetterProps) => {
+  const [count, setCount] = usePersistedState(definition, itemKey, 0)
+
+  keptSetter.current ??= setCount
+
+  return (
+    <>
+      <span data-testid="value">{count}</span>
+      {caller === 'child' && (
+        <CallKept entryKey={entryKey} stored={stored} keptSetter={keptSetter} shouldCall={shouldCall} />
+      )}
+    </>
+  )
+}
+const Siblings = (props: KeptSetterProps) => (
+  <>
+    {props.caller === 'earlier sibling' && <CallKept {...props} />}
+    <KeptSetterHolder {...props} />
+    {props.caller === 'later sibling' && <CallKept {...props} />}
+  </>
+)
+const LeavingKeyChild = ({ itemKey, setCount }: { itemKey: string; setCount: UsePersistedState<number>[1] }) => {
+  useLayoutEffect(() => {
+    if (itemKey === 'b') setCount(previous => previous + 1)
+  }, [itemKey, setCount])
+
+  return null
+}
+const LeavingKeyHolder = ({ definition, itemKey }: { definition: PersistedStateDefinition; itemKey: string }) => {
+  const [, setCount] = usePersistedState(definition, itemKey, 0)
+  const [keptSetCount] = useState(() => setCount)
+
+  return <LeavingKeyChild itemKey={itemKey} setCount={keptSetCount} />
+}
+
 /**
  * Layout effects run children first: a child's layout effect runs before the hook's own, which commits
  * the key change into its state, and an ancestor's after it. Whatever a setter does there, the hook reads
@@ -613,31 +825,12 @@ describe('a value a transition set but never committed', () => {
  */
 describe('a setter called from a layout effect in the commit that changes the key', () => {
   test('derives what the new setter sets from a child from the value shown, before the key committed', () => {
-    const { entryKey, stored, readEntry, usePersistedState } = setupSync({ a: 1, b: 10 })
-    const Child = ({ itemKey, setCount }: { itemKey: string; setCount: UsePersistedState<number>[1] }) => {
-      useLayoutEffect(() => {
-        if (itemKey !== 'b') return
+    const { entryKey, stored, readEntry, definition } = setupSync({ a: 1, b: 10 })
+    const { rerender } = render(
+      <SilentWriteHolder definition={definition} entryKey={entryKey} stored={stored} itemKey="a" />,
+    )
 
-        stored[entryKey] = JSON.stringify({ a: 1, b: 50 })
-        setCount(previous => previous + 1)
-      }, [itemKey, setCount])
-
-      return null
-    }
-    const Holder = ({ itemKey }: { itemKey: string }) => {
-      const [count, setCount] = usePersistedState(itemKey, 0)
-
-      return (
-        <>
-          <span data-testid="value">{count}</span>
-          <Child itemKey={itemKey} setCount={setCount} />
-        </>
-      )
-    }
-
-    const { rerender } = render(<Holder itemKey="a" />)
-
-    rerender(<Holder itemKey="b" />)
+    rerender(<SilentWriteHolder definition={definition} entryKey={entryKey} stored={stored} itemKey="b" />)
 
     // The setter belongs to the visit of `b` being committed, which shows 10.
     expect(readEntry()).toEqual({ a: 1, b: 11 })
@@ -648,28 +841,19 @@ describe('a setter called from a layout effect in the commit that changes the ke
     // A value set in the commit that changes the key is what the hook shows for the new key. `undefined`
     // never reaches storage, so reading the entry again as the hook subscribes cannot supply it; a key
     // commit that carried the render's read instead would show 10 here.
-    const { readEntry, usePersistedState } = setupSync({ a: 1, b: 10 })
+    const { readEntry, definition } = setupSync({ a: 1, b: 10 })
     let shownValue: number | undefined = -1
     let setter: UsePersistedState<number | undefined>[1] = () => undefined
-    const Child = ({ itemKey, setValue }: { itemKey: string; setValue: UsePersistedState<number | undefined>[1] }) => {
-      useLayoutEffect(() => {
-        if (itemKey === 'b') setValue(undefined)
-      }, [itemKey, setValue])
-
-      return null
+    const keepRendered = (rendered: {
+      value: number | undefined
+      setValue: UsePersistedState<number | undefined>[1]
+    }) => {
+      shownValue = rendered.value
+      setter = rendered.setValue
     }
-    const Holder = ({ itemKey }: { itemKey: string }) => {
-      const [value, setValue] = usePersistedState<number | undefined>(itemKey, 0)
+    const { rerender } = render(<UndefinedSettingHolder definition={definition} itemKey="a" onRender={keepRendered} />)
 
-      shownValue = value
-      setter = setValue
-
-      return <Child itemKey={itemKey} setValue={setValue} />
-    }
-
-    const { rerender } = render(<Holder itemKey="a" />)
-
-    rerender(<Holder itemKey="b" />)
+    rerender(<UndefinedSettingHolder definition={definition} itemKey="b" onRender={keepRendered} />)
 
     expect(shownValue).toBeUndefined()
 
@@ -683,44 +867,15 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
   // Mounts on `a`, moves to `b` and back to `a`, where `caller` moves `a` on silently and then calls the
   // setter the first visit of `a` returned, from its layout effect.
-  const callKeptSetterOnReturn = (caller: 'child' | 'earlier sibling' | 'later sibling') => {
+  const callKeptSetterOnReturn = (caller: KeptSetterCallerKind) => {
     const fixture = setupSync({ a: 1, b: 10 })
-    const { entryKey, stored, usePersistedState } = fixture
-    let keptSetter: UsePersistedState<number>[1] | undefined
-    const CallKept = ({ shouldCall }: { shouldCall: boolean }) => {
-      useLayoutEffect(() => {
-        if (!shouldCall) return
+    const { entryKey, stored, definition } = fixture
+    const keptSetter: KeptSetterProps['keptSetter'] = { current: undefined }
+    const scenario = { definition, caller, entryKey, stored, keptSetter }
+    const { rerender } = render(<Siblings {...scenario} itemKey="a" shouldCall={false} />)
 
-        stored[entryKey] = JSON.stringify({ a: 50, b: 10 })
-        keptSetter?.(previous => previous + 1)
-      }, [shouldCall])
-
-      return null
-    }
-    const Holder = ({ itemKey, shouldCall }: { itemKey: string; shouldCall: boolean }) => {
-      const [count, setCount] = usePersistedState(itemKey, 0)
-
-      keptSetter ??= setCount
-
-      return (
-        <>
-          <span data-testid="value">{count}</span>
-          {caller === 'child' && <CallKept shouldCall={shouldCall} />}
-        </>
-      )
-    }
-    const Siblings = ({ itemKey, shouldCall }: { itemKey: string; shouldCall: boolean }) => (
-      <>
-        {caller === 'earlier sibling' && <CallKept shouldCall={shouldCall} />}
-        <Holder itemKey={itemKey} shouldCall={shouldCall} />
-        {caller === 'later sibling' && <CallKept shouldCall={shouldCall} />}
-      </>
-    )
-
-    const { rerender } = render(<Siblings itemKey="a" shouldCall={false} />)
-
-    rerender(<Siblings itemKey="b" shouldCall={false} />)
-    rerender(<Siblings itemKey="a" shouldCall />)
+    rerender(<Siblings {...scenario} itemKey="b" shouldCall={false} />)
+    rerender(<Siblings {...scenario} itemKey="a" shouldCall />)
 
     return fixture
   }
@@ -737,30 +892,49 @@ describe('a setter called from a layout effect in the commit that changes the ke
   })
 
   test('starts what a setter kept for the key being left sets from a child from storage', () => {
-    const { entryKey, stored, readEntry, usePersistedState } = setupSync({ a: 10, b: 20 })
-    const Child = ({ itemKey, setCount }: { itemKey: string; setCount: UsePersistedState<number>[1] }) => {
-      useLayoutEffect(() => {
-        if (itemKey === 'b') setCount(previous => previous + 1)
-      }, [itemKey, setCount])
-
-      return null
-    }
-    const Holder = ({ itemKey }: { itemKey: string }) => {
-      const [, setCount] = usePersistedState(itemKey, 0)
-      const [keptSetCount] = useState(() => setCount)
-
-      return <Child itemKey={itemKey} setCount={keptSetCount} />
-    }
-
-    const { rerender } = render(<Holder itemKey="a" />)
+    const { entryKey, stored, readEntry, definition } = setupSync({ a: 10, b: 20 })
+    const { rerender } = render(<LeavingKeyHolder definition={definition} itemKey="a" />)
 
     stored[entryKey] = JSON.stringify({ a: 30, b: 20 })
-    rerender(<Holder itemKey="b" />)
+    rerender(<LeavingKeyHolder definition={definition} itemKey="b" />)
 
     // The hook shows `b` from this commit on, so the setter for `a` acts for a key it does not show.
     expect(readEntry()).toEqual({ a: 31, b: 20 })
   })
 })
+
+const LateReportHolder = ({ definition, itemKey }: { definition: PersistedStateDefinition; itemKey: string }) => {
+  const [count] = usePersistedState(definition, itemKey, 0)
+
+  return <span data-testid="value">{count}</span>
+}
+const ReportForA = ({ entryKey, itemKey }: { entryKey: string; itemKey: string }) => {
+  useLayoutEffect(() => {
+    if (itemKey !== 'b') return
+
+    const oldValue = localStorage.getItem(entryKey)
+    const newValue = JSON.stringify({ ...JSON.parse(oldValue ?? '{}'), a: 99 })
+
+    localStorage.setItem(entryKey, newValue)
+    globalThis.dispatchEvent(new StorageEvent('storage', { key: entryKey, oldValue, newValue }))
+  }, [entryKey, itemKey])
+
+  return null
+}
+const Tree = ({
+  definition,
+  entryKey,
+  itemKey,
+}: {
+  definition: PersistedStateDefinition
+  entryKey: string
+  itemKey: string
+}) => (
+  <>
+    <LateReportHolder definition={definition} itemKey={itemKey} />
+    <ReportForA entryKey={entryKey} itemKey={itemKey} />
+  </>
+)
 
 /**
  * Between the commit that changes the key and the passive effect that moves the subscription, the
@@ -778,40 +952,105 @@ describe("a report from the previous key's subscription after the key changed", 
   ])('does not replace what the new key shows (b %s)', (_, entry, shownForB) => {
     localStorage.setItem(entryKey, JSON.stringify(entry))
 
-    const [useLateReportState] = createPersistedState('lateReport', storage)
-    const Holder = ({ itemKey }: { itemKey: string }) => {
-      const [count] = useLateReportState(itemKey, 0)
+    const definition = definePersistedState('lateReport', storage)
+    const { rerender } = render(<Tree definition={definition} entryKey={entryKey} itemKey="a" />)
 
-      return <span data-testid="value">{count}</span>
-    }
-    const ReportForA = ({ itemKey }: { itemKey: string }) => {
-      useLayoutEffect(() => {
-        if (itemKey !== 'b') return
-
-        const oldValue = localStorage.getItem(entryKey)
-        const newValue = JSON.stringify({ ...JSON.parse(oldValue ?? '{}'), a: 99 })
-
-        localStorage.setItem(entryKey, newValue)
-        globalThis.dispatchEvent(new StorageEvent('storage', { key: entryKey, oldValue, newValue }))
-      }, [itemKey])
-
-      return null
-    }
-    const Tree = ({ itemKey }: { itemKey: string }) => (
-      <>
-        <Holder itemKey={itemKey} />
-        <ReportForA itemKey={itemKey} />
-      </>
-    )
-
-    const { rerender } = render(<Tree itemKey="a" />)
-
-    rerender(<Tree itemKey="b" />)
+    rerender(<Tree definition={definition} entryKey={entryKey} itemKey="b" />)
 
     // The report is about `a`, a key this hook has left; `b` keeps what it holds.
     expect(screen.getByTestId('value')).toHaveTextContent(shownForB)
   })
 })
+
+const CountedPager = ({
+  definition,
+  list,
+  onRender,
+}: {
+  definition: PersistedStateDefinition
+  list: string
+  onRender: () => void
+}) => {
+  onRender()
+
+  const [page, setPage] = usePersistedState(definition, `page:${list}`, 1)
+
+  if (page > 3) setPage(3)
+
+  return <span data-testid="value">{page}</span>
+}
+const ClampedPageChild = ({ page, committed }: { page: number; committed: number[] }) => {
+  useEffect(() => {
+    committed.push(page)
+  }, [page, committed])
+
+  return null
+}
+const ClampingPager = ({
+  definition,
+  list,
+  committed,
+}: {
+  definition: PersistedStateDefinition
+  list: string
+  committed: number[]
+}) => {
+  const [page, setPage] = usePersistedState(definition, `page:${list}`, 1)
+
+  if (page > 3) setPage(3)
+
+  return <ClampedPageChild page={page} committed={committed} />
+}
+const DraftChild = ({ itemKey, draft, committed }: { itemKey: string; draft: string; committed: string[] }) => {
+  useEffect(() => {
+    committed.push(`${itemKey}=${draft}`)
+  }, [itemKey, draft, committed])
+
+  return null
+}
+const Editor = ({
+  definition,
+  itemKey,
+  committed,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  committed: string[]
+}) => {
+  const [previousKey, setPreviousKey] = useState(itemKey)
+  const [draft, setDraft] = usePersistedState(definition, `draft:${itemKey}`, '')
+
+  if (previousKey !== itemKey) {
+    setPreviousKey(itemKey)
+    setDraft('')
+  }
+
+  return <DraftChild itemKey={itemKey} draft={draft} committed={committed} />
+}
+const HeldBackPager = ({
+  definition,
+  gate,
+  onRender,
+}: {
+  definition: PersistedStateDefinition
+  gate: SuspenseGate
+  onRender: (rendered: { setList: (list: string) => void; setTick: (tick: number) => void }) => void
+}) => {
+  const [list, setListState] = useState('a')
+  const [tick, setTickState] = useState(0)
+  const [page, setPage] = usePersistedState(definition, `page:${list}`, 1)
+
+  onRender({ setList: setListState, setTick: setTickState })
+
+  if (page > 3) setPage(3)
+
+  return (
+    <>
+      <span data-testid="value">{`${page}|${tick}`}</span>
+      <Suspense fallback={<span data-testid="fallback" />}>{list === 'b' && <Suspender gate={gate} />}</Suspense>
+    </>
+  )
+}
 
 /**
  * React's pattern of adjusting state while rendering calls a setter during the render that changes the
@@ -821,24 +1060,17 @@ describe('a setter called while rendering the key change', () => {
   test('shows the value it sets, so a clamp in render settles in one write', () => {
     // Showing the new key's read instead, while the change is pending, keeps the clamp's condition true
     // and the component re-rendering until React gives up.
-    const { set, readEntry, usePersistedState } = setupSync({ 'page:b': 9 })
+    const { set, readEntry, definition } = setupSync({ 'page:b': 9 })
     let renders = 0
-    const Pager = ({ list }: { list: string }) => {
+    const countRender = (): void => {
       renders += 1
-
-      const [page, setPage] = usePersistedState(`page:${list}`, 1)
-
-      if (page > 3) setPage(3)
-
-      return <span data-testid="value">{page}</span>
     }
-
-    const { rerender } = render(<Pager list="a" />)
+    const { rerender } = render(<CountedPager definition={definition} list="a" onRender={countRender} />)
 
     renders = 0
     set.mockClear()
 
-    rerender(<Pager list="b" />)
+    rerender(<CountedPager definition={definition} list="b" onRender={countRender} />)
 
     expect(screen.getByTestId('value')).toHaveTextContent('3')
     expect(readEntry()).toEqual({ 'page:b': 3 })
@@ -851,28 +1083,13 @@ describe('a setter called while rendering the key change', () => {
     // state still holds the previous key, but the render that follows shows it from the record. Without
     // that dispatch the render commits the stored 9 first; the clamp test above cannot tell, as another
     // update in its own render would re-run it anyway.
-    const { usePersistedState } = setupSync({ 'page:b': 9 })
+    const { definition } = setupSync({ 'page:b': 9 })
     const committed: number[] = []
-    const Child = ({ page }: { page: number }) => {
-      useEffect(() => {
-        committed.push(page)
-      }, [page])
-
-      return null
-    }
-    const Pager = ({ list }: { list: string }) => {
-      const [page, setPage] = usePersistedState(`page:${list}`, 1)
-
-      if (page > 3) setPage(3)
-
-      return <Child page={page} />
-    }
-
-    const { rerender } = render(<Pager list="a" />)
+    const { rerender } = render(<ClampingPager definition={definition} list="a" committed={committed} />)
 
     committed.length = 0
 
-    rerender(<Pager list="b" />)
+    rerender(<ClampingPager definition={definition} list="b" committed={committed} />)
 
     expect(committed).toEqual([3])
   })
@@ -880,32 +1097,13 @@ describe('a setter called while rendering the key change', () => {
   test('commits only the value set while rendering, not the read it replaced', () => {
     // A guard on the previous key resets the draft as the key changes; no commit may show the new key's
     // stored draft first.
-    const { usePersistedState } = setupSync({ 'draft:b': 'old b draft' })
+    const { definition } = setupSync({ 'draft:b': 'old b draft' })
     const committed: string[] = []
-    const Child = ({ itemKey, draft }: { itemKey: string; draft: string }) => {
-      useEffect(() => {
-        committed.push(`${itemKey}=${draft}`)
-      }, [itemKey, draft])
-
-      return null
-    }
-    const Editor = ({ itemKey }: { itemKey: string }) => {
-      const [previousKey, setPreviousKey] = useState(itemKey)
-      const [draft, setDraft] = usePersistedState(`draft:${itemKey}`, '')
-
-      if (previousKey !== itemKey) {
-        setPreviousKey(itemKey)
-        setDraft('')
-      }
-
-      return <Child itemKey={itemKey} draft={draft} />
-    }
-
-    const { rerender } = render(<Editor itemKey="a" />)
+    const { rerender } = render(<Editor definition={definition} itemKey="a" committed={committed} />)
 
     committed.length = 0
 
-    rerender(<Editor itemKey="b" />)
+    rerender(<Editor definition={definition} itemKey="b" committed={committed} />)
 
     expect(committed).toEqual(['b='])
   })
@@ -913,7 +1111,7 @@ describe('a setter called while rendering the key change', () => {
   test('keeps the clamped value of a key change a transition holds back out of urgent renders', async () => {
     // The record shown while a key change is pending belongs to the render that carries the change, so an
     // urgent render, which shows the committed key, never shows what a setter set on it.
-    const { readEntry, usePersistedState } = setupSync({ 'page:a': 1, 'page:b': 9 })
+    const { readEntry, definition } = setupSync({ 'page:a': 1, 'page:b': 9 })
     let settle: () => void = () => undefined
     const gate = createSuspenseGate(
       new Promise<void>(resolve => {
@@ -922,25 +1120,17 @@ describe('a setter called while rendering the key change', () => {
     )
     let setList: (list: string) => void = () => undefined
     let setTick: (tick: number) => void = () => undefined
-    const Pager = () => {
-      const [list, setListState] = useState('a')
-      const [tick, setTickState] = useState(0)
-      const [page, setPage] = usePersistedState(`page:${list}`, 1)
 
-      setList = setListState
-      setTick = setTickState
-
-      if (page > 3) setPage(3)
-
-      return (
-        <>
-          <span data-testid="value">{`${page}|${tick}`}</span>
-          <Suspense fallback={<span data-testid="fallback" />}>{list === 'b' && <Suspender gate={gate} />}</Suspense>
-        </>
-      )
-    }
-
-    render(<Pager />)
+    render(
+      <HeldBackPager
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setList = rendered.setList
+          setTick = rendered.setTick
+        }}
+      />,
+    )
 
     await act(async () => {
       startTransition(() => setList('b'))
@@ -967,10 +1157,10 @@ describe('a setter that escaped a render React discarded', () => {
     // A consumer that keeps the setter of a held-back `beta` render can call it while `alpha` is shown. It
     // is taken for a pending visit (#992), so its value reaches the reducer, which drops it for any key but
     // the one it holds; without that, `alpha` would show 99.
-    const { readEntry, usePersistedState } = setupSync({ alpha: 5, beta: 50 })
+    const { readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
     let escapedSetter: UsePersistedState<number>[1] | undefined
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
-      const [count, setCount] = usePersistedState(itemKey, 0)
+      const [count, setCount] = usePersistedState(definition, itemKey, 0)
 
       if (itemKey === 'beta') escapedSetter = setCount
 
@@ -990,6 +1180,22 @@ describe('a setter that escaped a render React discarded', () => {
   })
 })
 
+const SetterRecordingHolder = ({
+  definition,
+  itemKey,
+  settersForB,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  settersForB: Set<UsePersistedState<number>[1]>
+}) => {
+  const [value, setValue] = usePersistedState(definition, itemKey, 0)
+
+  if (itemKey === 'b') settersForB.add(setValue)
+
+  return <span data-testid="value">{value}</span>
+}
+
 describe('the commits a key change costs', () => {
   test('are one to mount and two to change the key, with the record and its setter kept', () => {
     // The key change is committed by one update from the hook's layout effect, which is dispatched only
@@ -997,17 +1203,10 @@ describe('the commits a key change costs', () => {
     // each key change. That update carries the record the render showed, the very object, so the setter
     // returned by the first render with the new key is the one kept after the commit and the subscription
     // stays put.
-    const { fakeStorage, usePersistedState } = setupSync({ a: 1, b: 2 })
+    const { fakeStorage, definition } = setupSync({ a: 1, b: 2 })
     const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
     let commits = 0
     const settersForB = new Set<UsePersistedState<number>[1]>()
-    const Holder = ({ itemKey }: { itemKey: string }) => {
-      const [value, setValue] = usePersistedState(itemKey, 0)
-
-      if (itemKey === 'b') settersForB.add(setValue)
-
-      return <span data-testid="value">{value}</span>
-    }
     const tree = (itemKey: string) => (
       <Profiler
         id="holder"
@@ -1015,7 +1214,7 @@ describe('the commits a key change costs', () => {
           commits += 1
         }}
       >
-        <Holder itemKey={itemKey} />
+        <SetterRecordingHolder definition={definition} itemKey={itemKey} settersForB={settersForB} />
       </Profiler>
     )
 
@@ -1036,34 +1235,53 @@ describe('the commits a key change costs', () => {
   })
 })
 
+const KeyRedirectHolder = ({
+  definition,
+  itemKey,
+  onSetter,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  onSetter: (setter: UsePersistedState<number>[1]) => void
+}) => {
+  const [value, setValue] = usePersistedState(definition, itemKey, 0)
+
+  onSetter(setValue)
+
+  return <span data-testid="value">{`${itemKey}:${value}`}</span>
+}
+const RedirectingParent = ({
+  definition,
+  requestedKey,
+  onSetter,
+}: {
+  definition: PersistedStateDefinition
+  requestedKey: string
+  onSetter: (setter: UsePersistedState<number>[1]) => void
+}) => {
+  const [redirectedKey, setRedirectedKey] = useState<string>()
+  const itemKey = redirectedKey ?? requestedKey
+
+  useLayoutEffect(() => {
+    if (itemKey === 'b') setRedirectedKey('c')
+  }, [itemKey])
+
+  return <KeyRedirectHolder definition={definition} itemKey={itemKey} onSetter={onSetter} />
+}
+
 describe('a key change made before the state caught up with the previous one', () => {
   test('is committed, so the setter for the newest key changes what the hook shows', () => {
     // The parent's layout effect turns `b` into `c` in the commit that brought `b`, after the hook's own
     // layout effect dispatched `b`. The state is behind the key on both renders, so only the record the
     // render shows tells the hook's effect that `c` still has to be committed.
-    const { readEntry, usePersistedState } = setupSync({ a: 1, b: 2, c: 3 })
+    const { readEntry, definition } = setupSync({ a: 1, b: 2, c: 3 })
     let setter: UsePersistedState<number>[1] = () => undefined
-    const Holder = ({ itemKey }: { itemKey: string }) => {
-      const [value, setValue] = usePersistedState(itemKey, 0)
-
-      setter = setValue
-
-      return <span data-testid="value">{`${itemKey}:${value}`}</span>
+    const keepSetter = (kept: UsePersistedState<number>[1]): void => {
+      setter = kept
     }
-    const Parent = ({ requestedKey }: { requestedKey: string }) => {
-      const [redirectedKey, setRedirectedKey] = useState<string>()
-      const itemKey = redirectedKey ?? requestedKey
+    const { rerender } = render(<RedirectingParent definition={definition} requestedKey="a" onSetter={keepSetter} />)
 
-      useLayoutEffect(() => {
-        if (itemKey === 'b') setRedirectedKey('c')
-      }, [itemKey])
-
-      return <Holder itemKey={itemKey} />
-    }
-
-    const { rerender } = render(<Parent requestedKey="a" />)
-
-    rerender(<Parent requestedKey="b" />)
+    rerender(<RedirectingParent definition={definition} requestedKey="b" onSetter={keepSetter} />)
 
     expect(screen.getByTestId('value')).toHaveTextContent('c:3')
 
@@ -1086,10 +1304,10 @@ describe('a setter kept while the key changes and changes back', () => {
 
     if (backend === 'localStorage') localStorage.setItem(entryKey, entry)
 
-    const [useRoundTripState] = createPersistedState('roundTrip', backend === 'silent' ? fake.fakeStorage : storage)
+    const definition = definePersistedState('roundTrip', backend === 'silent' ? fake.fakeStorage : storage)
     const readStored = (): unknown =>
       JSON.parse((backend === 'silent' ? fake.stored : localStorage.__STORE__)[entryKey])
-    const hook = renderHook(({ itemKey }) => useRoundTripState<number>(itemKey, 0), {
+    const hook = renderHook(({ itemKey }) => usePersistedState<number>(definition, itemKey, 0), {
       initialProps: { itemKey: 'a' },
     })
 
@@ -1177,10 +1395,13 @@ describe('a setter kept while the key changes and changes back', () => {
   })
 
   test('falls back to the initial value given with its own key when storage holds nothing for it', () => {
-    const { readEntry, usePersistedState } = setupSync()
-    const hook = renderHook(({ itemKey, initialValue }) => usePersistedState<number>(itemKey, initialValue), {
-      initialProps: { itemKey: 'a', initialValue: 100 },
-    })
+    const { readEntry, definition } = setupSync()
+    const hook = renderHook(
+      ({ itemKey, initialValue }) => usePersistedState<number>(definition, itemKey, initialValue),
+      {
+        initialProps: { itemKey: 'a', initialValue: 100 },
+      },
+    )
     const keptSetter = hook.result.current[1]
 
     hook.rerender({ itemKey: 'b', initialValue: 200 })
@@ -1222,10 +1443,10 @@ describe('a lazy initial value of a key the hook has left', () => {
     (itemKey === 'a' ? initializeA : 0) as unknown as number
 
   test('is resolved as the base of an updater when the key holds nothing', () => {
-    const { readEntry, usePersistedState } = setupSync()
+    const { readEntry, definition } = setupSync()
     const initializeA = jest.fn(() => 1)
     const hook = renderHook(
-      ({ itemKey }) => usePersistedState<number>(itemKey, initialValueFor(itemKey, initializeA)),
+      ({ itemKey }) => usePersistedState<number>(definition, itemKey, initialValueFor(itemKey, initializeA)),
       {
         initialProps: { itemKey: 'a' },
       },
@@ -1244,13 +1465,13 @@ describe('a lazy initial value of a key the hook has left', () => {
 })
 
 describe('a value another tab writes back', () => {
-  const [usePersistedState] = createPersistedState('writtenBack', storage)
+  const definition = definePersistedState('writtenBack', storage)
   const entryKey = 'persisted_state_hook:writtenBack'
 
   test('is followed back to after the hook set a different one', () => {
     localStorage.setItem(entryKey, JSON.stringify({ a: { v: 1 } }))
 
-    const { result } = renderHook(() => usePersistedState('a', { v: 0 }))
+    const { result } = renderHook(() => usePersistedState(definition, 'a', { v: 0 }))
 
     expect(result.current[0]).toEqual({ v: 1 })
 
@@ -1275,12 +1496,15 @@ describe('a value another tab writes back', () => {
 })
 
 describe('clearing', () => {
-  const [usePersistedState, clear] = createPersistedState('drafts', storage)
+  const definition = definePersistedState('drafts', storage)
 
   test('restores the initialValue the hook has now, not the one it mounted with', () => {
-    const { result, rerender } = renderHook(({ initialValue }) => usePersistedState('draft', initialValue), {
-      initialProps: { initialValue: 'first' },
-    })
+    const { result, rerender } = renderHook(
+      ({ initialValue }) => usePersistedState(definition, 'draft', initialValue),
+      {
+        initialProps: { initialValue: 'first' },
+      },
+    )
 
     act(() => {
       result.current[1]('edited')
@@ -1289,10 +1513,10 @@ describe('clearing', () => {
     rerender({ initialValue: 'second' })
 
     act(() => {
-      clear()
+      clearPersistedState(definition)
     })
 
-    // A caller whose default travels with its data — `usePersistedState('draft',
+    // A caller whose default travels with its data — `usePersistedState(definition, 'draft',
     // props.defaultDraft)` — gets the default of the record it is showing. The
     // key-change path already reads the live initialValue, so a removal reading
     // the mount-time one makes one hook answer "what is my initial value?" two
@@ -1302,7 +1526,7 @@ describe('clearing', () => {
 })
 
 describe('a clear in another tab', () => {
-  const [usePersistedState] = createPersistedState('cross_tab', storage)
+  const definition = definePersistedState('cross_tab', storage)
 
   // The HTML Standard broadcasts `clear()` with a null key, oldValue and newValue.
   // jsdom rejects the mock storage as a constructor argument, so the area is attached afterwards.
@@ -1317,7 +1541,7 @@ describe('a clear in another tab', () => {
   }
 
   test('resets the hook to its initial value', () => {
-    const { result } = renderHook(() => usePersistedState('draft', 'initial'))
+    const { result } = renderHook(() => usePersistedState(definition, 'draft', 'initial'))
 
     act(() => {
       result.current[1]('edited')
@@ -1338,7 +1562,7 @@ describe('a clear in another tab', () => {
   test('resets a hook under StrictMode, whose effect unsubscribes and subscribes again', () => {
     localStorage.setItem('persisted_state_hook:cross_tab', JSON.stringify({ draft: 'stored' }))
 
-    const { result } = renderHook(() => usePersistedState('draft', 'initial'), { reactStrictMode: true })
+    const { result } = renderHook(() => usePersistedState(definition, 'draft', 'initial'), { reactStrictMode: true })
 
     expect(result.current[0]).toBe('stored')
 
@@ -1352,7 +1576,7 @@ describe('a clear in another tab', () => {
   test('resets a hook after its key changed', () => {
     localStorage.setItem('persisted_state_hook:cross_tab', JSON.stringify({ second: 'stored' }))
 
-    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState(itemKey, 'initial'), {
+    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState(definition, itemKey, 'initial'), {
       initialProps: { itemKey: 'first' },
     })
 
@@ -1371,7 +1595,7 @@ describe('a clear in another tab', () => {
   // adapter. A hook reads its entry on mount, before it subscribes, and that read
   // is what corrects the adapter.
   test('leaves alone a hook whose entry was removed while nothing listened', () => {
-    const { result, unmount } = renderHook(() => usePersistedState('draft', 'initial'))
+    const { result, unmount } = renderHook(() => usePersistedState(definition, 'draft', 'initial'))
 
     act(() => {
       result.current[1]('edited')
@@ -1382,7 +1606,7 @@ describe('a clear in another tab', () => {
 
     const initialValue = jest.fn(() => 'initial')
 
-    renderHook(() => usePersistedState('draft', initialValue))
+    renderHook(() => usePersistedState(definition, 'draft', initialValue))
 
     const callsBeforeClear = initialValue.mock.calls.length
 
@@ -1398,7 +1622,7 @@ describe('a clear in another tab', () => {
   test('leaves a hook alone when its entry held nothing', () => {
     const initialValue = jest.fn(() => 'initial')
 
-    renderHook(() => usePersistedState('untouched', initialValue))
+    renderHook(() => usePersistedState(definition, 'untouched', initialValue))
 
     const callsBeforeClear = initialValue.mock.calls.length
 
@@ -1414,10 +1638,10 @@ describe('a clear in another tab', () => {
 
 describe('storage round-trips', () => {
   const entryKey = 'persisted_state_hook:echo'
-  const [usePersistedState] = createPersistedState('echo', storage)
+  const definition = definePersistedState('echo', storage)
 
   test('applies the storage event emitted by its own write', () => {
-    const { result } = renderHook(() => usePersistedState<{ count: number }>('own', { count: 0 }))
+    const { result } = renderHook(() => usePersistedState<{ count: number }>(definition, 'own', { count: 0 }))
     const applied = { count: 1 }
 
     act(() => {
@@ -1429,8 +1653,8 @@ describe('storage round-trips', () => {
   })
 
   test('still applies a write made by another hook on the same key', () => {
-    const { result: writer } = renderHook(() => usePersistedState('shared', 'initial'))
-    const { result: reader } = renderHook(() => usePersistedState('shared', 'initial'))
+    const { result: writer } = renderHook(() => usePersistedState(definition, 'shared', 'initial'))
+    const { result: reader } = renderHook(() => usePersistedState(definition, 'shared', 'initial'))
 
     act(() => {
       writer.current[1]('from the writer')
@@ -1440,7 +1664,7 @@ describe('storage round-trips', () => {
   })
 
   test('applies a later event even when its entry matches an earlier write', () => {
-    const { result } = renderHook(() => usePersistedState('sticky', 'initial'))
+    const { result } = renderHook(() => usePersistedState(definition, 'sticky', 'initial'))
 
     act(() => {
       result.current[1]('first')
@@ -1469,8 +1693,8 @@ describe('storage round-trips', () => {
       const effectRuns = jest.fn()
       const { result } = renderHook(
         () => {
-          const [settings] = usePersistedState('settings', { theme: 'light' })
-          const [count, setCount] = usePersistedState('count', 0)
+          const [settings] = usePersistedState(definition, 'settings', { theme: 'light' })
+          const [count, setCount] = usePersistedState(definition, 'count', 0)
 
           useEffect(() => {
             effectRuns(settings)
@@ -1491,7 +1715,7 @@ describe('storage round-trips', () => {
       })
 
       expect(result.current.count).toBe(2)
-      // Every write on the factory rewrites the shared entry, but this key's item in
+      // Every write on the definition rewrites the shared entry, but this key's item in
       // it did not change. Decoding it again would wake every effect keyed on it,
       // and one that writes a sibling key would never stop.
       expect(effectRuns).toHaveBeenCalledTimes(runsBefore)
@@ -1502,7 +1726,7 @@ describe('storage round-trips', () => {
   test('keeps the identity of a value when another tab rewrites only a sibling key', () => {
     localStorage.setItem(entryKey, JSON.stringify({ settings: { theme: 'dark' }, count: 0 }))
 
-    const { result } = renderHook(() => usePersistedState('settings', { theme: 'light' }))
+    const { result } = renderHook(() => usePersistedState(definition, 'settings', { theme: 'light' }))
     const settingsBefore = result.current[0]
     const newValue = JSON.stringify({ settings: { theme: 'dark' }, count: 1 })
 
@@ -1520,7 +1744,7 @@ describe('storage round-trips', () => {
   })
 
   test('applies the stored null again after the caller sets NaN a second time', () => {
-    const { result } = renderHook(() => usePersistedState<number | null>('nan', 0))
+    const { result } = renderHook(() => usePersistedState<number | null>(definition, 'nan', 0))
 
     act(() => {
       result.current[1](Number.NaN)
@@ -1545,11 +1769,11 @@ describe('a stored falsy value', () => {
     ['0', 0, 7],
     ['false', false, true],
   ])('%s is shown in every render, from the first', (_label, stored, initial) => {
-    const { usePersistedState } = setupSync({ flag: stored })
+    const { definition } = setupSync({ flag: stored })
     const rendered: (number | boolean)[] = []
 
     renderHook(() => {
-      const [value] = usePersistedState('flag', initial)
+      const [value] = usePersistedState(definition, 'flag', initial)
 
       rendered.push(value)
     })
@@ -1562,14 +1786,14 @@ describe('a stored falsy value', () => {
 // message again, so only the first render shows that the mount-time read reported it.
 describe('a malformed entry', () => {
   test('is reported while the hook mounts, not only when it subscribes', () => {
-    const { stored, entryKey, usePersistedState } = setupSync()
+    const { stored, entryKey, definition } = setupSync()
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
     let loggedInFirstRender: unknown[][] | undefined
 
     stored[entryKey] = '{broken'
 
     renderHook(() => {
-      usePersistedState('foo', 'initial')
+      usePersistedState(definition, 'foo', 'initial')
       loggedInFirstRender ??= [...consoleError.mock.calls]
     })
 
@@ -1582,7 +1806,7 @@ describe('a malformed entry', () => {
 
 describe('foreign entries under the factory key', () => {
   const entryKey = 'persisted_state_hook:foreign'
-  const [usePersistedState] = createPersistedState('foreign', storage)
+  const definition = definePersistedState('foreign', storage)
 
   test('reports an empty stored entry and falls back to the initial value', () => {
     localStorage.setItem(entryKey, '')
@@ -1594,7 +1818,7 @@ describe('foreign entries under the factory key', () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
 
     try {
-      const { result } = renderHook(() => usePersistedState('foo', 'initial'))
+      const { result } = renderHook(() => usePersistedState(definition, 'foo', 'initial'))
 
       expect(result.current[0]).toBe('initial')
       expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(SyntaxError))
@@ -1606,7 +1830,7 @@ describe('foreign entries under the factory key', () => {
   test('does not read an inherited constructor as a persisted value', () => {
     localStorage.setItem(entryKey, '{}')
 
-    const { result } = renderHook(() => usePersistedState('constructor', 'initial'))
+    const { result } = renderHook(() => usePersistedState(definition, 'constructor', 'initial'))
 
     expect(result.current[0]).toBe('initial')
   })
@@ -1616,7 +1840,7 @@ describe('foreign entries under the factory key', () => {
   test('round-trips a __proto__ key without touching the prototype', () => {
     localStorage.setItem(entryKey, '{"alpha":"kept"}')
 
-    const { result } = renderHook(() => usePersistedState('__proto__', 'initial'))
+    const { result } = renderHook(() => usePersistedState(definition, '__proto__', 'initial'))
 
     expect(result.current[0]).toBe('initial')
 
@@ -1626,7 +1850,7 @@ describe('foreign entries under the factory key', () => {
 
     expect(localStorage.__STORE__[entryKey]).toBe('{"alpha":"kept","__proto__":"written"}')
 
-    const { result: reader } = renderHook(() => usePersistedState('__proto__', 'fresh initial'))
+    const { result: reader } = renderHook(() => usePersistedState(definition, '__proto__', 'fresh initial'))
 
     expect(reader.current[0]).toBe('written')
   })
@@ -1634,7 +1858,7 @@ describe('foreign entries under the factory key', () => {
   test('reports a non-object JSON entry and mounts on its initial value', () => {
     localStorage.setItem(entryKey, '5')
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    const { result } = renderHook(() => usePersistedState('foo', 'initial'))
+    const { result } = renderHook(() => usePersistedState(definition, 'foo', 'initial'))
 
     expect(result.current[0]).toBe('initial')
     expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(TypeError))
@@ -1642,10 +1866,10 @@ describe('foreign entries under the factory key', () => {
 })
 
 describe('setter identity', () => {
-  const [usePersistedState] = createPersistedState('identity', storage)
+  const definition = definePersistedState('identity', storage)
 
   test('survives a re-render but follows a changed key', () => {
-    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState(itemKey, 'value'), {
+    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState(definition, itemKey, 'value'), {
       initialProps: { itemKey: 'foo' },
     })
     const setterAfterMount = result.current[1]
@@ -1662,7 +1886,7 @@ describe('setter identity', () => {
   })
 
   test('survives a write made through it', () => {
-    const { result } = renderHook(() => usePersistedState('written', 'initial'))
+    const { result } = renderHook(() => usePersistedState(definition, 'written', 'initial'))
     const setterBeforeWrite = result.current[1]
 
     act(() => {
@@ -1681,6 +1905,35 @@ describe('setter identity', () => {
   })
 })
 
+const CountedChild = memo(({ shownValue, onRender }: { shownValue: number; onRender: () => void }) => {
+  onRender()
+
+  return <span>{String(shownValue)}</span>
+})
+const HeldValueHolder = ({
+  definition,
+  heldValue,
+  onState,
+  onEffect,
+  onChildRender,
+}: {
+  definition: PersistedStateDefinition
+  heldValue: number
+  onState: (state: UsePersistedState<number>) => void
+  onEffect: () => void
+  onChildRender: () => void
+}) => {
+  const state = usePersistedState(definition, 'held', heldValue)
+
+  onState(state)
+
+  useEffect(() => {
+    onEffect()
+  })
+
+  return <CountedChild shownValue={state[0]} onRender={onChildRender} />
+}
+
 describe('setting the value a hook already holds', () => {
   // NaN is the value `===` would call changed, so it is what tells `Object.is` apart from it.
   test.each([
@@ -1689,28 +1942,29 @@ describe('setting the value a hook already holds', () => {
   ])('leaves children, effects, the value and the setter as they were (%s)', (_, heldValue) => {
     // Silent, so no report of the write follows it: storage keeps NaN as `null`, and a reported write
     // would move the hook to that `null` as a change of its own.
-    const { usePersistedState } = setupSync()
+    const { definition } = setupSync()
     let childRenders = 0
     let effectRuns = 0
     let returned: UsePersistedState<number> | undefined
-    const Child = memo(({ shownValue }: { shownValue: number }) => {
+    const countChildRender = (): void => {
       childRenders += 1
-
-      return <span>{String(shownValue)}</span>
-    })
-    const Holder = () => {
-      const state = usePersistedState('held', heldValue)
-
+    }
+    const countEffectRun = (): void => {
+      effectRuns += 1
+    }
+    const keepState = (state: UsePersistedState<number>): void => {
       returned = state
-
-      useEffect(() => {
-        effectRuns += 1
-      })
-
-      return <Child shownValue={state[0]} />
     }
 
-    render(<Holder />)
+    render(
+      <HeldValueHolder
+        definition={definition}
+        heldValue={heldValue}
+        onState={keepState}
+        onEffect={countEffectRun}
+        onChildRender={countChildRender}
+      />,
+    )
 
     const before = { childRenders, effectRuns, returned }
 
@@ -1735,8 +1989,8 @@ describe('setting the value a hook already holds', () => {
   })
 
   test('shows the last of several values set in one batch, even when it is the one shown', () => {
-    const { usePersistedState } = setupSync()
-    const { result } = renderHook(() => usePersistedState('batched', 3))
+    const { definition } = setupSync()
+    const { result } = renderHook(() => usePersistedState(definition, 'batched', 3))
 
     act(() => {
       result.current[1](4)
@@ -1749,22 +2003,32 @@ describe('setting the value a hook already holds', () => {
   })
 })
 
-describe('a read that fails as the hook subscribes', () => {
-  const caughtErrors: unknown[] = []
+// `getDerivedStateFromError` is static and has no props, so the boundary reports into this array.
+const caughtErrors: unknown[] = []
 
-  class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-    state = { failed: false }
+class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
 
-    static getDerivedStateFromError(error: unknown): { failed: boolean } {
-      caughtErrors.push(error)
+  static getDerivedStateFromError(error: unknown): { failed: boolean } {
+    caughtErrors.push(error)
 
-      return { failed: true }
-    }
-
-    render(): ReactNode {
-      return this.state.failed ? null : this.props.children
-    }
+    return { failed: true }
   }
+
+  render(): ReactNode {
+    return this.state.failed ? null : this.props.children
+  }
+}
+const Consumer = ({ definition }: { definition: PersistedStateDefinition }) => {
+  usePersistedState(definition, 'foo', 'initial')
+
+  return null
+}
+
+describe('a read that fails as the hook subscribes', () => {
+  beforeEach(() => {
+    caughtErrors.length = 0
+  })
 
   test('leaves no listener behind', () => {
     const listeners = new Set<StorageChangeListener>()
@@ -1790,17 +2054,16 @@ describe('a read that fails as the hook subscribes', () => {
         hasListener: listener => listeners.has(listener),
       },
     }
-    const [useThrowingState] = createPersistedState('throwing', throwingStorage)
-    const Consumer = () => {
-      useThrowingState('foo', 'initial')
+    const definition = definePersistedState('throwing', throwingStorage)
 
-      return null
-    }
+    // The reset drops the kind probe, so the test counts the subscription's read alone.
+    reads = 0
+
     jest.spyOn(console, 'error').mockImplementation(() => {})
 
     const { unmount } = render(
       <Boundary>
-        <Consumer />
+        <Consumer definition={definition} />
       </Boundary>,
     )
 
@@ -1840,9 +2103,9 @@ describe('concurrent writers on one factory', () => {
       },
     }
 
-    const [useConcurrentState] = createPersistedState('syncConcurrent', memoryStorage)
-    const alpha = renderHook(() => useConcurrentState<string>('alpha', 'initial'))
-    const beta = renderHook(() => useConcurrentState<string>('beta', 'initial'))
+    const definition = definePersistedState('syncConcurrent', memoryStorage)
+    const alpha = renderHook(() => usePersistedState<string>(definition, 'alpha', 'initial'))
+    const beta = renderHook(() => usePersistedState<string>(definition, 'beta', 'initial'))
 
     act(() => {
       alpha.result.current[1]('one')
@@ -1863,12 +2126,12 @@ describe('write failures', () => {
     ['an unreadable entry', '{"alpha":"one"', SyntaxError],
     ['a non-object entry', 'null', TypeError],
   ])('throws for %s without replacing its bytes', (_name, persistedEntry, ErrorType) => {
-    const { entryKey, set, stored, usePersistedState } = setupSync()
+    const { entryKey, set, stored, definition } = setupSync()
 
     stored[entryKey] = persistedEntry
 
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
-    const { result } = renderHook(() => usePersistedState('gamma', 'initial'))
+    const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
     let thrownBySetter: unknown
 
     consoleError.mockClear()
@@ -1886,8 +2149,8 @@ describe('write failures', () => {
 
   test('throws on serialization failure without replacing the entry', () => {
     const persistedEntry = '{"alpha":"one"}'
-    const { entryKey, set, stored, usePersistedState } = setupSync({ alpha: 'one' })
-    const { result } = renderHook(() => usePersistedState<object>('gamma', {}))
+    const { entryKey, set, stored, definition } = setupSync({ alpha: 'one' })
+    const { result } = renderHook(() => usePersistedState<object>(definition, 'gamma', {}))
     const circular: { self?: unknown } = {}
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
     let thrownBySetter: unknown
@@ -1907,8 +2170,8 @@ describe('write failures', () => {
 
   test('propagates a write-time backend get failure unchanged', () => {
     const failure = new Error('get failed')
-    const { get, set, usePersistedState } = setupSync()
-    const { result } = renderHook(() => usePersistedState('gamma', 'initial'))
+    const { get, set, definition } = setupSync()
+    const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
     let thrownBySetter: unknown
 
     get.mockImplementationOnce(() => {
@@ -1926,8 +2189,8 @@ describe('write failures', () => {
 
   test('propagates a backend set failure unchanged', () => {
     const failure = new Error('set failed')
-    const { set, usePersistedState } = setupSync()
-    const { result } = renderHook(() => usePersistedState('gamma', 'initial'))
+    const { set, definition } = setupSync()
+    const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
     let thrownBySetter: unknown
 
     set.mockImplementationOnce(() => {
@@ -1944,12 +2207,12 @@ describe('write failures', () => {
 
   test('propagates a backend remove failure unchanged', () => {
     const failure = new Error('remove failed')
-    const { remove, clear: clearFailedEntry } = setupSync()
+    const { remove, definition } = setupSync()
 
     remove.mockImplementationOnce(() => {
       throw failure
     })
 
-    expect(catchThrown(() => clearFailedEntry())).toBe(failure)
+    expect(catchThrown(() => clearPersistedState(definition))).toBe(failure)
   })
 })
