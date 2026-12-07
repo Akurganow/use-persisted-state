@@ -1,9 +1,9 @@
-import createPersistedState from '../src'
+import { clearPersistedState, definePersistedState, usePersistedState } from '../src'
 import { renderHook, act } from '@testing-library/react'
 import storage from '../src/storages/local-storage'
 
 const entryKey = 'persisted_state_hook:dataTypes'
-const [usePersistedState, clear] = createPersistedState('dataTypes', storage)
+const definition = definePersistedState('dataTypes', storage)
 
 function readStoredEntry(): unknown {
   const entry = localStorage.__STORE__[entryKey]
@@ -24,7 +24,7 @@ type PersistOutcome<T> = {
  * deleted from the setter.
  */
 function persistThroughStorage<T>(key: string, initialValue: T, value: T): PersistOutcome<T> {
-  const { result: writer } = renderHook(() => usePersistedState<T>(key, initialValue))
+  const { result: writer } = renderHook(() => usePersistedState<T>(definition, key, initialValue))
 
   act(() => {
     writer.current[1](value)
@@ -32,14 +32,14 @@ function persistThroughStorage<T>(key: string, initialValue: T, value: T): Persi
 
   const held = writer.current[0]
   const entry = readStoredEntry()
-  const { result: reader } = renderHook(() => usePersistedState<T>(key, initialValue))
+  const { result: reader } = renderHook(() => usePersistedState<T>(definition, key, initialValue))
 
   return { held, entry, readBack: reader.current[0] }
 }
 
 describe('Data Types Persistence', () => {
   beforeEach(() => {
-    clear()
+    clearPersistedState(definition)
     localStorage.clear()
   })
 
@@ -103,7 +103,7 @@ describe('Data Types Persistence', () => {
 
   describe('Null values', () => {
     test('should read back null set via the setter', () => {
-      const { result } = renderHook(() => usePersistedState<string | null>('nullRoundTripKey', 'initial'))
+      const { result } = renderHook(() => usePersistedState<string | null>(definition, 'nullRoundTripKey', 'initial'))
 
       act(() => {
         result.current[1](null)
@@ -116,13 +116,17 @@ describe('Data Types Persistence', () => {
     })
 
     test('should read back null from a freshly mounted hook', () => {
-      const { result: writer } = renderHook(() => usePersistedState<string | null>('nullRemountKey', 'initial'))
+      const { result: writer } = renderHook(() =>
+        usePersistedState<string | null>(definition, 'nullRemountKey', 'initial'),
+      )
 
       act(() => {
         writer.current[1](null)
       })
 
-      const { result: reader } = renderHook(() => usePersistedState<string | null>('nullRemountKey', 'initial'))
+      const { result: reader } = renderHook(() =>
+        usePersistedState<string | null>(definition, 'nullRemountKey', 'initial'),
+      )
 
       // The half of the round trip a page reload exercises. Staying green in the same hook
       // instance proves only that the value survived in memory; a hook that never saw the
@@ -131,8 +135,12 @@ describe('Data Types Persistence', () => {
     })
 
     test('should apply a null written by another hook on the same key', () => {
-      const { result: writer } = renderHook(() => usePersistedState<string | null>('nullSyncKey', 'initial'))
-      const { result: reader } = renderHook(() => usePersistedState<string | null>('nullSyncKey', 'initial'))
+      const { result: writer } = renderHook(() =>
+        usePersistedState<string | null>(definition, 'nullSyncKey', 'initial'),
+      )
+      const { result: reader } = renderHook(() =>
+        usePersistedState<string | null>(definition, 'nullSyncKey', 'initial'),
+      )
 
       act(() => {
         writer.current[1](null)
@@ -147,7 +155,9 @@ describe('Data Types Persistence', () => {
 
   describe('Undefined values', () => {
     test('should write an entry without the key and still hold undefined', () => {
-      const { result } = renderHook(() => usePersistedState<string | undefined>('undefinedRoundTripKey', 'initial'))
+      const { result } = renderHook(() =>
+        usePersistedState<string | undefined>(definition, 'undefinedRoundTripKey', 'initial'),
+      )
 
       act(() => {
         result.current[1](undefined)
@@ -164,7 +174,9 @@ describe('Data Types Persistence', () => {
       // stays green even when the write keeps the old value instead of dropping it.
       localStorage.setItem(entryKey, JSON.stringify({ undefinedDropKey: 'persisted', sibling: 'kept' }))
 
-      const { result } = renderHook(() => usePersistedState<string | undefined>('undefinedDropKey', 'initial'))
+      const { result } = renderHook(() =>
+        usePersistedState<string | undefined>(definition, 'undefinedDropKey', 'initial'),
+      )
 
       act(() => {
         result.current[1](undefined)
@@ -174,7 +186,7 @@ describe('Data Types Persistence', () => {
       expect(readStoredEntry()).toEqual({ sibling: 'kept' })
 
       const { result: reader } = renderHook(() =>
-        usePersistedState<string | undefined>('undefinedDropKey', 'fresh initial'),
+        usePersistedState<string | undefined>(definition, 'undefinedDropKey', 'fresh initial'),
       )
 
       expect(reader.current[0]).toBe('fresh initial')
@@ -210,7 +222,7 @@ describe('Data Types Persistence', () => {
       ['Infinity', 'infinityKey', Infinity],
       ['-Infinity', 'negInfinityKey', -Infinity],
     ])('applies stored null after writing %s', (_label, key, value) => {
-      const { result } = renderHook(() => usePersistedState<number | null>(key, 0))
+      const { result } = renderHook(() => usePersistedState<number | null>(definition, key, 0))
 
       act(() => {
         result.current[1](value)
@@ -220,13 +232,17 @@ describe('Data Types Persistence', () => {
     })
 
     test('should read back a NaN written by an earlier instance as null', () => {
-      const { result: writer } = renderHook(() => usePersistedState<number | null>('nanAcrossInstancesKey', 0))
+      const { result: writer } = renderHook(() =>
+        usePersistedState<number | null>(definition, 'nanAcrossInstancesKey', 0),
+      )
 
       act(() => {
         writer.current[1](NaN)
       })
 
-      const { result: reader } = renderHook(() => usePersistedState<number | null>('nanAcrossInstancesKey', 0))
+      const { result: reader } = renderHook(() =>
+        usePersistedState<number | null>(definition, 'nanAcrossInstancesKey', 0),
+      )
 
       // The other side of the same limit: null is what JSON left in storage, so null is
       // what a later reader must see. Falling back to the initial value here would hide
