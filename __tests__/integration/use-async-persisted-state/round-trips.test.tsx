@@ -51,6 +51,8 @@ describe('storage round-trips', () => {
       await act(async () => {
         await result.current.setCount(2)
       })
+      // Settles the check of the last write's report, which would otherwise still be reading during the assertions.
+      await flushPendingWork()
 
       expect(result.current.count).toBe(2)
       expect(effectRuns).toHaveBeenCalledTimes(runsBefore)
@@ -221,7 +223,7 @@ describe('changes a backend reports after the write that caused them', () => {
 
   test('keeps a checked report over the older snapshot of a mount load still in flight', async () => {
     // The mount load's read is held; the check of the report below reads, and settles, first.
-    const { entryKey, get, releaseReads, writeExternally, definition } = setupAsync(undefined, {
+    const { entryKey, get, releaseAndSettle, writeExternally, definition } = setupAsync(undefined, {
       deferredReads: 1,
       ownChanges: 'unreported',
     })
@@ -242,8 +244,7 @@ describe('changes a backend reports after the write that caused them', () => {
     expect(result.current[0]).toBe('from a tab')
 
     // The load read storage before the tab wrote, so applying it now would step back.
-    releaseReads()
-    await flushPendingWork()
+    await releaseAndSettle()
 
     expect(result.current[0]).toBe('from a tab')
   })
@@ -322,7 +323,7 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('decodes its item once when two reports that leave it unchanged are checked together', async () => {
-    const { entryKey, get, holdReads, releaseReads, writeExternally, definition } = setupAsync(undefined, {
+    const { entryKey, get, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync(undefined, {
       ownChanges: 'unreported',
     })
     const effectRuns = vi.fn()
@@ -356,16 +357,14 @@ describe('changes a backend reports after the write that caused them', () => {
     // Both reports are being checked before either has applied.
     expect(get).toHaveBeenCalledTimes(readsBefore + 2)
 
-    releaseReads(1)
-    await flushPendingWork()
+    await releaseAndSettle(1)
 
     const decoded = result.current[0]
     const runsAfterFirst = effectRuns.mock.calls.length
 
     expect(decoded).toEqual({ n: 1 })
 
-    releaseReads(1)
-    await flushPendingWork()
+    await releaseAndSettle(1)
 
     expect(result.current[0]).toBe(decoded)
     expect(effectRuns).toHaveBeenCalledTimes(runsAfterFirst)

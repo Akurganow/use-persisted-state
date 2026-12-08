@@ -1,4 +1,3 @@
-import { act } from '@testing-library/react'
 import { definePersistedState } from '../../../src'
 import type { AsyncStorage, StorageChange, StorageChangeListener } from '../../../src/@types/storage'
 import { flushPendingWork } from '../../helpers/render-harness'
@@ -10,27 +9,42 @@ type HeldRead = { release: () => void }
 
 type OwnChanges = 'immediate' | 'queued' | 'unreported'
 
-/** When a call settles: after a macrotask, as a backend that answers over IPC does, or within microtasks. */
+/** When a call settles: after a macrotask, or within microtasks. */
 type Timing = 'macrotask' | 'microtask'
+
+interface FakeAsyncStorageOptions {
+  /** What the backend holds at the start. */
+  entries?: { [key: string]: string }
+  /**
+   * Holds back that many leading `get` calls until `releaseReads`, as a slow backend does; the setter's own
+   * later read stays fast, so its change event cannot mask a late load.
+   */
+  deferredReads?: number
+  /**
+   * How the fake reports its own `set` and `remove`: `'immediate'` inside the call, `'queued'` until
+   * `deliverChanges` (as an extension backend may, after the write settled), `'unreported'` never (as a backend
+   * that announces only other writers' changes).
+   */
+  ownChanges?: OwnChanges
+  /**
+   * When a call takes effect and settles. By default `get` settles a macrotask after it was called or released,
+   * with what it read at the call. `set` lands a macrotask after it was called, or after `releaseWrites` when
+   * `holdWrites` holds it, and `remove` lands a macrotask after it was called. `'microtask'` answers within
+   * microtasks.
+   */
+  timing?: Timing
+}
 
 /**
  * An `AsyncStorage` backed by a plain object, so the async hook can be driven without depending on how
  * the extension mock schedules its promises.
- * @param deferredReads Holds back that many leading `get` calls until `releaseReads`, as a slow backend
- * does; the setter's own later read stays fast, so its change event cannot mask a late load.
- * @param ownChanges How the fake reports its own `set` and `remove`: `'immediate'` inside the call,
- * `'queued'` until `deliverChanges` (as an extension backend may, after the write settled), `'unreported'`
- * never (as a backend that announces only other writers' changes).
- * @param timing When a call takes effect and settles. By default `get` settles a macrotask after it was called
- * or released, with what it read at the call, and `set` and `remove` land a macrotask after they were called or
- * released. `'microtask'` answers within microtasks.
  */
-export function createFakeAsyncStorage(
-  entries: { [key: string]: string } = {},
+export function createFakeAsyncStorage({
+  entries = {},
   deferredReads = 0,
-  ownChanges: OwnChanges = 'immediate',
-  timing: Timing = 'macrotask',
-) {
+  ownChanges = 'immediate',
+  timing = 'macrotask',
+}: FakeAsyncStorageOptions = {}) {
   const stored: { [key: string]: string } = { ...entries }
   const listeners = new Set<StorageChangeListener>()
   const heldResolves: DeferredResolve[] = []
@@ -162,6 +176,11 @@ export function createFakeAsyncStorage(
     remove,
     /** Settles the oldest `count` held reads; with no count, stops holding and settles them all. */
     releaseReads,
+    /** Releases reads as `releaseReads` does, then flushes the work each one starts. */
+    releaseAndSettle: async (count?: number): Promise<void> => {
+      releaseReads(count)
+      await flushPendingWork()
+    },
     /** The backing object itself, so a case can read what actually reached storage. */
     stored,
     /** Another tab writing the same backend; reported as `ownChanges` says for `'queued'`, else at once. */
@@ -170,9 +189,7 @@ export function createFakeAsyncStorage(
     deliverChanges,
     /** Hands out queued reports as `deliverChanges` does, then flushes the check each one starts. */
     deliverAndSettle: async (count?: number): Promise<void> => {
-      await act(async () => {
-        deliverChanges(count)
-      })
+      deliverChanges(count)
       await flushPendingWork()
     },
     /** Holds back every later `get` until it is released. */
@@ -228,17 +245,9 @@ export function createFakeAsyncStorage(
  * The options are passed to `createFakeAsyncStorage`. The calls are cleared after the definition is made, so `get`
  * counts exclude the kind probe.
  */
-export function setupAsync(
-  item?: object,
-  { deferredReads, ownChanges, timing }: { deferredReads?: number; ownChanges?: OwnChanges; timing?: Timing } = {},
-) {
+export function setupAsync(item?: object, options: Omit<FakeAsyncStorageOptions, 'entries'> = {}) {
   const entryKey = 'persisted_state_hook:fixture'
-  const fake = createFakeAsyncStorage(
-    item ? { [entryKey]: JSON.stringify(item) } : {},
-    deferredReads,
-    ownChanges,
-    timing,
-  )
+  const fake = createFakeAsyncStorage({ ...options, entries: item ? { [entryKey]: JSON.stringify(item) } : {} })
   const definition = definePersistedState('fixture', fake.asyncStorage)
 
   fake.get.mockClear()

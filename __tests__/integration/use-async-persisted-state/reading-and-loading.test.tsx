@@ -82,15 +82,16 @@ describe('mount order', () => {
 
 describe('pending loads', () => {
   test('does not overwrite a value set before the initial load resolved', async () => {
-    const { releaseReads, definition } = setupAsync({ foo: 'persisted' }, { deferredReads: 1 })
+    const { releaseAndSettle, definition } = setupAsync({ foo: 'persisted' }, { deferredReads: 1 })
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'foo', 'initial'))
 
     await act(async () => {
       result.current[1]('set by the user')
     })
-
-    releaseReads()
+    // The set's write lands before the load settles, so a load that applied anyway would replace the set value.
     await flushPendingWork()
+
+    await releaseAndSettle()
 
     expect(result.current[0]).toBe('set by the user')
   })
@@ -143,8 +144,8 @@ describe('a value set in the commit that starts the load', () => {
 
     render(<MountSetterParent definition={definition} />, { reactStrictMode })
 
-    // The write, then the load's read behind it, then the check of the write's report: three round trips.
-    await flushPendingWork()
+    // The write is one round trip and the load's read, queued behind it, a second. A third flush would let a
+    // wrong order correct itself through the write's report.
     await flushPendingWork()
     await flushPendingWork()
 
@@ -192,7 +193,7 @@ describe('a hook hidden by Activity', () => {
 
 describe('a hook shown again while its earlier load is still in flight', () => {
   test('ignores the earlier load in favour of the one started when it was shown', async () => {
-    const { entryKey, get, releaseReads, writeExternally, definition } = setupAsync(
+    const { entryKey, get, releaseAndSettle, writeExternally, definition } = setupAsync(
       { k: 'before' },
       { deferredReads: 2 },
     )
@@ -218,8 +219,7 @@ describe('a hook shown again while its earlier load is still in flight', () => {
     // Both loads are held: the first read what storage held before it was hidden, and it settles first.
     expect(get).toHaveBeenCalledTimes(2)
 
-    releaseReads()
-    await flushPendingWork()
+    await releaseAndSettle()
 
     expect(screen.getByRole('status').textContent).toBe('while hidden')
   })

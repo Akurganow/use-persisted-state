@@ -26,7 +26,7 @@ const KeyedState = ({
 
 describe('changing key', () => {
   test('keeps the committed key initial value while a new key render is suspended', async () => {
-    const { asyncStorage, entryKey, releaseReads, definition } = setupAsync(
+    const { asyncStorage, entryKey, releaseAndSettle, definition } = setupAsync(
       { unrelated: 'persisted' },
       { deferredReads: 1 },
     )
@@ -62,8 +62,7 @@ describe('changing key', () => {
     expect(screen.getByRole('status').textContent).toBe('first:initial-first')
 
     try {
-      releaseReads()
-      await flushPendingWork()
+      await releaseAndSettle()
 
       expect(screen.getByRole('status').textContent).toBe('first:initial-first')
 
@@ -81,7 +80,7 @@ describe('changing key', () => {
   })
 
   test('ignores a load left in flight by the previous key', async () => {
-    const { get, releaseReads, definition } = setupAsync(
+    const { get, releaseAndSettle, definition } = setupAsync(
       { first: 'value-first', second: 'value-second' },
       { deferredReads: 2 },
     )
@@ -98,8 +97,7 @@ describe('changing key', () => {
 
     // Both loads are in flight and the one started for the abandoned key settles
     // first, which is the order that lets a stale read win.
-    releaseReads()
-    await flushPendingWork()
+    await releaseAndSettle()
 
     expect(result.current[0]).toBe('value-second')
   })
@@ -116,8 +114,10 @@ describe('changing key', () => {
     await waitFor(() => expect(result.current[0]).toBe('persisted-first'))
 
     rerender({ itemKey: 'second', initialValue: 'initial-second' })
+    // The first render after the key change already shows the initial value, so wait for the load of `second`.
+    await flushPendingWork()
 
-    await waitFor(() => expect(result.current[0]).toBe('initial-second'))
+    expect(result.current[0]).toBe('initial-second')
   })
 })
 
@@ -150,15 +150,14 @@ describe('a key change before the new key has loaded', () => {
     async (_, reactStrictMode) => {
       // Holds back every load: StrictMode runs the mount load twice, and the key change adds one more.
       const loads = reactStrictMode ? 3 : 2
-      const { get, releaseReads, readEntry, definition } = setupAsync({ a: 10 }, { deferredReads: loads })
+      const { get, releaseAndSettle, readEntry, definition } = setupAsync({ a: 10 }, { deferredReads: loads })
       const { result, rerender } = renderHook(({ itemKey }) => useAsyncPersistedState<number>(definition, itemKey, 0), {
         initialProps: { itemKey: 'a' },
         reactStrictMode,
       })
 
       await flushPendingWork()
-      releaseReads()
-      await flushPendingWork()
+      await releaseAndSettle()
 
       expect(result.current[0]).toBe(10)
 
@@ -179,8 +178,7 @@ describe('a key change before the new key has loaded', () => {
       expect(result.current[0]).toBe(1)
       expect(readEntry()).toEqual({ a: 10, b: 1 })
 
-      releaseReads()
-      await flushPendingWork()
+      await releaseAndSettle()
 
       expect(result.current[0]).toBe(1)
     },
@@ -241,7 +239,7 @@ describe('a key change before the new key has loaded', () => {
   })
 
   test('shows the new key initial value from the first render with that key', async () => {
-    const { holdReads, releaseReads, definition } = setupAsync({ a: 1, b: 2 }, { ownChanges: 'unreported' })
+    const { holdReads, releaseAndSettle, definition } = setupAsync({ a: 1, b: 2 }, { ownChanges: 'unreported' })
     const shown: string[] = []
     const { rerender } = render(<ShownRecorder definition={definition} shown={shown} itemKey="a" />)
 
@@ -254,8 +252,7 @@ describe('a key change before the new key has loaded', () => {
 
     expect(shown).toEqual(['a=0', 'a=1', 'b=0'])
 
-    releaseReads()
-    await flushPendingWork()
+    await releaseAndSettle()
 
     expect(shown).toEqual(['a=0', 'a=1', 'b=0', 'b=2'])
   })

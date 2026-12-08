@@ -14,20 +14,17 @@ describe('web storage adapter isolation', () => {
     const listener = vi.fn()
 
     localStorageAdapter.onChanged.addListener(listener)
+    sessionStorageAdapter.set({ isolation_probe: 'value' })
 
-    try {
-      sessionStorageAdapter.set({ isolation_probe: 'value' })
+    const callsAfterSessionWrite = listener.mock.calls.length
 
-      expect(listener).not.toHaveBeenCalled()
+    localStorageAdapter.set({ isolation_probe: 'value' })
+    localStorageAdapter.onChanged.removeListener(listener)
 
-      // Paired with the negative assertion above, which on its own would also
-      // hold if the localStorage adapter notified nobody at all.
-      localStorageAdapter.set({ isolation_probe: 'value' })
-
-      expect(listener).toHaveBeenCalledTimes(1)
-    } finally {
-      localStorageAdapter.onChanged.removeListener(listener)
-    }
+    expect(callsAfterSessionWrite).toBe(0)
+    // Paired with the check above, which on its own would also hold if the localStorage adapter notified nobody
+    // at all.
+    expect(listener).toHaveBeenCalledTimes(1)
   })
 
   describe('native storage events', () => {
@@ -51,7 +48,7 @@ describe('web storage adapter isolation', () => {
     // the area already reflects both when the clear's event arrives. Acting on the
     // clear in the untouched adapter would report that removal twice.
     // Adapters of their own: the shared ones remember keys from earlier cases that
-    // `__tests__/helpers/reset-storage.ts` removed behind their backs, and they would report those too.
+    // `__tests__/helpers/reset-storage.ts` cleared behind their backs, and they would report those too.
     test('a clear of one area reports nothing to the adapter of the other', () => {
       const localAdapter = createWebStorage(localStorage)
       const sessionAdapter = createWebStorage(sessionStorage)

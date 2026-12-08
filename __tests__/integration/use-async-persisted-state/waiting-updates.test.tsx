@@ -237,8 +237,9 @@ describe('an update whose queued write runs before its visit has run its effects
         { interval: 1 },
       )
       // The poll stops at the first match, so a late render or a third entry in `order` needs these extra turns.
-      await flushPendingWork()
-      await flushPendingWork()
+      // They are plain timer turns: no `act` is used here, and `flushPendingWork` would run inside one.
+      await new Promise(resolve => setTimeout(resolve, 0))
+      await new Promise(resolve => setTimeout(resolve, 0))
 
       expect(order).toEqual(['write settled', 'holder passive effect, after 1 write'])
       expect(container.textContent).toBe('0')
@@ -328,7 +329,7 @@ describe("updaters given before the load, queued around a sibling hook's sets", 
 describe('an updater queued behind one that waits for storage', () => {
   test('starts from what storage holds, not from a value the earlier one failed to write', async () => {
     // The `1` holds the mount's load, so the record has taken nothing and both updaters wait.
-    const { releaseReads, set, readEntry, definition } = setupAsync(
+    const { releaseAndSettle, set, readEntry, definition } = setupAsync(
       { a: 10 },
       { deferredReads: 1, ownChanges: 'unreported' },
     )
@@ -355,8 +356,7 @@ describe('an updater queued behind one that waits for storage', () => {
     expect(readEntry()).toEqual({ a: 11 })
     expect(hook.result.current[0]).toBe(11)
 
-    releaseReads()
-    await flushPendingWork()
+    await releaseAndSettle()
 
     expect(hook.result.current[0]).toBe(11)
   })
@@ -374,8 +374,10 @@ describe('a report checked while an updater waits for storage', () => {
     ],
     ['gives way to the value the updater takes', (previous: number) => previous + 1, 21, undefined],
   ])('%s', async (_, updater, expected, outcome) => {
-    const { entryKey, heldRead, heldReadCount, holdReads, readEntry, releaseAllBut, writeExternally, definition } =
-      setupAsync({ a: 10 }, { ownChanges: 'unreported' })
+    const { entryKey, heldRead, heldReadCount, holdReads, readEntry, writeExternally, definition } = setupAsync(
+      { a: 10 },
+      { ownChanges: 'unreported' },
+    )
 
     holdReads()
 
@@ -398,10 +400,16 @@ describe('a report checked while an updater waits for storage', () => {
     // Held: the load, the report check and the updater's read.
     expect(heldReadCount()).toBe(3)
 
+    const reportCheck = heldRead(1)
+    const updaterRead = heldRead(2)
+
+    // The updater takes its value first, so the report check then finds a write it did not see.
     await act(async () => {
-      releaseAllBut(load)
+      updaterRead.release()
       await settled
     })
+
+    reportCheck.release()
     await flushPendingWork()
 
     // The load read storage before the updater took its value, and settles after it, as a slow backend's would.

@@ -8,9 +8,10 @@ export const STRICT_MODES = [
 ] as const
 
 /**
- * Runs queued promise callbacks and their renders inside `act`, then waits one macrotask more. That covers one
- * backend round trip. `docs/storage-api.md` says only that `AsyncStorage` methods "return `Promise`s", so
- * nothing promises that they settle within microtasks.
+ * Runs queued promise callbacks and their renders inside `act`, then waits one macrotask more. That covers at
+ * least one backend round trip; round trips that each wait for the one before can need a flush each.
+ * `docs/storage-api.md` says only that `AsyncStorage` methods "return `Promise`s", so nothing promises that they
+ * settle within microtasks.
  *
  * Flush before asserting that something did not change, or after a known round trip. When the number of round
  * trips is unknown, `waitFor` the exact value instead.
