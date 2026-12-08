@@ -201,6 +201,7 @@ const OrderedHolder = ({
   )
 }
 
+// Only a backend that answers within microtasks can settle the write before the visit's passive effects run.
 describe('an update whose queued write runs before its visit has run its effects', () => {
   test('resolves, stays unshown, and is shown by the load the visit starts afterwards', async () => {
     // Off `act`, which would flush passive effects before the write queue settles.
