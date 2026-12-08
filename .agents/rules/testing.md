@@ -1,5 +1,5 @@
 ---
-description: Testing rules - prove a test can fail, never enshrine a bug as the contract
+description: Testing rules - where a test goes, prove a test can fail, never enshrine a bug as the contract
 trigger: always
 tags:
   - testing
@@ -18,12 +18,16 @@ Each kind is a Vitest project in `vitest.config.mts`, with its own directory and
 
 | Directory | Kind | Environment | Script |
 | --- | --- | --- | --- |
-| `__tests__/unit/` | One module under test, rendered by nothing | jsdom | `npm run test:unit` |
+| `__tests__/unit/` | One module under test, with no React rendering; fakes allowed | jsdom | `npm run test:unit` |
 | `__tests__/integration/` | A hook rendered by React Testing Library with a storage adapter or fake | jsdom | `npm run test:integration` |
-| `__tests__/functional/` | The package as a consumer uses it, such as a server render or an import without a DOM | Node | `npm run test:functional` |
+| `__tests__/functional/` | The package in a runtime without a DOM, such as a server render or an import | Node | `npm run test:functional` |
 
-A fixture that tests of more than one file use lives in `__tests__/helpers/`, which holds no tests.
-`npm test` runs every kind.
+A test goes by its kind. One exception: a test that renders nothing stays in the `describe` of an
+integration family it belongs to, such as the write failures of a hook or the deprecated factories.
+
+A fixture shared by tests in more than one file lives in `__tests__/helpers/`, which holds no tests.
+`__tests__/types/` holds type checks that `npm run typecheck` compiles and no runner executes.
+`npm test` runs every kind. A test file outside the three kind directories does not run at all.
 
 ### Prove sensitivity
 

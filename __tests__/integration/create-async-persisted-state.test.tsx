@@ -3,7 +3,7 @@ import { local as storage } from '../../src/storages/browser-storage'
 import React, { Suspense, startTransition, useEffect, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
-import type { AsyncStorage } from '../../src/@types/storage'
+import type { AsyncStorage, StorageChange, StorageChangeListener } from '../../src/@types/storage'
 import type { MockInstance } from 'vitest'
 import type { AsyncPersistedStateDefinition, UsePersistedState } from '../../src/@types/hook'
 import {
@@ -15,7 +15,222 @@ import {
   renderWithHeldBackKeyChange,
 } from '../helpers/render-harness'
 import { startWrite } from '../helpers/outcomes'
-import { type DeferredResolve, createFakeAsyncStorage, setupAsync } from '../helpers/fake-async-storage'
+
+type DeferredResolve = () => void
+
+/** A read the fake holds back; `release` settles it wherever it now sits among the held reads. */
+type HeldRead = { release: () => void }
+
+type OwnChanges = 'immediate' | 'queued' | 'unreported'
+
+/**
+ * An `AsyncStorage` backed by a plain object, so the async hook can be driven without depending on how
+ * the extension mock schedules its promises.
+ * @param deferredReads Holds back that many leading `get` calls until `releaseReads`, as a slow backend
+ * does; the setter's own later read stays fast, so its change event cannot mask a late load.
+ * @param ownChanges How the fake reports its own `set` and `remove`: `'immediate'` inside the call,
+ * `'queued'` until `deliverChanges` (as an extension backend may, after the write settled), `'unreported'`
+ * never (as a backend that announces only other writers' changes).
+ */
+function createFakeAsyncStorage(
+  entries: { [key: string]: string } = {},
+  deferredReads = 0,
+  ownChanges: OwnChanges = 'immediate',
+) {
+  const stored: { [key: string]: string } = { ...entries }
+  const listeners = new Set<StorageChangeListener>()
+  const heldResolves: DeferredResolve[] = []
+  const resolveByHandle = new WeakMap<HeldRead, DeferredResolve>()
+  const queuedChanges: { [key: string]: StorageChange }[] = []
+  const heldWrites: DeferredResolve[] = []
+  let isHoldingWrites = false
+  let isHoldingReads = false
+  let readCount = 0
+
+  const dispatch = (changes: { [key: string]: StorageChange }): void => {
+    for (const listener of [...listeners]) {
+      listener(changes)
+    }
+  }
+  const report = (changes: { [key: string]: StorageChange }): void => {
+    if (ownChanges === 'queued') {
+      queuedChanges.push(changes)
+
+      return
+    }
+
+    dispatch(changes)
+  }
+  const fire = (changes: { [key: string]: StorageChange }): void => {
+    if (ownChanges === 'unreported') return
+
+    report(changes)
+  }
+  const applyItems = (items: { [key: string]: string }): { [key: string]: StorageChange } => {
+    const changes: { [key: string]: StorageChange } = {}
+
+    for (const [key, value] of Object.entries(items)) {
+      changes[key] = { oldValue: stored[key] ?? null, newValue: value }
+      stored[key] = value
+    }
+
+    return changes
+  }
+  const toKeyList = (keys: string | string[]): string[] => (Array.isArray(keys) ? keys : [keys])
+  const get = vi.fn(async (keys: string | string[]) => {
+    // The empty key is only the kind probe of isAsyncStorage, so it must not count as a read or take a deferred slot.
+    if (keys === '') return {}
+
+    const result: { [key: string]: string } = {}
+
+    for (const key of toKeyList(keys)) {
+      if (key in stored) result[key] = stored[key]
+    }
+
+    readCount += 1
+
+    // A slow backend settles with what it read when the call was made, not with
+    // whatever the storage holds by the time the promise resolves.
+    if (readCount <= deferredReads || isHoldingReads) {
+      await new Promise<void>(resolve => {
+        heldResolves.push(resolve)
+      })
+    }
+
+    return result
+  })
+  const set = vi.fn(async (items: { [key: string]: string }) => {
+    if (isHoldingWrites) {
+      await new Promise<void>(resolve => {
+        heldWrites.push(resolve)
+      })
+    }
+
+    fire(applyItems(items))
+  })
+  const remove = vi.fn(async (keys: string | string[]) => {
+    const changes: { [key: string]: StorageChange } = {}
+
+    for (const key of toKeyList(keys)) {
+      // As the bundled adapters do: a key that held nothing is not reported removed.
+      if (!(key in stored)) continue
+
+      changes[key] = { oldValue: stored[key], newValue: null }
+      delete stored[key]
+    }
+
+    if (Object.keys(changes).length > 0) fire(changes)
+  })
+  // Vitest tags a mock of an async function `AsyncFunction` but gives it the `Function` constructor, so `@plq/is`
+  // recognises it as neither a plain nor an async function (#1044). A plain delegate is recognised, and the kind
+  // probe then reads the promise it returns.
+  const asyncStorage: AsyncStorage = {
+    get: keys => get(keys),
+    set: items => set(items),
+    remove: keys => remove(keys),
+    onChanged: {
+      addListener: listener => {
+        listeners.add(listener)
+      },
+      removeListener: listener => {
+        listeners.delete(listener)
+      },
+      hasListener: listener => listeners.has(listener),
+    },
+  }
+  const releaseReads = (count?: number): void => {
+    if (count === undefined) isHoldingReads = false
+
+    for (const release of heldResolves.splice(0, count ?? heldResolves.length)) release()
+  }
+
+  const writeExternally = (items: { [key: string]: string }): void => {
+    report(applyItems(items))
+  }
+  const deliverChanges = (count = queuedChanges.length): void => {
+    for (const changes of queuedChanges.splice(0, count)) {
+      dispatch(changes)
+    }
+  }
+
+  return {
+    asyncStorage,
+    get,
+    set,
+    remove,
+    /** Settles the oldest `count` held reads; with no count, stops holding and settles them all. */
+    releaseReads,
+    /** The backing object itself, so a case can read what actually reached storage. */
+    stored,
+    /** Another tab writing the same backend; reported as `ownChanges` says for `'queued'`, else at once. */
+    writeExternally,
+    /** Hands out queued reports in the order they happened. */
+    deliverChanges,
+    /** Holds back every later `get` until it is released. */
+    holdReads: () => {
+      isHoldingReads = true
+    },
+    /** Keeps every later `set` from landing until `releaseWrites`, so a case can act while a write is pending. */
+    holdWrites: () => {
+      isHoldingWrites = true
+    },
+    releaseWrites: () => {
+      isHoldingWrites = false
+
+      for (const release of heldWrites.splice(0)) release()
+    },
+    listenerCount: () => listeners.size,
+    heldReadCount: () => heldResolves.length,
+    /** A handle to the read held at `index` now; its `release` settles that read however the list shifts. */
+    heldRead: (index: number): HeldRead => {
+      const resolve = heldResolves[index]
+
+      if (!resolve) throw new Error(`no held read at ${index}`)
+
+      const read: HeldRead = {
+        release: () => {
+          const position = heldResolves.indexOf(resolve)
+
+          if (position === -1) throw new Error('held read already released')
+
+          heldResolves.splice(position, 1)
+          resolve()
+        },
+      }
+
+      resolveByHandle.set(read, resolve)
+
+      return read
+    },
+    /** Settles every held read but `kept`. */
+    releaseAllBut: (...kept: HeldRead[]): void => {
+      const keptResolves = new Set(kept.map(read => resolveByHandle.get(read)))
+
+      for (const resolve of heldResolves.splice(0)) {
+        if (keptResolves.has(resolve)) heldResolves.push(resolve)
+        else resolve()
+      }
+    },
+  }
+}
+
+/**
+ * A definition on a fresh fake, seeded with `item` when given; a fresh fake lets every case share one name.
+ * The options are passed to `createFakeAsyncStorage`. The calls are cleared after the definition is made, so `get`
+ * counts exclude the kind probe.
+ */
+function setupAsync(
+  item?: object,
+  { deferredReads, ownChanges }: { deferredReads?: number; ownChanges?: OwnChanges } = {},
+) {
+  const entryKey = 'persisted_state_hook:fixture'
+  const fake = createFakeAsyncStorage(item ? { [entryKey]: JSON.stringify(item) } : {}, deferredReads, ownChanges)
+  const definition = definePersistedState('fixture', fake.asyncStorage)
+
+  fake.get.mockClear()
+
+  return { ...fake, entryKey, definition, readEntry: (): unknown => JSON.parse(fake.stored[entryKey]) }
+}
 
 /** Rerenders a keyed hook with `itemKey`, then flushes the work that starts, such as the load of that key. */
 async function visit(hook: { rerender: (props: { itemKey: string }) => void }, itemKey: string): Promise<void> {
@@ -615,6 +830,26 @@ describe('write failures', () => {
     })
 
     expect(stored[entryKey]).toBe('{"gamma":"accepted"}')
+  })
+
+  test('propagates a backend remove failure and recovers the queue', async () => {
+    const failure = new Error('remove failed')
+    const persistedEntry = '{"gamma":"kept"}'
+    const { entryKey, remove, stored, definition } = setupAsync({ gamma: 'kept' })
+
+    remove.mockRejectedValueOnce(failure)
+
+    await act(async () => {
+      await expect(clearPersistedState(definition)).rejects.toBe(failure)
+    })
+
+    expect(stored[entryKey]).toBe(persistedEntry)
+
+    await act(async () => {
+      await clearPersistedState(definition)
+    })
+
+    expect(stored[entryKey]).toBeUndefined()
   })
 })
 

@@ -55,7 +55,7 @@ untouched.
 | Task | Command |
 | --- | --- |
 | Run tests | `npm test` |
-| Run one kind of tests | `npm run test:unit`, `npm run test:integration` or `npm run test:functional` |
+| Run one kind of test | `npm run test:unit`, `npm run test:integration` or `npm run test:functional` |
 | Run tests in watch mode | `npm run test:watch` |
 | Type-check the tests | `npm run typecheck` |
 | Lint (Biome) | `npm run lint` |

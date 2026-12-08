@@ -29,7 +29,7 @@ export default defineConfig({
         },
       },
       {
-        // These suites have to run without a DOM, so a Node environment is what they prove against.
+        // These suites need an environment without `window`, so they run in Node.
         extends: true,
         test: {
           name: 'functional',
