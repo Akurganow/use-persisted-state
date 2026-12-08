@@ -58,7 +58,7 @@ describe('a write while a key change is held back', () => {
 
     await holdBackKeyChange()
 
-    expect(screen.getByTestId('value').textContent).toContain('6')
+    expect(screen.getByTestId('value').textContent).toBe('6')
 
     const heldBackWrite = { n: 7 }
     const subscriptionsBeforeWrite = addListener.mock.calls.length
@@ -71,7 +71,7 @@ describe('a write while a key change is held back', () => {
     // storage instead of the caller's own object, after a read a plain write does not make while
     // rendering, with a setter of a new identity, and with the subscription renewed for a key that
     // never changed.
-    expect(screen.getByTestId('value').textContent).toContain('7')
+    expect(screen.getByTestId('value').textContent).toBe('7')
     expect(shownValue).toBe(heldBackWrite)
     expect(alphaRenderReads).toBe(0)
     expect(committedSetter).toBe(setterBeforeTransition)
@@ -101,7 +101,7 @@ describe('a write while a key change is held back', () => {
 
     // The discarded render prepared `beta` but never committed it, so `alpha` is still the key on screen
     // and its updater starts from the value shown there.
-    expect(screen.getByTestId('value').textContent).toContain('6')
+    expect(screen.getByTestId('value').textContent).toBe('6')
     expect(readEntry()).toEqual({ alpha: 6, beta: 50 })
   })
 
@@ -129,7 +129,7 @@ describe('a write while a key change is held back', () => {
     // Setters update React state optimistically before persistence. Reading the key again in place of
     // that update would replace the optimistic value with what storage still holds.
     expect(readEntry()).toEqual({ alpha: 5, beta: 50 })
-    expect(screen.getByTestId('value').textContent).toContain('6')
+    expect(screen.getByTestId('value').textContent).toBe('6')
   })
 })
 
@@ -228,13 +228,13 @@ describe('a key change made while a transition update is still pending', () => {
 
     // Without the never-settling gate the transition commits and shows 9 instead of the stored 1, and the rest of this
     // test is no longer about a pending update.
-    expect(screen.getByTestId('value').textContent).toContain('1')
+    expect(screen.getByTestId('value').textContent).toBe('1')
 
     await act(async () => {
       setItemKey('b')
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('3')
+    expect(screen.getByTestId('value').textContent).toBe('3')
 
     const setterForB = setValue
     const subscriptionsBeforeWrite = addListener.mock.calls.length
@@ -298,7 +298,7 @@ describe('a key change made while a transition update is still pending', () => {
       setItemKey('b')
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('3|0')
+    expect(screen.getByTestId('value').textContent).toBe('3|0')
 
     const setterForB = setValue
 
@@ -306,13 +306,13 @@ describe('a key change made while a transition update is still pending', () => {
       startTransition(() => setterForB(7))
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('3|0')
+    expect(screen.getByTestId('value').textContent).toBe('3|0')
 
     await act(async () => {
       setTick(1)
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('3|1')
+    expect(screen.getByTestId('value').textContent).toBe('3|1')
   })
 })
 
@@ -366,14 +366,14 @@ describe('a value a transition set but never committed', () => {
       })
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('0')
+    expect(screen.getByTestId('value').textContent).toBe('0')
 
     await act(async () => {
       setValue(5)
     })
 
     // The transition that set 5 may never commit, so an urgent 5 must show now, as it would with `useState`.
-    expect(screen.getByTestId('value').textContent).toContain('5')
+    expect(screen.getByTestId('value').textContent).toBe('5')
   })
 
   test('starts an urgent updater from the value the transition set, which storage already holds', async () => {
@@ -402,7 +402,7 @@ describe('a value a transition set but never committed', () => {
       })
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('0')
+    expect(screen.getByTestId('value').textContent).toBe('0')
     expect(readEntry()).toEqual({ count: 5 })
 
     await act(async () => {
@@ -410,7 +410,7 @@ describe('a value a transition set but never committed', () => {
     })
 
     expect(readEntry()).toEqual({ count: 6 })
-    expect(screen.getByTestId('value').textContent).toContain('6')
+    expect(screen.getByTestId('value').textContent).toBe('6')
   })
 })
 
@@ -578,7 +578,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
     // The setter belongs to the visit of `b` being committed, which shows 10.
     expect(readEntry()).toEqual({ a: 1, b: 11 })
-    expect(screen.getByTestId('value').textContent).toContain('11')
+    expect(screen.getByTestId('value').textContent).toBe('11')
   })
 
   test('carries a value the new setter set from a child into the state, where reading the entry cannot', () => {
@@ -632,7 +632,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
     const { readEntry } = callKeptSetterOnReturn(caller)
 
     expect(readEntry()).toEqual({ a: 2, b: 10 })
-    expect(screen.getByTestId('value').textContent).toContain('2')
+    expect(screen.getByTestId('value').textContent).toBe('2')
   })
 
   test('starts what a setter kept for the key being left sets from a child from storage', () => {
@@ -762,7 +762,7 @@ describe('a setter called while rendering the key change', () => {
 
     rerender(<CountedPager definition={definition} list="b" onRender={countRender} />)
 
-    expect(screen.getByTestId('value').textContent).toContain('3')
+    expect(screen.getByTestId('value').textContent).toBe('3')
     expect(readEntry()).toEqual({ 'page:b': 3 })
     expect(set).toHaveBeenCalledTimes(1)
     expect(renders).toBeLessThanOrEqual(4)
@@ -831,13 +831,13 @@ describe('a setter called while rendering the key change', () => {
     })
 
     expect(screen.queryByTestId('fallback')).toBeNull()
-    expect(screen.getByTestId('value').textContent).toContain('1|1')
+    expect(screen.getByTestId('value').textContent).toBe('1|1')
 
     await act(async () => {
       settle()
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('3|1')
+    expect(screen.getByTestId('value').textContent).toBe('3|1')
     expect(readEntry()).toEqual({ 'page:a': 1, 'page:b': 3 })
   })
 })
@@ -866,6 +866,6 @@ describe('a setter that escaped a render React discarded', () => {
     })
 
     expect(readEntry()).toEqual({ alpha: 5, beta: 99 })
-    expect(screen.getByTestId('value').textContent).toContain('5')
+    expect(screen.getByTestId('value').textContent).toBe('5')
   })
 })

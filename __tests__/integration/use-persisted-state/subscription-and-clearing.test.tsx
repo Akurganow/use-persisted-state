@@ -61,7 +61,7 @@ describe("a report from the previous key's subscription after the key changed", 
     rerender(<Tree definition={definition} entryKey={entryKey} itemKey="b" />)
 
     // The report is about `a`, a key this hook has left; `b` keeps what it holds.
-    expect(screen.getByTestId('value').textContent).toContain(shownForB)
+    expect(screen.getByTestId('value').textContent).toBe(shownForB)
   })
 })
 

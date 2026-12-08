@@ -113,8 +113,8 @@ describe('a tree holding the hook', () => {
     fireEvent.click(screen.getByTestId('unrelated'))
     fireEvent.click(screen.getByTestId('writer'))
 
-    expect(screen.getByTestId('value').textContent).toContain('1')
-    expect(screen.getByTestId('unrelated').textContent).toContain('1')
+    expect(screen.getByTestId('value').textContent).toBe('1')
+    expect(screen.getByTestId('unrelated').textContent).toBe('1')
 
     // The setter is the whole of the child's props, so a new identity of it costs
     // a render of a subtree that displays none of the state that changed.
@@ -129,11 +129,11 @@ describe('a tree holding the hook', () => {
       </>,
     )
 
-    expect(screen.getByTestId('reader').textContent).toContain('0')
+    expect(screen.getByTestId('reader').textContent).toBe('0')
 
     fireEvent.click(screen.getByTestId('writer'))
 
-    expect(screen.getByTestId('reader').textContent).toContain('1')
+    expect(screen.getByTestId('reader').textContent).toBe('1')
   })
 
   test('does not read the storage again when the tree re-renders around it', () => {
@@ -150,7 +150,7 @@ describe('a tree holding the hook', () => {
     fireEvent.click(screen.getByTestId('tick'))
     fireEvent.click(screen.getByTestId('tick'))
 
-    expect(screen.getByTestId('tick').textContent).toContain('2')
+    expect(screen.getByTestId('tick').textContent).toBe('2')
     expect(getItem.mock.calls.length).toBe(readsAfterMount)
   })
 
@@ -166,22 +166,22 @@ describe('a tree holding the hook', () => {
 
       render(<KeySwapParent />, { reactStrictMode: true })
 
-      expect(screen.getByTestId('value').textContent).toContain('5')
+      expect(screen.getByTestId('value').textContent).toBe('5')
 
       fireEvent.click(screen.getByTestId('value'))
 
-      expect(screen.getByTestId('value').textContent).toContain('6')
+      expect(screen.getByTestId('value').textContent).toBe('6')
 
       // StrictMode renders the key change twice. This checks the value shown after
       // the key change and after the next write to `beta`, and what that write
       // stores.
       fireEvent.click(screen.getByTestId('swap'))
 
-      expect(screen.getByTestId('value').textContent).toContain('50')
+      expect(screen.getByTestId('value').textContent).toBe('50')
 
       fireEvent.click(screen.getByTestId('value'))
 
-      expect(screen.getByTestId('value').textContent).toContain('51')
+      expect(screen.getByTestId('value').textContent).toBe('51')
       expect(JSON.parse(localStorage.getItem(entryKey) as string)).toEqual({ alpha: 6, beta: 51 })
     })
 
@@ -217,14 +217,14 @@ describe('a key change in a render React discards', () => {
 
     await holdBackKeyChange()
 
-    expect(screen.getByTestId('value').textContent).toContain('5')
+    expect(screen.getByTestId('value').textContent).toBe('5')
 
     // Storage moves on with no event. The click adds 1: from the committed 5 that is 6, from the stored 40 it is 41.
     localStorage.setItem(entryKey, JSON.stringify({ alpha: 40, beta: 50 }))
 
     fireEvent.click(screen.getByTestId('value'))
 
-    expect(screen.getByTestId('value').textContent).toContain('6')
+    expect(screen.getByTestId('value').textContent).toBe('6')
     expect(JSON.parse(localStorage.getItem(entryKey) as string)).toEqual({ alpha: 6, beta: 50 })
   })
 
@@ -240,7 +240,7 @@ describe('a key change in a render React discards', () => {
 
     await holdBackKeyChange()
 
-    expect(screen.getByTestId('value').textContent).toContain('5')
+    expect(screen.getByTestId('value').textContent).toBe('5')
 
     // The retry starts again from the committed tree, so it must find the key
     // change still pending, not marked as handled by the render it replaces.
@@ -248,7 +248,7 @@ describe('a key change in a render React discards', () => {
       settle()
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('50')
+    expect(screen.getByTestId('value').textContent).toBe('50')
   })
 })
 
@@ -323,7 +323,7 @@ describe('a change landing between a render and its subscription', () => {
     )
 
     expect(JSON.parse(localStorage.getItem(entryKey) as string)).toEqual({ gap: 5 })
-    expect(screen.getByTestId('reader').textContent).toContain('5')
+    expect(screen.getByTestId('reader').textContent).toBe('5')
   })
 
   test('shows a value another tab wrote before it subscribed', () => {
@@ -334,7 +334,7 @@ describe('a change landing between a render and its subscription', () => {
       </>,
     )
 
-    expect(screen.getByTestId('reader').textContent).toContain('7')
+    expect(screen.getByTestId('reader').textContent).toBe('7')
   })
 
   test('resets to the initial value when the entry was removed before it subscribed', () => {
@@ -348,7 +348,7 @@ describe('a change landing between a render and its subscription', () => {
     )
 
     expect(localStorage.getItem(entryKey)).toBeNull()
-    expect(screen.getByTestId('reader').textContent).toContain('0')
+    expect(screen.getByTestId('reader').textContent).toBe('0')
   })
 
   test.each(STRICT_MODES)('keeps its initial value when the entry was absent all along (%s)', (_, reactStrictMode) => {
@@ -379,7 +379,7 @@ describe('a change landing between a render and its subscription', () => {
 
       render(<ThemeConsumer onSettingsSeen={onSettingsSeen} />, { reactStrictMode })
 
-      expect(screen.getByTestId('theme').textContent).toContain('dark')
+      expect(screen.getByTestId('theme').textContent).toBe('dark')
       // StrictMode runs the effect a second time on purpose, for the same value.
       // Checking the storage as it subscribes must not hand back a new object
       // decoded from an unchanged entry, which would run the effect again.

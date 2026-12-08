@@ -31,7 +31,7 @@ describe('a write while a key change is held back', () => {
 
     await flushPendingWork()
 
-    expect(screen.getByTestId('value').textContent).toContain('5')
+    expect(screen.getByTestId('value').textContent).toBe('5')
 
     const setterBeforeTransition = committedSetter
 
@@ -44,7 +44,7 @@ describe('a write while a key change is held back', () => {
     })
 
     expect(readEntry()).toEqual({ alpha: 6, beta: 50 })
-    expect(screen.getByTestId('value').textContent).toContain('6')
+    expect(screen.getByTestId('value').textContent).toBe('6')
     expect(committedSetter).toBe(setterBeforeTransition)
     expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
   })
@@ -83,7 +83,7 @@ describe('a setter that escaped a render React discarded', () => {
     })
 
     expect(readEntry()).toEqual({ alpha: 5, beta: 101 })
-    expect(screen.getByTestId('value').textContent).toContain('5')
+    expect(screen.getByTestId('value').textContent).toBe('5')
   })
 })
 
@@ -284,7 +284,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
     await flushPendingWork()
 
-    expect(screen.getByTestId('value').textContent).toContain('a:1')
+    expect(screen.getByTestId('value').textContent).toBe('a:1')
 
     holdReads()
 
@@ -292,7 +292,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
       rerender(<LayoutCallHolder definition={definition} itemKey="b" call={call} />)
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('b:0')
+    expect(screen.getByTestId('value').textContent).toBe('b:0')
     expect(readEntry()).toEqual({ a: 1, b: 10 })
 
     await act(async () => {
@@ -300,7 +300,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
     })
     await flushPendingWork()
 
-    expect(screen.getByTestId('value').textContent).toContain('b:11')
+    expect(screen.getByTestId('value').textContent).toBe('b:11')
     expect(readEntry()).toEqual({ a: 1, b: 11 })
   })
 

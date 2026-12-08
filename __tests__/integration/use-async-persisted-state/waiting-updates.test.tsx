@@ -106,7 +106,7 @@ describe('an update that waits for storage while its visit is paused or run agai
       heldRead(0).release()
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('10')
+    expect(screen.getByTestId('value').textContent).toBe('10')
 
     act(() => {
       rerender(view('hidden'))
@@ -134,7 +134,7 @@ describe('an update that waits for storage while its visit is paused or run agai
 
     await flushPendingWork()
 
-    expect(screen.getByTestId('value').textContent).toContain('12')
+    expect(screen.getByTestId('value').textContent).toBe('12')
     expect(readEntry()).toEqual({ a: 12 })
   })
 
@@ -146,7 +146,7 @@ describe('an update that waits for storage while its visit is paused or run agai
     await flushPendingWork()
     await flushPendingWork()
 
-    expect(screen.getByTestId('value').textContent).toContain('6')
+    expect(screen.getByTestId('value').textContent).toBe('6')
     expect(readEntry()).toEqual({ visits: 6 })
   })
 })
