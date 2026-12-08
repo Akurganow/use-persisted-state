@@ -82,7 +82,8 @@ describe('mount order', () => {
 
 describe('pending loads', () => {
   test('does not overwrite a value set before the initial load resolved', async () => {
-    // Unreported, so no report check can restore the set value after a load replaced it; only the load's own guard stands.
+    // Unreported, so no report check can restore the set value after a load replaced it; only the load's
+    // own guard stands.
     const { releaseAndSettle, definition } = setupAsync(
       { foo: 'persisted' },
       { deferredReads: 1, ownChanges: 'unreported' },
@@ -139,23 +140,27 @@ const MountSetterParent = ({ definition }: { definition: AsyncPersistedStateDefi
 
 describe('a value set in the commit that starts the load', () => {
   test.each([
-    ['an adapter that reports its own writes', 'immediate', false],
-    ['an adapter that reports its own writes, under StrictMode', 'immediate', true],
-    ['an adapter that does not report its own writes', 'unreported', false],
-    ['an adapter that does not report its own writes, under StrictMode', 'unreported', true],
-  ] as const)('survives the load (%s)', async (_, ownChanges, reactStrictMode) => {
-    const { readEntry, holdReads, heldReadCount, releaseAndSettle, definition } = setupAsync(undefined, { ownChanges })
+    ['an adapter that reports its own writes', 'immediate', false, 3],
+    ['an adapter that reports its own writes, under StrictMode', 'immediate', true, 6],
+    ['an adapter that does not report its own writes', 'unreported', false, 2],
+    ['an adapter that does not report its own writes, under StrictMode', 'unreported', true, 4],
+  ] as const)('survives the load (%s)', async (_, ownChanges, reactStrictMode, readsInAll) => {
+    const { get, readEntry, holdReads, heldReadCount, releaseAndSettle, definition } = setupAsync(undefined, {
+      ownChanges,
+    })
 
     holdReads()
     render(<MountSetterParent definition={definition} />, { reactStrictMode })
     await flushPendingWork()
 
     // Only the write's own read is out; the load's read waits behind the write. A load that read at once would
-    // be held too, and would apply the initial value over the set one before a later report could restore it.
+    // be held too, so the count would be 2.
     expect(heldReadCount()).toBe(1)
 
+    // Each load reads only after the write ahead of it lands, and reports and StrictMode add reads. Wait for the
+    // exact total, then settle the last one.
     await releaseAndSettle()
-    // Drains what the release starts: the write's landing, then the load's read behind it.
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(readsInAll), { interval: 1 })
     await flushPendingWork()
 
     expect(readEntry()).toEqual({ k: 42 })

@@ -22,8 +22,8 @@ interface FakeAsyncStorageOptions {
   deferredReads?: number
   /**
    * How the fake reports its own `set` and `remove`: `'immediate'` inside the call, `'queued'` until
-   * `deliverChanges` (as an extension backend may, after the write settled), `'unreported'` never (as a backend
-   * that announces only other writers' changes).
+   * `deliverChanges`, after the write settled, and `'unreported'` never. `docs/storage-api.md` requires no order
+   * between a write and its report, nor that a backend report its own writes at all.
    */
   ownChanges?: OwnChanges
   /**
@@ -176,7 +176,7 @@ export function createFakeAsyncStorage({
     remove,
     /** Settles the oldest `count` held reads; with no count, stops holding and settles them all. */
     releaseReads,
-    /** Releases reads as `releaseReads` does, then flushes the work each one starts. */
+    /** Releases reads as `releaseReads` does, then flushes one round trip. */
     releaseAndSettle: async (count?: number): Promise<void> => {
       releaseReads(count)
       await flushPendingWork()

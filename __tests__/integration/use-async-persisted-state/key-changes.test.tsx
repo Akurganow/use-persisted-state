@@ -121,7 +121,8 @@ describe('changing key', () => {
     await waitFor(() => expect(result.current[0]).toBe('persisted-first'))
 
     rerender({ itemKey: 'second', initialValue: 'initial-second' })
-    // The first render after the key change already shows the initial value, so wait for the load of `second`.
+    // The first render after the key change already shows the initial value, so a wait would pass before the
+    // load of `second` runs. Flush instead, then assert.
     await flushPendingWork()
 
     expect(result.current[0]).toBe('initial-second')

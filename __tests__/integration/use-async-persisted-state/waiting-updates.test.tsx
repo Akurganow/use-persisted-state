@@ -385,8 +385,6 @@ describe('a report checked while an updater waits for storage', () => {
 
     await flushPendingWork()
 
-    const load = heldRead(0)
-
     act(() => {
       writeExternally({ [entryKey]: JSON.stringify({ a: 20 }) })
     })
@@ -400,6 +398,7 @@ describe('a report checked while an updater waits for storage', () => {
     // Held: the load, the report check and the updater's read.
     expect(heldReadCount()).toBe(3)
 
+    const load = heldRead(0)
     const reportCheck = heldRead(1)
     const updaterRead = heldRead(2)
 
