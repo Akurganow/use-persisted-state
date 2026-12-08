@@ -9,8 +9,21 @@ tags:
 
 ## Testing
 
-Vitest and React Testing Library in a jsdom environment. Web storage is jsdom's own `localStorage`
-and `sessionStorage`; extension storage is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
+Vitest and React Testing Library. Web storage is jsdom's own `localStorage` and `sessionStorage`;
+extension storage is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
+
+### Where a test goes
+
+Each kind is a Vitest project in `vitest.config.mts`, with its own directory and environment:
+
+| Directory | Kind | Environment | Script |
+| --- | --- | --- | --- |
+| `__tests__/unit/` | One module under test, rendered by nothing | jsdom | `npm run test:unit` |
+| `__tests__/integration/` | A hook rendered by React Testing Library with a storage adapter or fake | jsdom | `npm run test:integration` |
+| `__tests__/functional/` | The package as a consumer uses it, such as a server render or an import without a DOM | Node | `npm run test:functional` |
+
+A fixture that tests of more than one file use lives in `__tests__/helpers/`, which holds no tests.
+`npm test` runs every kind.
 
 ### Prove sensitivity
 
@@ -33,7 +46,7 @@ fix both the behaviour and any test that enshrines it.
 ### Test the real target
 
 A suite run against the wrong branch, environment, or build proves nothing. In particular, jsdom has
-`window`, so SSR import coverage must run in a Node environment.
+`window`, so SSR and import checks belong in `__tests__/functional/`, which runs in Node.
 
 ### Practice
 

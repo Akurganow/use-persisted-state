@@ -1,16 +1,14 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 
-import type { AsyncStorage, Storage, StorageChangeListener } from '../src'
+import type { AsyncStorage, Storage, StorageChangeListener } from '../../src'
 
-import { clearPersistedState, definePersistedState, useAsyncPersistedState, usePersistedState } from '../src'
-import { local as asyncStorage } from '../src/storages/browser-storage'
-import syncStorage from '../src/storages/local-storage'
-import { countRenders, createCountingStorage, settle } from './helpers/render-loop'
+import { clearPersistedState, definePersistedState, useAsyncPersistedState, usePersistedState } from '../../src'
+import { local as asyncStorage } from '../../src/storages/browser-storage'
+import { countRenders, createCountingStorage, settle } from '../helpers/render-loop'
+import { SYNC_ENTRY, syncDefinition } from '../helpers/sync-definition'
 
-const SYNC_ENTRY = 'persisted_state_hook:sync-definition'
 const ASYNC_ENTRY = 'persisted_state_hook:async-definition'
 
-const syncDefinition = definePersistedState('sync-definition', syncStorage)
 const asyncDefinition = definePersistedState('async-definition', asyncStorage)
 
 const readAsyncEntry = async (): Promise<string | undefined> => (await asyncStorage.get(ASYNC_ENTRY))[ASYNC_ENTRY]
@@ -93,22 +91,6 @@ describe('clearPersistedState', () => {
   beforeEach(async () => {
     localStorage.clear()
     await asyncStorage.remove(ASYNC_ENTRY)
-  })
-
-  test('removes the entry of a synchronous definition and returns undefined', () => {
-    localStorage.setItem(SYNC_ENTRY, JSON.stringify({ count: 3 }))
-
-    expect(clearPersistedState(syncDefinition)).toBeUndefined()
-    expect(localStorage.getItem(SYNC_ENTRY)).toBeNull()
-  })
-
-  test('throws a TypeError naming definePersistedState for a value that is not a definition', () => {
-    expect(() => clearPersistedState(undefined as never)).toThrow(
-      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('definePersistedState') }),
-    )
-    expect(() => clearPersistedState((() => undefined) as never)).toThrow(
-      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('definePersistedState') }),
-    )
   })
 
   test('returns a promise for an asynchronous definition, and a clear right after a set leaves no entry', async () => {

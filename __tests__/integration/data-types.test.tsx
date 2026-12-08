@@ -1,6 +1,6 @@
-import { clearPersistedState, definePersistedState, usePersistedState } from '../src'
+import { clearPersistedState, definePersistedState, usePersistedState } from '../../src'
 import { renderHook, act } from '@testing-library/react'
-import storage from '../src/storages/local-storage'
+import storage from '../../src/storages/local-storage'
 
 const entryKey = 'persisted_state_hook:dataTypes'
 const definition = definePersistedState('dataTypes', storage)

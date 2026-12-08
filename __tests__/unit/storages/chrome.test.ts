@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
-import * as chromeStorage from '../../src/storages/chrome-storage'
-import isAsyncStorage from '../../src/utils/is-async-storage'
+import * as chromeStorage from '../../../src/storages/chrome-storage'
+import isAsyncStorage from '../../../src/utils/is-async-storage'
 
 // The adapter registers its one extension listener when it is imported. `clearMocks` erases the record of
 // that call before each case, so the listener is read once, before the first case.

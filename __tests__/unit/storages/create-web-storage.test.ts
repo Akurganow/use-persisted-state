@@ -1,4 +1,4 @@
-import createWebStorage from '../../src/utils/create-web-storage'
+import createWebStorage from '../../../src/utils/create-web-storage'
 
 function createMemoryArea(entries: { [key: string]: string }): globalThis.Storage {
   const store = new Map(Object.entries(entries))

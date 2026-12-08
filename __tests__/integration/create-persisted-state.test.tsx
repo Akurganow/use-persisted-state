@@ -1,6 +1,6 @@
-import { clearPersistedState, definePersistedState, usePersistedState } from '../src'
-import storage from '../src/storages/local-storage'
-import createStorage from '../src/utils/create-web-storage'
+import { clearPersistedState, definePersistedState, usePersistedState } from '../../src'
+import storage from '../../src/storages/local-storage'
+import createStorage from '../../src/utils/create-web-storage'
 import React, {
   Component,
   Profiler,
@@ -13,57 +13,17 @@ import React, {
   useState,
 } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
-import type { Storage as StorageAdapter, StorageChangeListener } from '../src/@types/storage'
-import type { PersistedStateDefinition, UsePersistedState } from '../src/@types/hook'
+import type { Storage as StorageAdapter, StorageChangeListener } from '../../src/@types/storage'
+import type { PersistedStateDefinition, UsePersistedState } from '../../src/@types/hook'
 import {
   STRICT_MODES,
   type SuspenseGate,
   Suspender,
   createSuspenseGate,
   renderWithHeldBackKeyChange,
-} from './helpers/render-harness'
-import { catchThrown } from './helpers/outcomes'
-
-/** A silent backend: unlike the async fake, it never fires a change event for its own writes. */
-function createFakeSyncStorage(entries: { [key: string]: string } = {}) {
-  const stored: { [key: string]: string } = { ...entries }
-  const get = vi.fn((keys: string | string[]) => {
-    const result: { [key: string]: string } = {}
-
-    for (const key of Array.isArray(keys) ? keys : [keys]) {
-      if (key in stored) result[key] = stored[key]
-    }
-
-    return result
-  })
-  const set = vi.fn((items: { [key: string]: string }) => {
-    Object.assign(stored, items)
-  })
-  const remove = vi.fn((keys: string | string[]) => {
-    for (const key of Array.isArray(keys) ? keys : [keys]) delete stored[key]
-  })
-  const fakeStorage: StorageAdapter = {
-    get,
-    set,
-    remove,
-    onChanged: {
-      addListener: () => undefined,
-      removeListener: () => undefined,
-      hasListener: () => false,
-    },
-  }
-
-  return { fakeStorage, get, set, remove, stored }
-}
-
-/** A definition on a fresh silent fake, seeded with `item` when given; a fresh fake lets every case share one name. */
-function setupSync(item?: object) {
-  const entryKey = 'persisted_state_hook:fixture'
-  const fake = createFakeSyncStorage(item ? { [entryKey]: JSON.stringify(item) } : {})
-  const definition = definePersistedState('fixture', fake.fakeStorage)
-
-  return { ...fake, entryKey, definition, readEntry: (): unknown => JSON.parse(fake.stored[entryKey]) }
-}
+} from '../helpers/render-harness'
+import { catchThrown } from '../helpers/outcomes'
+import { createFakeSyncStorage, setupSync } from '../helpers/fake-sync-storage'
 
 // Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
 beforeEach(() => {
@@ -2194,16 +2154,5 @@ describe('write failures', () => {
 
     expect(thrownBySetter).toBe(failure)
     expect(result.current[0]).toBe('requested')
-  })
-
-  test('propagates a backend remove failure unchanged', () => {
-    const failure = new Error('remove failed')
-    const { remove, definition } = setupSync()
-
-    remove.mockImplementationOnce(() => {
-      throw failure
-    })
-
-    expect(catchThrown(() => clearPersistedState(definition))).toBe(failure)
   })
 })

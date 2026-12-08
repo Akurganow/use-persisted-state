@@ -1,4 +1,4 @@
-import createWebStorage from '../../src/utils/create-web-storage'
+import createWebStorage from '../../../src/utils/create-web-storage'
 
 // Its own file: the shared subscription is released only when the route table
 // reaches zero, and a fresh module registry per file is what makes that path

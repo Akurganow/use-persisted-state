@@ -55,6 +55,7 @@ untouched.
 | Task | Command |
 | --- | --- |
 | Run tests | `npm test` |
+| Run one kind of tests | `npm run test:unit`, `npm run test:integration` or `npm run test:functional` |
 | Run tests in watch mode | `npm run test:watch` |
 | Type-check the tests | `npm run typecheck` |
 | Lint (Biome) | `npm run lint` |
@@ -67,8 +68,9 @@ untouched.
 
 ## Testing
 
-Tests live in `__tests__/` and run on Vitest in a `jsdom` environment, using React Testing
-Library. Web storage is jsdom's own; extension storage is the fake in
+Tests live in `__tests__/` and run on Vitest with React Testing Library, split by kind into
+`unit/`, `integration/` and `functional/`; [the testing rule](.agents/rules/testing.md#where-a-test-goes)
+says where a new test goes. Web storage is jsdom's own; extension storage is the fake in
 `__tests__/helpers/webextension-storage-fake.ts`.
 
 Guidelines:

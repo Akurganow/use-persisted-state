@@ -1,12 +1,12 @@
 import React from 'react'
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 
-import createDefaultPersistedState, { createAsyncPersistedState, createPersistedState } from '../src'
-import type { AsyncStorage, Storage } from '../src'
+import createDefaultPersistedState, { createAsyncPersistedState, createPersistedState } from '../../src'
+import type { AsyncStorage, Storage } from '../../src'
 
-import storage from '../src/storages/local-storage'
-import { local as asyncStorage } from '../src/storages/browser-storage'
-import { countRenders, createCountingStorage, LOOP_GUARD, settle } from './helpers/render-loop'
+import storage from '../../src/storages/local-storage'
+import { local as asyncStorage } from '../../src/storages/browser-storage'
+import { countRenders, createCountingStorage, LOOP_GUARD, settle } from '../helpers/render-loop'
 
 const [useDeprecatedSyncState, clearSync] = createDefaultPersistedState('test', storage)
 const [useDeprecatedAsyncState, clearAsync] = createDefaultPersistedState('test', asyncStorage)
@@ -241,23 +241,6 @@ describe('createPersistedState given an asynchronous storage', () => {
     const [useRejectingState] = createPersistedState('rejecting', rejectingStorage as never)
 
     expect(() => renderHook(() => useRejectingState('count', 0))).toThrow(TypeError)
-    expect(then).toHaveBeenCalledWith(undefined, expect.any(Function))
-  })
-
-  test('makes clear throw a TypeError and claims a rejection of the promise remove returned', () => {
-    const rejection = Promise.reject(new Error('backend unavailable'))
-    const then = vi.spyOn(rejection, 'then')
-    const removingStorage = {
-      get: () => ({}),
-      set: () => undefined,
-      remove: () => rejection,
-      onChanged: { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false },
-    }
-    const [, clear] = createPersistedState('removing', removingStorage as never)
-
-    expect(clear).toThrow(
-      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('createAsyncPersistedState') }),
-    )
     expect(then).toHaveBeenCalledWith(undefined, expect.any(Function))
   })
 })
