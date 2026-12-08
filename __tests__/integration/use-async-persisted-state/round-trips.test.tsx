@@ -1,0 +1,505 @@
+import { clearPersistedState, useAsyncPersistedState } from '../../../src'
+import React from 'react'
+import { renderHook, act, waitFor } from '@testing-library/react'
+import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
+import { setupAsync } from './fixtures'
+
+describe('storage round-trips', () => {
+  test('applies the storage event emitted by its own write', async () => {
+    const { definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState<{ count: number }>(definition, 'own', { count: 0 }))
+    const applied = { count: 1 }
+
+    await act(async () => {
+      await result.current[1](applied)
+    })
+
+    expect(result.current[0]).toEqual(applied)
+    expect(result.current[0]).not.toBe(applied)
+  })
+
+  test.each(STRICT_MODES)(
+    'keeps the identity of a loaded value whose key a write left unchanged (%s)',
+    async (_, reactStrictMode) => {
+      const { definition } = setupAsync({ settings: { theme: 'dark' } })
+      const effectRuns = vi.fn()
+      const { result } = renderHook(
+        () => {
+          const [settings] = useAsyncPersistedState(definition, 'settings', { theme: 'light' })
+          const [count, setCount] = useAsyncPersistedState(definition, 'count', 0)
+
+          React.useEffect(() => {
+            effectRuns(settings)
+          }, [settings])
+
+          return { settings, count, setCount }
+        },
+        { reactStrictMode },
+      )
+
+      await waitFor(() => expect(result.current.settings).toEqual({ theme: 'dark' }))
+
+      const settingsBefore = result.current.settings
+      const runsBefore = effectRuns.mock.calls.length
+
+      await act(async () => {
+        await result.current.setCount(1)
+      })
+      await act(async () => {
+        await result.current.setCount(2)
+      })
+
+      expect(result.current.count).toBe(2)
+      expect(effectRuns).toHaveBeenCalledTimes(runsBefore)
+      expect(result.current.settings).toBe(settingsBefore)
+    },
+  )
+
+  test('applies the stored null again after the caller sets NaN a second time', async () => {
+    const { definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState<number | null>(definition, 'nan', 0))
+
+    await act(async () => {
+      await result.current[1](Number.NaN)
+    })
+
+    expect(result.current[0]).toBeNull()
+
+    await act(async () => {
+      await result.current[1](Number.NaN)
+    })
+
+    expect(result.current[0]).toBeNull()
+  })
+
+  test('rewrites the entry without the key when a setter receives undefined', async () => {
+    // Seeded with the target key, so a setter that never persists leaves
+    // 'persisted' behind for the fresh reader instead of its initial value.
+    const { readEntry, definition } = setupAsync({ target: 'persisted', sibling: 'kept' })
+    const { result } = renderHook(() => useAsyncPersistedState<string | undefined>(definition, 'target', 'initial'))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1](undefined)
+    })
+
+    expect(result.current[0]).toBeUndefined()
+    expect(readEntry()).toEqual({ sibling: 'kept' })
+
+    const { result: reader } = renderHook(() =>
+      useAsyncPersistedState<string | undefined>(definition, 'target', 'fresh initial'),
+    )
+
+    await flushPendingWork()
+
+    expect(reader.current[0]).toBe('fresh initial')
+  })
+})
+
+describe('changes a backend reports after the write that caused them', () => {
+  test.each(STRICT_MODES)(
+    'does not roll back to an echo a newer write has superseded (%s)',
+    async (_, reactStrictMode) => {
+      const { deliverChanges, readEntry, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+      const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0), { reactStrictMode })
+
+      await flushPendingWork()
+
+      await act(async () => {
+        await Promise.all([result.current[1](c => c + 1), result.current[1](c => c + 1)])
+      })
+
+      // Both writes have settled; their reports arrive now, one at a time and in order.
+      await act(async () => {
+        deliverChanges(1)
+      })
+
+      expect(result.current[0]).toBe(2)
+
+      await act(async () => {
+        await result.current[1](c => c + 1)
+      })
+
+      await act(async () => {
+        deliverChanges()
+      })
+
+      expect(result.current[0]).toBe(3)
+      expect(readEntry()).toEqual({ c: 3 })
+    },
+  )
+
+  test('does not apply a report that a write made while it was being checked has overtaken', async () => {
+    const { deliverChanges, readEntry, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1](1)
+    })
+
+    await act(async () => {
+      // Storage still holds what this report describes when it is checked, but the write below is newer.
+      deliverChanges()
+      await result.current[1](2)
+    })
+
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(2)
+    expect(readEntry()).toEqual({ c: 2 })
+  })
+
+  test('does not reset to a removal that its own later write has replaced', async () => {
+    const { deliverChanges, readEntry, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1]('before clear')
+      await clearPersistedState(definition)
+      await result.current[1]('after clear')
+    })
+
+    await act(async () => {
+      deliverChanges(2)
+    })
+
+    expect(result.current[0]).toBe('after clear')
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe('after clear')
+    expect(readEntry()).toEqual({ c: 'after clear' })
+  })
+
+  test('does not take a value from a report whose entry has since been removed', async () => {
+    const { entryKey, deliverChanges, writeExternally, remove, definition } = setupAsync(undefined, {
+      ownChanges: 'queued',
+    })
+    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
+
+    await flushPendingWork()
+
+    writeExternally({ [entryKey]: JSON.stringify({ c: 'from a tab' }) })
+
+    await act(async () => {
+      await remove(entryKey)
+      deliverChanges(1)
+    })
+
+    expect(result.current[0]).toBe('initial')
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe('initial')
+  })
+
+  test('resets on a removal that storage still reflects', async () => {
+    const { deliverChanges, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1]('set')
+      await clearPersistedState(definition)
+    })
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe('initial')
+  })
+
+  test('keeps a checked report over the older snapshot of a mount load still in flight', async () => {
+    // The mount load's read is held; the check of the report below reads, and settles, first.
+    const { entryKey, get, releaseReads, writeExternally, definition } = setupAsync(undefined, {
+      deferredReads: 1,
+      ownChanges: 'unreported',
+    })
+    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
+
+    await flushPendingWork()
+
+    expect(get).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ c: 'from a tab' }) })
+    })
+
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(result.current[0]).toBe('from a tab')
+
+    // The load read storage before the tab wrote, so applying it now would step back.
+    await act(async () => {
+      releaseReads()
+    })
+
+    expect(result.current[0]).toBe('from a tab')
+  })
+
+  test('checks a report only once its own pending write has landed', async () => {
+    const { set, deliverChanges, holdWrites, releaseWrites, readEntry, definition } = setupAsync(undefined, {
+      ownChanges: 'queued',
+    })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1](1)
+    })
+
+    holdWrites()
+
+    let pendingWrite: void | Promise<void>
+
+    await act(async () => {
+      pendingWrite = result.current[1](2)
+    })
+
+    // The second write is in `set` and has not landed, so storage still holds 1.
+    expect(set).toHaveBeenCalledTimes(2)
+    expect(readEntry()).toEqual({ c: 1 })
+
+    // Storage holds what the report of the first write describes, and no write follows it; only
+    // reading behind the pending write shows that the report is already superseded.
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      releaseWrites()
+      await pendingWrite
+    })
+
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(2)
+    expect(readEntry()).toEqual({ c: 2 })
+  })
+
+  test('keeps its value and reports the failure when checking a report cannot read', async () => {
+    const { entryKey, get, writeExternally, definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
+    const failure = new Error('storage unavailable')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await flushPendingWork()
+
+    get.mockRejectedValueOnce(failure)
+
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ c: 7 }) })
+    })
+
+    // Applying the change unchecked could step back past a newer write, so it waits for the next
+    // report instead; the failure is not swallowed.
+    expect(consoleError).toHaveBeenCalledWith(expect.any(String), failure)
+    expect(result.current[0]).toBe(0)
+
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ c: 8 }) })
+    })
+
+    expect(result.current[0]).toBe(8)
+  })
+
+  test('decodes its item once when two reports that leave it unchanged are checked together', async () => {
+    const { entryKey, get, holdReads, releaseReads, writeExternally, definition } = setupAsync(undefined, {
+      ownChanges: 'unreported',
+    })
+    const effectRuns = vi.fn()
+    const { result } = renderHook(() => {
+      const state = useAsyncPersistedState<{ n: number }>(definition, 'c', { n: 0 })
+
+      React.useEffect(() => {
+        effectRuns(state[0])
+      }, [state[0]])
+
+      return state
+    })
+
+    await flushPendingWork()
+
+    // Unreported, so the hook keeps holding the value it set rather than one decoded from storage,
+    // and the listener lets every report through to the check.
+    await act(async () => {
+      await result.current[1]({ n: 1 })
+    })
+
+    const readsBefore = get.mock.calls.length
+
+    holdReads()
+
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ c: { n: 1 }, other: 'first' }) })
+      writeExternally({ [entryKey]: JSON.stringify({ c: { n: 1 }, other: 'second' }) })
+    })
+
+    // Both reports are being checked before either has applied.
+    expect(get).toHaveBeenCalledTimes(readsBefore + 2)
+
+    await act(async () => {
+      releaseReads(1)
+    })
+
+    const decoded = result.current[0]
+    const runsAfterFirst = effectRuns.mock.calls.length
+
+    expect(decoded).toEqual({ n: 1 })
+
+    await act(async () => {
+      releaseReads(1)
+    })
+
+    expect(result.current[0]).toBe(decoded)
+    expect(effectRuns).toHaveBeenCalledTimes(runsAfterFirst)
+  })
+
+  test('does not apply a report when the entry it reads back cannot be parsed', async () => {
+    const { entryKey, deliverChanges, writeExternally, definition } = setupAsync(undefined, {
+      ownChanges: 'queued',
+    })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await flushPendingWork()
+
+    writeExternally({ [entryKey]: JSON.stringify({ c: 5 }) })
+    writeExternally({ [entryKey]: '{"c":' })
+
+    await act(async () => {
+      deliverChanges(1)
+    })
+
+    expect(result.current[0]).toBe(0)
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    // The unparsable entry is reported when its own change arrives, and leaves the hook alone.
+    expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(SyntaxError))
+    expect(result.current[0]).toBe(0)
+  })
+
+  test('applies the report of its latest write, as the backend stored it', async () => {
+    const { deliverChanges, definition } = setupAsync(undefined, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<number | null>(definition, 'c', 0))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1](1)
+      await result.current[1](Number.NaN)
+    })
+
+    expect(result.current[0]).toBeNaN()
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBeNull()
+  })
+
+  test('takes another tab write that lands after its own', async () => {
+    const { entryKey, deliverChanges, writeExternally, readEntry, definition } = setupAsync(undefined, {
+      ownChanges: 'queued',
+    })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1](1)
+      await result.current[1](2)
+    })
+
+    writeExternally({ [entryKey]: JSON.stringify({ c: 100 }) })
+
+    await act(async () => {
+      deliverChanges(1)
+    })
+
+    // Storage has moved past the first write, so its report must not take the hook back to it.
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(100)
+    expect(readEntry()).toEqual({ c: 100 })
+  })
+
+  test('keeps its own write over another tab write that its write replaced', async () => {
+    const { entryKey, deliverChanges, writeExternally, readEntry, definition } = setupAsync(undefined, {
+      ownChanges: 'queued',
+    })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1](1)
+    })
+
+    writeExternally({ [entryKey]: JSON.stringify({ c: 100, other: 'tab' }) })
+
+    await act(async () => {
+      await result.current[1](2)
+    })
+
+    await act(async () => {
+      deliverChanges(2)
+    })
+
+    expect(result.current[0]).toBe(2)
+
+    await act(async () => {
+      deliverChanges()
+    })
+
+    expect(result.current[0]).toBe(2)
+    expect(readEntry()).toEqual({ c: 2, other: 'tab' })
+  })
+
+  test('takes another tab write equal to an earlier value of its own on an adapter that does not report its writes', async () => {
+    const { entryKey, writeExternally, definition } = setupAsync(undefined, { ownChanges: 'unreported' })
+    const { result } = renderHook(() => useAsyncPersistedState<boolean>(definition, 'on', false))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1](true)
+      await result.current[1](false)
+    })
+
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ on: true }) })
+    })
+
+    expect(result.current[0]).toBe(true)
+  })
+})

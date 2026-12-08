@@ -1,0 +1,245 @@
+import { clearPersistedState, definePersistedState, usePersistedState } from '../../../src'
+import storage from '../../../src/storages/local-storage'
+import createStorage from '../../../src/utils/create-web-storage'
+import React, { memo, useEffect } from 'react'
+import { renderHook, render, act } from '@testing-library/react'
+import type { Storage as StorageAdapter } from '../../../src/@types/storage'
+import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
+import { setupSync } from './fixtures'
+
+// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
+beforeEach(() => {
+  localStorage.clear()
+})
+
+const CountedChild = memo(({ shownValue, onRender }: { shownValue: number; onRender: () => void }) => {
+  onRender()
+
+  return <span>{String(shownValue)}</span>
+})
+
+const HeldValueHolder = ({
+  definition,
+  heldValue,
+  onState,
+  onEffect,
+  onChildRender,
+}: {
+  definition: PersistedStateDefinition
+  heldValue: number
+  onState: (state: UsePersistedState<number>) => void
+  onEffect: () => void
+  onChildRender: () => void
+}) => {
+  const state = usePersistedState(definition, 'held', heldValue)
+
+  onState(state)
+
+  useEffect(() => {
+    onEffect()
+  })
+
+  return <CountedChild shownValue={state[0]} onRender={onChildRender} />
+}
+
+describe('hook defined correctly', () => {
+  const definition = definePersistedState('test', storage)
+
+  beforeEach(() => {
+    clearPersistedState(definition)
+  })
+
+  test('localstorage called correctly', () => {
+    const { result } = renderHook(() => usePersistedState(definition, 'foo', 'bar'))
+    const expected = JSON.stringify({ foo: 'baz' })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+
+    act(() => {
+      result.current[1]('baz')
+    })
+
+    expect(setItem).toHaveBeenLastCalledWith('persisted_state_hook:test', expected)
+    expect(localStorage.getItem('persisted_state_hook:test')).toEqual(expected)
+  })
+})
+
+describe('a web storage with no backing area', () => {
+  const unbackedStorage = createStorage(undefined as unknown as Storage)
+  const definition = definePersistedState('test', unbackedStorage)
+
+  test('keeps the value the hook sets', () => {
+    const { result } = renderHook(() => usePersistedState(definition, 'foo', 'bar'))
+
+    act(() => {
+      result.current[1]('baz')
+    })
+
+    expect(result.current[0]).toBe('baz')
+  })
+})
+
+describe('functional updates', () => {
+  const definition = definePersistedState('updates', storage)
+
+  test('persists every functional update queued in one batch', () => {
+    const { result } = renderHook(() => usePersistedState(definition, 'count', 0))
+
+    act(() => {
+      result.current[1](previous => previous + 1)
+      result.current[1](previous => previous + 1)
+    })
+
+    expect(result.current[0]).toBe(2)
+    expect(JSON.parse(localStorage.getItem('persisted_state_hook:updates') as string)).toEqual({ count: 2 })
+  })
+})
+
+describe('setter identity', () => {
+  const definition = definePersistedState('identity', storage)
+
+  test('survives a re-render but follows a changed key', () => {
+    const { result, rerender } = renderHook(({ itemKey }) => usePersistedState(definition, itemKey, 'value'), {
+      initialProps: { itemKey: 'foo' },
+    })
+    const setterAfterMount = result.current[1]
+
+    rerender({ itemKey: 'foo' })
+
+    expect(result.current[1]).toBe(setterAfterMount)
+
+    // Holding the setter across a key change would keep writing under the old
+    // key, so stability must not be bought with an empty dependency list.
+    rerender({ itemKey: 'bar' })
+
+    expect(result.current[1]).not.toBe(setterAfterMount)
+  })
+
+  test('survives a write made through it', () => {
+    const { result } = renderHook(() => usePersistedState(definition, 'written', 'initial'))
+    const setterBeforeWrite = result.current[1]
+
+    act(() => {
+      result.current[1]('written value')
+    })
+
+    // The write has to have happened, or the identity below holds for the wrong
+    // reason.
+    expect(result.current[0]).toBe('written value')
+
+    // This is what the ref behind the setter is for. Resolving updates against
+    // the state instead would put it in the dependencies, and every write would
+    // hand consumers a new setter - the memoised children they pass it to would
+    // re-render on each one.
+    expect(result.current[1]).toBe(setterBeforeWrite)
+  })
+})
+
+describe('setting the value a hook already holds', () => {
+  // NaN is the value `===` would call changed, so it is what tells `Object.is` apart from it.
+  test.each([
+    ['a number', 3],
+    ['NaN', Number.NaN],
+  ])('leaves children, effects, the value and the setter as they were (%s)', (_, heldValue) => {
+    // Silent, so no report of the write follows it: storage keeps NaN as `null`, and a reported write
+    // would move the hook to that `null` as a change of its own.
+    const { definition } = setupSync()
+    let childRenders = 0
+    let effectRuns = 0
+    let returned: UsePersistedState<number> | undefined
+    const countChildRender = (): void => {
+      childRenders += 1
+    }
+    const countEffectRun = (): void => {
+      effectRuns += 1
+    }
+    const keepState = (state: UsePersistedState<number>): void => {
+      returned = state
+    }
+
+    render(
+      <HeldValueHolder
+        definition={definition}
+        heldValue={heldValue}
+        onState={keepState}
+        onEffect={countEffectRun}
+        onChildRender={countChildRender}
+      />,
+    )
+
+    const before = { childRenders, effectRuns, returned }
+
+    act(() => {
+      returned?.[1](heldValue)
+    })
+
+    // The component itself may be called once to find that nothing changed; nothing it renders or runs
+    // may see a change, and what it returns keeps its identity.
+    expect({ childRenders, effectRuns }).toEqual({ childRenders: before.childRenders, effectRuns: before.effectRuns })
+    expect(returned?.[0]).toBe(before.returned?.[0])
+    expect(returned?.[1]).toBe(before.returned?.[1])
+
+    act(() => {
+      returned?.[1](4)
+    })
+
+    // A real change has to move the counters, or the assertions above hold for a tree that never renders
+    // again at all.
+    expect(effectRuns).toBeGreaterThan(before.effectRuns)
+    expect(childRenders).toBeGreaterThan(before.childRenders)
+  })
+
+  test('shows the last of several values set in one batch, even when it is the one shown', () => {
+    const { definition } = setupSync()
+    const { result } = renderHook(() => usePersistedState(definition, 'batched', 3))
+
+    act(() => {
+      result.current[1](4)
+      result.current[1](3)
+    })
+
+    // The second set equals what the hook rendered, not what it was last given; comparing it with the
+    // rendered value would skip it and leave 4 on screen.
+    expect(result.current[0]).toBe(3)
+  })
+})
+
+describe('concurrent writers on one factory', () => {
+  test('keeps both keys when two hooks write in the same tick', () => {
+    const entryKey = 'persisted_state_hook:syncConcurrent'
+    const entries = new Map<string, string>()
+
+    const memoryStorage: StorageAdapter = {
+      get: keys => {
+        const key = Array.isArray(keys) ? keys[0] : keys
+        const value = entries.get(key)
+
+        return value === undefined ? {} : { [key]: value }
+      },
+      set: items => {
+        for (const [key, value] of Object.entries(items)) entries.set(key, value)
+      },
+      remove: keys => {
+        for (const key of Array.isArray(keys) ? keys : [keys]) entries.delete(key)
+      },
+      onChanged: {
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        hasListener: () => false,
+      },
+    }
+
+    const definition = definePersistedState('syncConcurrent', memoryStorage)
+    const alpha = renderHook(() => usePersistedState<string>(definition, 'alpha', 'initial'))
+    const beta = renderHook(() => usePersistedState<string>(definition, 'beta', 'initial'))
+
+    act(() => {
+      alpha.result.current[1]('one')
+      beta.result.current[1]('two')
+    })
+
+    // The asynchronous path awaits between reading the entry and writing it back, so it keeps both
+    // keys only because its writes queue behind each other. Here the read, the merge and the write
+    // run with nothing in between, so no queue is needed.
+    expect(JSON.parse(entries.get(entryKey) ?? '{}')).toEqual({ alpha: 'one', beta: 'two' })
+  })
+})
