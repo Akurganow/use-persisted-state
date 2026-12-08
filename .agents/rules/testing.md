@@ -1,5 +1,5 @@
 ---
-description: Testing rules - prove a test can fail, never enshrine a bug as the contract
+description: Testing rules - where a test goes, prove a test can fail, never enshrine a bug as the contract
 trigger: always
 tags:
   - testing
@@ -9,8 +9,26 @@ tags:
 
 ## Testing
 
-Vitest and React Testing Library in a jsdom environment. Web storage is jsdom's own `localStorage`
-and `sessionStorage`; extension storage is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
+Vitest and React Testing Library. In the jsdom kinds, web storage is jsdom's own `localStorage` and
+`sessionStorage`, and extension storage is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
+
+### Where a test goes
+
+Each kind is a Vitest project in `vitest.config.mts`, with its own directory and environment:
+
+| Directory | Kind | Environment | Script |
+| --- | --- | --- | --- |
+| `__tests__/unit/` | No React rendering; fakes allowed | jsdom | `npm run test:unit` |
+| `__tests__/integration/` | A hook rendered by React Testing Library with a storage adapter or fake | jsdom | `npm run test:integration` |
+| `__tests__/functional/` | The package in a runtime without a DOM, such as a server render or an import | Node | `npm run test:functional` |
+
+A test goes by its kind. A test that renders nothing but belongs in the `describe` of rendering
+tests stays there, in `integration/`, such as a hook's write failures, `clearPersistedState` or the
+deprecated factories.
+
+A fixture shared by tests in more than one file lives in `__tests__/helpers/`, which holds no tests.
+`__tests__/types/` holds type checks that `npm run typecheck` compiles and no runner executes.
+`npm test` runs every kind. A test file outside the three kind directories does not run.
 
 ### Prove sensitivity
 
@@ -33,7 +51,7 @@ fix both the behaviour and any test that enshrines it.
 ### Test the real target
 
 A suite run against the wrong branch, environment, or build proves nothing. In particular, jsdom has
-`window`, so SSR import coverage must run in a Node environment.
+`window`, so SSR and import checks belong in `__tests__/functional/`, which runs in Node.
 
 ### Practice
 

@@ -1,4 +1,4 @@
-import parsePersistedEntry, { hasOwnPersistedKey } from '../../src/utils/parse-persisted-entry'
+import parsePersistedEntry, { hasOwnPersistedKey } from '../../../src/utils/parse-persisted-entry'
 
 describe('parse-persisted-entry', () => {
   test('returns an empty entry when storage has no value', () => {

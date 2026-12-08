@@ -1,10 +1,10 @@
 import React, { Profiler, memo, useEffect, useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 
-import { definePersistedState, usePersistedState } from '../src'
-import storage from '../src/storages/local-storage'
-import type { UsePersistedState } from '../src/@types/hook'
-import { STRICT_MODES, renderWithHeldBackKeyChange } from './helpers/render-harness'
+import { definePersistedState, usePersistedState } from '../../src'
+import storage from '../../src/storages/local-storage'
+import type { UsePersistedState } from '../../src/@types/hook'
+import { STRICT_MODES, renderWithHeldBackKeyChange } from '../helpers/render-harness'
 
 const entryKey = 'persisted_state_hook:component-tree'
 const definition = definePersistedState('component-tree', storage)

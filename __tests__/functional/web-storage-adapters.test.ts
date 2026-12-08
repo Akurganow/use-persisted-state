@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * SSR check. A jsdom test cannot prove anything here: under jsdom the browser
  * globals exist, so the import would be green by construction. This has to run

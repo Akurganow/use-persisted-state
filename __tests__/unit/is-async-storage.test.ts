@@ -1,6 +1,6 @@
-import isAsyncStorage from '../src/utils/is-async-storage'
-import * as browserStorage from '../src/storages/browser-storage'
-import * as chromeStorage from '../src/storages/chrome-storage'
+import isAsyncStorage from '../../src/utils/is-async-storage'
+import * as browserStorage from '../../src/storages/browser-storage'
+import * as chromeStorage from '../../src/storages/chrome-storage'
 import type { Mock } from 'vitest'
 
 const asyncStorage = {

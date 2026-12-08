@@ -1,12 +1,12 @@
 import React from 'react'
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 
-import createDefaultPersistedState, { createAsyncPersistedState, createPersistedState } from '../src'
-import type { AsyncStorage, Storage } from '../src'
+import createDefaultPersistedState, { createAsyncPersistedState, createPersistedState } from '../../src'
+import type { AsyncStorage, Storage } from '../../src'
 
-import storage from '../src/storages/local-storage'
-import { local as asyncStorage } from '../src/storages/browser-storage'
-import { countRenders, createCountingStorage, LOOP_GUARD, settle } from './helpers/render-loop'
+import storage from '../../src/storages/local-storage'
+import { local as asyncStorage } from '../../src/storages/browser-storage'
+import { countRenders, createCountingStorage, LOOP_GUARD, settle } from '../helpers/render-loop'
 
 const [useDeprecatedSyncState, clearSync] = createDefaultPersistedState('test', storage)
 const [useDeprecatedAsyncState, clearAsync] = createDefaultPersistedState('test', asyncStorage)

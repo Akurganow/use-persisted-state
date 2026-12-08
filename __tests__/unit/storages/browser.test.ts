@@ -1,4 +1,4 @@
-import type * as BrowserStorage from '../../src/storages/browser-storage'
+import type * as BrowserStorage from '../../../src/storages/browser-storage'
 
 type Area = 'local' | 'sync' | 'managed'
 type Items = { [key: string]: unknown }
@@ -85,7 +85,7 @@ describe('browser-storage', function () {
       Object.defineProperty(browser.storage, area, { value: fakes[area], configurable: true, writable: true })
     }
 
-    browserStorage = await vi.importActual<typeof BrowserStorage>('../../src/storages/browser-storage')
+    browserStorage = await vi.importActual<typeof BrowserStorage>('../../../src/storages/browser-storage')
 
     // The import registered the adapter's one extension listener. `clearMocks` erases the record of that call
     // before each case, so the listener is read here, before the first case.

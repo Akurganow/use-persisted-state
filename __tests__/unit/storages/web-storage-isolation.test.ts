@@ -1,6 +1,6 @@
-import localStorageAdapter from '../../src/storages/local-storage'
-import sessionStorageAdapter from '../../src/storages/session-storage'
-import createWebStorage from '../../src/utils/create-web-storage'
+import localStorageAdapter from '../../../src/storages/local-storage'
+import sessionStorageAdapter from '../../../src/storages/session-storage'
+import createWebStorage from '../../../src/utils/create-web-storage'
 
 // Omitting `area` dispatches the unlabelled event a consumer gets when synthesizing one by hand.
 function dispatchStorageEvent(key: string | null, area?: globalThis.Storage): void {

@@ -1,6 +1,6 @@
-import { clearPersistedState, definePersistedState, usePersistedState } from '../src'
-import storage from '../src/storages/local-storage'
-import createStorage from '../src/utils/create-web-storage'
+import { clearPersistedState, definePersistedState, usePersistedState } from '../../src'
+import storage from '../../src/storages/local-storage'
+import createStorage from '../../src/utils/create-web-storage'
 import React, {
   Component,
   Profiler,
@@ -13,16 +13,16 @@ import React, {
   useState,
 } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
-import type { Storage as StorageAdapter, StorageChangeListener } from '../src/@types/storage'
-import type { PersistedStateDefinition, UsePersistedState } from '../src/@types/hook'
+import type { Storage as StorageAdapter, StorageChangeListener } from '../../src/@types/storage'
+import type { PersistedStateDefinition, UsePersistedState } from '../../src/@types/hook'
 import {
   STRICT_MODES,
   type SuspenseGate,
   Suspender,
   createSuspenseGate,
   renderWithHeldBackKeyChange,
-} from './helpers/render-harness'
-import { catchThrown } from './helpers/outcomes'
+} from '../helpers/render-harness'
+import { catchThrown } from '../helpers/outcomes'
 
 /** A silent backend: unlike the async fake, it never fires a change event for its own writes. */
 function createFakeSyncStorage(entries: { [key: string]: string } = {}) {

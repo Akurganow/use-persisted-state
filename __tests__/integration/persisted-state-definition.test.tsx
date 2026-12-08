@@ -1,11 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 
-import type { AsyncStorage, Storage, StorageChangeListener } from '../src'
+import type { AsyncStorage, Storage, StorageChangeListener } from '../../src'
 
-import { clearPersistedState, definePersistedState, useAsyncPersistedState, usePersistedState } from '../src'
-import { local as asyncStorage } from '../src/storages/browser-storage'
-import syncStorage from '../src/storages/local-storage'
-import { countRenders, createCountingStorage, settle } from './helpers/render-loop'
+import { clearPersistedState, definePersistedState, useAsyncPersistedState, usePersistedState } from '../../src'
+import { local as asyncStorage } from '../../src/storages/browser-storage'
+import syncStorage from '../../src/storages/local-storage'
+import { countRenders, createCountingStorage, settle } from '../helpers/render-loop'
 
 const SYNC_ENTRY = 'persisted_state_hook:sync-definition'
 const ASYNC_ENTRY = 'persisted_state_hook:async-definition'

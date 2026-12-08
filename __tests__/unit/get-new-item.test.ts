@@ -1,4 +1,4 @@
-import getNewItem from '../src/utils/get-new-item'
+import getNewItem from '../../src/utils/get-new-item'
 
 describe('get-new-item', () => {
   test('serializes a value into an absent entry', () => {

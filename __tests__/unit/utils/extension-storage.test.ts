@@ -1,4 +1,4 @@
-import { createListenerRegistry, toStorageChanges, toStoredItems } from '../../src/utils/extension-storage'
+import { createListenerRegistry, toStorageChanges, toStoredItems } from '../../../src/utils/extension-storage'
 
 describe('extension-storage', function () {
   describe('listener registry', function () {

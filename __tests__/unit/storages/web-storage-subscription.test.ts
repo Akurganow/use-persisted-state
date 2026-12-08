@@ -1,4 +1,4 @@
-import createWebStorage from '../../src/utils/create-web-storage'
+import createWebStorage from '../../../src/utils/create-web-storage'
 
 // Its own file on purpose: the route table behind the shared subscription is
 // module state, and Vitest gives each test file a fresh module registry. Sharing

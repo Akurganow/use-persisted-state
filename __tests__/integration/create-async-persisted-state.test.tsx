@@ -1,11 +1,11 @@
-import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../src'
-import { local as storage } from '../src/storages/browser-storage'
+import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../../src'
+import { local as storage } from '../../src/storages/browser-storage'
 import React, { Suspense, startTransition, useEffect, useLayoutEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
-import type { AsyncStorage, StorageChange, StorageChangeListener } from '../src/@types/storage'
+import type { AsyncStorage, StorageChange, StorageChangeListener } from '../../src/@types/storage'
 import type { MockInstance } from 'vitest'
-import type { AsyncPersistedStateDefinition, UsePersistedState } from '../src/@types/hook'
+import type { AsyncPersistedStateDefinition, UsePersistedState } from '../../src/@types/hook'
 import {
   STRICT_MODES,
   Suspender,
@@ -13,8 +13,8 @@ import {
   createSuspenseGate,
   flushPendingWork,
   renderWithHeldBackKeyChange,
-} from './helpers/render-harness'
-import { startWrite } from './helpers/outcomes'
+} from '../helpers/render-harness'
+import { startWrite } from '../helpers/outcomes'
 
 type DeferredResolve = () => void
 
