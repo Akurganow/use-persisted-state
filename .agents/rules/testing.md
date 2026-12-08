@@ -9,8 +9,8 @@ tags:
 
 ## Testing
 
-Vitest and React Testing Library. Web storage is jsdom's own `localStorage` and `sessionStorage`;
-extension storage is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
+Vitest and React Testing Library. In the jsdom kinds, web storage is jsdom's own `localStorage` and
+`sessionStorage`, and extension storage is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
 
 ### Where a test goes
 
@@ -18,16 +18,16 @@ Each kind is a Vitest project in `vitest.config.mts`, with its own directory and
 
 | Directory | Kind | Environment | Script |
 | --- | --- | --- | --- |
-| `__tests__/unit/` | One module under test, with no React rendering; fakes allowed | jsdom | `npm run test:unit` |
-| `__tests__/integration/` | A hook rendered by React Testing Library with a storage adapter or fake | jsdom | `npm run test:integration` |
+| `__tests__/unit/` | No React rendering; fakes allowed | jsdom | `npm run test:unit` |
+| `__tests__/integration/` | A hook rendered by React Testing Library with a storage adapter or fake, and the tests of the same `describe` that render nothing | jsdom | `npm run test:integration` |
 | `__tests__/functional/` | The package in a runtime without a DOM, such as a server render or an import | Node | `npm run test:functional` |
 
-A test goes by its kind. One exception: a test that renders nothing stays in the `describe` of an
-integration family it belongs to, such as the write failures of a hook or the deprecated factories.
+A test goes by its kind, and a test that renders nothing stays in its family's `describe`, such as
+the write failures of a hook or the deprecated factories.
 
 A fixture shared by tests in more than one file lives in `__tests__/helpers/`, which holds no tests.
 `__tests__/types/` holds type checks that `npm run typecheck` compiles and no runner executes.
-`npm test` runs every kind. A test file outside the three kind directories does not run at all.
+`npm test` runs every kind. A test file outside the three kind directories does not run.
 
 ### Prove sensitivity
 

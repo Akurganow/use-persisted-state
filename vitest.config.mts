@@ -29,7 +29,7 @@ export default defineConfig({
         },
       },
       {
-        // These suites need an environment without `window`, so they run in Node.
+        // These suites need a runtime without `window` or extension globals, so they run in Node with no setup file.
         extends: true,
         test: {
           name: 'functional',
