@@ -3,7 +3,6 @@ import storage from '../../../src/storages/local-storage'
 import createStorage from '../../../src/utils/create-web-storage'
 import React, { memo, useEffect } from 'react'
 import { renderHook, render, act } from '@testing-library/react'
-import type { Storage as StorageAdapter } from '../../../src/@types/storage'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
 import { setupSync } from './fixtures'
 
@@ -196,30 +195,7 @@ describe('setting the value a hook already holds', () => {
 
 describe('concurrent writers on one factory', () => {
   test('keeps both keys when two hooks write in the same tick', () => {
-    const entryKey = 'persisted_state_hook:syncConcurrent'
-    const entries = new Map<string, string>()
-
-    const memoryStorage: StorageAdapter = {
-      get: keys => {
-        const key = Array.isArray(keys) ? keys[0] : keys
-        const value = entries.get(key)
-
-        return value === undefined ? {} : { [key]: value }
-      },
-      set: items => {
-        for (const [key, value] of Object.entries(items)) entries.set(key, value)
-      },
-      remove: keys => {
-        for (const key of Array.isArray(keys) ? keys : [keys]) entries.delete(key)
-      },
-      onChanged: {
-        addListener: () => undefined,
-        removeListener: () => undefined,
-        hasListener: () => false,
-      },
-    }
-
-    const definition = definePersistedState('syncConcurrent', memoryStorage)
+    const { readEntry, definition } = setupSync()
     const alpha = renderHook(() => usePersistedState<string>(definition, 'alpha', 'initial'))
     const beta = renderHook(() => usePersistedState<string>(definition, 'beta', 'initial'))
 
@@ -231,6 +207,6 @@ describe('concurrent writers on one factory', () => {
     // The asynchronous path awaits between reading the entry and writing it back, so it keeps both
     // keys only because its writes queue behind each other. Here the read, the merge and the write
     // run with nothing in between, so no queue is needed.
-    expect(JSON.parse(entries.get(entryKey) ?? '{}')).toEqual({ alpha: 'one', beta: 'two' })
+    expect(readEntry()).toEqual({ alpha: 'one', beta: 'two' })
   })
 })
