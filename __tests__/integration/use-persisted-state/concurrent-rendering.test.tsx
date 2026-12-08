@@ -10,6 +10,10 @@ import {
 } from '../../helpers/render-harness'
 import { setupSync } from './fixtures'
 
+// Key changes made under a transition, during a render, in a layout effect of the committing render, or in a render
+// React discards go here. One stays in key-changes.test.tsx with its describe: "a key change made before the state
+// caught up with the previous one", where a parent's layout effect turns the key again.
+
 /**
  * A write to the committed key while a key change is held back has to land exactly as it would with
  * nothing held back, not by way of a fresh read of the key that only happens to show the same number.

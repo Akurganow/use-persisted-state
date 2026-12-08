@@ -11,6 +11,10 @@ import {
 } from '../../helpers/render-harness'
 import { setupAsync } from './fixtures'
 
+// Key changes made under a transition, during a render, in a layout effect of the committing render, or in a render
+// React discards go here. One stays in key-changes.test.tsx with its describe: "changing key › keeps the committed key
+// initial value while a new key render is suspended", which changes the key under a transition.
+
 describe('a write while a key change is held back', () => {
   test('is shown, with the setter and the subscription kept', async () => {
     // Unreported, so only the write itself can change what is shown.
