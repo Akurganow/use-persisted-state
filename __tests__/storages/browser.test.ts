@@ -5,7 +5,7 @@ type Items = { [key: string]: unknown }
 
 const areas: Area[] = ['local', 'sync', 'managed']
 
-// jest-webextension-mock's functions ignore `this`, so they cannot tell a torn-off method from a bound
+// The extension-storage fake's functions ignore `this`, so they cannot tell a torn-off method from a bound
 // one. Chrome's `StorageArea`s can: each area is its own gin::Wrappable type, and gin rejects a call
 // whose receiver is not an instance of that exact type with `TypeError: Illegal invocation`, before the
 // call reaches the browser, as a WebIDL operation does. A private field is the same brand check: every
@@ -79,17 +79,17 @@ describe('browser-storage', function () {
 
   // The adapter reads `browser.storage.<area>` once, at import, so the fakes go in first. Importing once
   // keeps the module's single `onChanged` subscription from piling up across cases.
-  beforeAll(function () {
+  beforeAll(async function () {
     for (const area of areas) {
       originals.set(area, browser.storage[area])
       Object.defineProperty(browser.storage, area, { value: fakes[area], configurable: true, writable: true })
     }
 
-    browserStorage = jest.requireActual<typeof BrowserStorage>('../../src/storages/browser-storage')
+    browserStorage = await vi.importActual<typeof BrowserStorage>('../../src/storages/browser-storage')
 
     // The import registered the adapter's one extension listener. `clearMocks` erases the record of that call
     // before each case, so the listener is read here, before the first case.
-    extensionListener = jest.mocked(browser.storage.onChanged.addListener).mock.calls[0][0]
+    extensionListener = vi.mocked(browser.storage.onChanged.addListener).mock.calls[0][0]
   })
 
   beforeEach(function () {
@@ -165,7 +165,7 @@ describe('browser-storage', function () {
       })
 
       test("onChanged routes an extension change to its own area's listeners only, with non-string values as null", function () {
-        const listeners = { local: jest.fn(), sync: jest.fn(), managed: jest.fn() }
+        const listeners = { local: vi.fn(), sync: vi.fn(), managed: vi.fn() }
 
         for (const other of areas) browserStorage[other].onChanged.addListener(listeners[other])
 

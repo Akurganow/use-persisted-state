@@ -29,7 +29,7 @@ describe('create-web-storage', function () {
   const storage = createWebStorage(localStorage)
 
   test('should add and remove listener', function () {
-    const listener = jest.fn()
+    const listener = vi.fn()
 
     storage.onChanged.addListener(listener)
 
@@ -42,7 +42,7 @@ describe('create-web-storage', function () {
 
   // The hooks remove their listener on cleanup without asking `hasListener` first.
   test('ignores the removal of a listener that is not registered', function () {
-    expect(() => storage.onChanged.removeListener(jest.fn())).not.toThrow()
+    expect(() => storage.onChanged.removeListener(vi.fn())).not.toThrow()
   })
 
   test('should work correctly', function () {
@@ -66,9 +66,8 @@ describe('create-web-storage', function () {
     expect(storage.get(['key2', 'key3'])).toEqual({})
   })
 
-  // Driven through a spec-faithful area rather than the global: the published
-  // build of jest-localstorage-mock reads `getItem` as `this[key] || null`, so
-  // its own store cannot hold an empty string and would hide the case entirely.
+  // Driven through an in-memory area rather than the global, so the case does
+  // not depend on the environment's own `localStorage`.
   test('should read back a stored empty string', function () {
     const emptyStringStorage = createWebStorage(createMemoryArea({ emptyKey: '' }))
 
@@ -83,7 +82,7 @@ describe('create-web-storage', function () {
   // nothing mints a fresh value from an operation that removed nothing.
   test('should report a removal only for a key that held something', function () {
     const removalStorage = createWebStorage(createMemoryArea({ present: 'value', emptyKey: '' }))
-    const listener = jest.fn()
+    const listener = vi.fn()
 
     removalStorage.onChanged.addListener(listener)
 
@@ -112,7 +111,7 @@ describe('create-web-storage', function () {
   // listener ever sees it.
   test('should carry a __proto__ storage key through write, read and notify', function () {
     const protoStorage = createWebStorage(createMemoryArea({}))
-    const listener = jest.fn()
+    const listener = vi.fn()
 
     // Every `__proto__` below is a computed key on purpose: written as a literal
     // it would set the prototype instead, and the case would assert nothing.
@@ -135,7 +134,7 @@ describe('create-web-storage', function () {
 
   test('should report nothing for a write of no items', function () {
     const emptyWriteStorage = createWebStorage(createMemoryArea({}))
-    const listener = jest.fn()
+    const listener = vi.fn()
 
     emptyWriteStorage.onChanged.addListener(listener)
 
@@ -164,7 +163,7 @@ describe('create-web-storage', function () {
     test('should report every key it knew held a value as removed by a clear', function () {
       const area = createMemoryArea({ first: 'one', second: 'two', untouched: 'three' })
       const clearedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       clearedStorage.get(['first', 'second'])
       clearedStorage.onChanged.addListener(listener)
@@ -189,7 +188,7 @@ describe('create-web-storage', function () {
     test('should not report a clear for a key that held nothing', function () {
       const area = createMemoryArea({ removed: 'value' })
       const clearedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       clearedStorage.get(['absent', 'removed'])
       clearedStorage.remove('removed')
@@ -211,7 +210,7 @@ describe('create-web-storage', function () {
     test('should not report a clear for a key written again since', function () {
       const area = createMemoryArea({ rewritten: 'before' })
       const clearedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       clearedStorage.get('rewritten')
       clearedStorage.onChanged.addListener(listener)
@@ -236,7 +235,7 @@ describe('create-web-storage', function () {
     test('should report a clear for a key it learned of from a keyed event', function () {
       const area = createMemoryArea({})
       const clearedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       clearedStorage.onChanged.addListener(listener)
 
@@ -259,7 +258,7 @@ describe('create-web-storage', function () {
     test('should ignore a storage event that carries no key at all', function () {
       const area = createMemoryArea({ known: 'value' })
       const keyedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       keyedStorage.get('known')
       keyedStorage.onChanged.addListener(listener)
@@ -286,7 +285,7 @@ describe('create-web-storage', function () {
     test('should act on a clear only when it names the area', function () {
       const area = createMemoryArea({ known: 'value' })
       const clearedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       clearedStorage.get('known')
       clearedStorage.onChanged.addListener(listener)
@@ -308,7 +307,7 @@ describe('create-web-storage', function () {
     test('should forget a key that get finds absent', function () {
       const area = createMemoryArea({ known: 'value' })
       const clearedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       clearedStorage.get('known')
       area.removeItem('known')
@@ -329,7 +328,7 @@ describe('create-web-storage', function () {
     test('should forget a key that remove finds absent', function () {
       const area = createMemoryArea({ known: 'value' })
       const clearedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       clearedStorage.get('known')
       area.removeItem('known')
@@ -350,7 +349,7 @@ describe('create-web-storage', function () {
     test('should report a cleared key once, not again on a later clear', function () {
       const area = createMemoryArea({ known: 'value' })
       const clearedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       clearedStorage.get('known')
       clearedStorage.onChanged.addListener(listener)
@@ -373,7 +372,7 @@ describe('create-web-storage', function () {
     test('should report a change to the empty-string key', function () {
       const area = createMemoryArea({})
       const keyedStorage = createWebStorage(area)
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       keyedStorage.onChanged.addListener(listener)
 
@@ -394,7 +393,7 @@ describe('create-web-storage', function () {
     const inertStorage = createWebStorage(undefined)
 
     test('should add and remove listener', function () {
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       inertStorage.onChanged.addListener(listener)
 

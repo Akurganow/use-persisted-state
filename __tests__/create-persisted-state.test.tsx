@@ -27,7 +27,7 @@ import { catchThrown } from './helpers/outcomes'
 /** A silent backend: unlike the async fake, it never fires a change event for its own writes. */
 function createFakeSyncStorage(entries: { [key: string]: string } = {}) {
   const stored: { [key: string]: string } = { ...entries }
-  const get = jest.fn((keys: string | string[]) => {
+  const get = vi.fn((keys: string | string[]) => {
     const result: { [key: string]: string } = {}
 
     for (const key of Array.isArray(keys) ? keys : [keys]) {
@@ -36,10 +36,10 @@ function createFakeSyncStorage(entries: { [key: string]: string } = {}) {
 
     return result
   })
-  const set = jest.fn((items: { [key: string]: string }) => {
+  const set = vi.fn((items: { [key: string]: string }) => {
     Object.assign(stored, items)
   })
-  const remove = jest.fn((keys: string | string[]) => {
+  const remove = vi.fn((keys: string | string[]) => {
     for (const key of Array.isArray(keys) ? keys : [keys]) delete stored[key]
   })
   const fakeStorage: StorageAdapter = {
@@ -80,13 +80,14 @@ describe('hook defined correctly', () => {
   test('localstorage called correctly', () => {
     const { result } = renderHook(() => usePersistedState(definition, 'foo', 'bar'))
     const expected = JSON.stringify({ foo: 'baz' })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
 
     act(() => {
       result.current[1]('baz')
     })
 
-    expect(localStorage.setItem).toHaveBeenLastCalledWith('persisted_state_hook:test', expected)
-    expect(localStorage.__STORE__['persisted_state_hook:test']).toEqual(expected)
+    expect(setItem).toHaveBeenLastCalledWith('persisted_state_hook:test', expected)
+    expect(localStorage.getItem('persisted_state_hook:test')).toEqual(expected)
   })
 })
 
@@ -112,7 +113,7 @@ describe('reference initial values', () => {
     localStorage.setItem('persisted_state_hook:loop', JSON.stringify({ inlineObject: { count: 1 } }))
 
     // With the defect present the sync effect loop would exhaust React's update
-    // depth or hang jest, so the run is capped by an explicit render budget.
+    // depth or hang the runner, so the run is capped by an explicit render budget.
     const renderBudget = 60
     let renders = 0
 
@@ -142,7 +143,7 @@ describe('functional updates', () => {
     })
 
     expect(result.current[0]).toBe(2)
-    expect(JSON.parse(localStorage.__STORE__['persisted_state_hook:updates'])).toEqual({ count: 2 })
+    expect(JSON.parse(localStorage.getItem('persisted_state_hook:updates') as string)).toEqual({ count: 2 })
   })
 })
 
@@ -190,7 +191,7 @@ describe('changing key', () => {
     // A hook still showing the previous key's value writes that value back under
     // the new key, destroying whatever the new key held.
     expect(result.current[0]).toBe('BETA-edited')
-    expect(JSON.parse(localStorage.__STORE__['persisted_state_hook:keys'])).toEqual({
+    expect(JSON.parse(localStorage.getItem('persisted_state_hook:keys') as string)).toEqual({
       alpha: 'ALPHA',
       beta: 'BETA-edited',
     })
@@ -202,7 +203,7 @@ describe('changing key', () => {
       JSON.stringify({ alpha: { name: 'ALPHA' }, beta: { name: 'BETA' } }),
     )
 
-    const effectRuns = jest.fn()
+    const effectRuns = vi.fn()
     const { result, rerender } = renderHook(
       ({ itemKey }) => {
         const [record] = usePersistedState(localStorageDefinition, itemKey, { name: '' })
@@ -286,7 +287,7 @@ describe('a write while a key change is held back', () => {
   test('keeps the setter, the subscription, the storage reads and the caller value of a plain write', async () => {
     // Silent, so the write is never reported back and the hook keeps the caller's own object.
     const { fakeStorage, get, definition } = setupSync({ alpha: { n: 5 }, beta: { n: 50 } })
-    const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
+    const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
     let shownValue: { n: number } | undefined
     let committedSetter: UsePersistedState<{ n: number }>[1] = () => undefined
     let alphaRenderReads = 0
@@ -322,7 +323,7 @@ describe('a write while a key change is held back', () => {
 
     await holdBackKeyChange()
 
-    expect(screen.getByTestId('value')).toHaveTextContent('6')
+    expect(screen.getByTestId('value').textContent).toContain('6')
 
     const heldBackWrite = { n: 7 }
     const subscriptionsBeforeWrite = addListener.mock.calls.length
@@ -335,7 +336,7 @@ describe('a write while a key change is held back', () => {
     // storage instead of the caller's own object, after a read a plain write does not make while
     // rendering, with a setter of a new identity, and with the subscription renewed for a key that
     // never changed.
-    expect(screen.getByTestId('value')).toHaveTextContent('7')
+    expect(screen.getByTestId('value').textContent).toContain('7')
     expect(shownValue).toBe(heldBackWrite)
     expect(alphaRenderReads).toBe(0)
     expect(committedSetter).toBe(setterBeforeTransition)
@@ -365,7 +366,7 @@ describe('a write while a key change is held back', () => {
 
     // The discarded render prepared `beta` but never committed it, so `alpha` is still the key on screen
     // and its updater starts from the value shown there.
-    expect(screen.getByTestId('value')).toHaveTextContent('6')
+    expect(screen.getByTestId('value').textContent).toContain('6')
     expect(readEntry()).toEqual({ alpha: 6, beta: 50 })
   })
 
@@ -393,7 +394,7 @@ describe('a write while a key change is held back', () => {
     // Setters update React state optimistically before persistence. Reading the key again in place of
     // that update would replace the optimistic value with what storage still holds.
     expect(readEntry()).toEqual({ alpha: 5, beta: 50 })
-    expect(screen.getByTestId('value')).toHaveTextContent('6')
+    expect(screen.getByTestId('value').textContent).toContain('6')
   })
 })
 
@@ -461,7 +462,7 @@ const UrgentRenderHolder = ({
 describe('a key change made while a transition update is still pending', () => {
   test('keeps the setter, the subscription, the caller value and the optimistic value of the new key', async () => {
     const { fakeStorage, set, definition } = setupSync({ a: { n: 1 }, b: { n: 3 } })
-    const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
+    const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
     let setItemKey: (itemKey: string) => void = () => undefined
     let setIsSuspended: (isSuspended: boolean) => void = () => undefined
@@ -491,13 +492,13 @@ describe('a key change made while a transition update is still pending', () => {
 
     // Without the never-settling gate the transition commits and shows 9 instead of the stored 1, and the rest of this
     // test is no longer about a pending update.
-    expect(screen.getByTestId('value')).toHaveTextContent('1')
+    expect(screen.getByTestId('value').textContent).toContain('1')
 
     await act(async () => {
       setItemKey('b')
     })
 
-    expect(screen.getByTestId('value')).toHaveTextContent('3')
+    expect(screen.getByTestId('value').textContent).toContain('3')
 
     const setterForB = setValue
     const subscriptionsBeforeWrite = addListener.mock.calls.length
@@ -561,7 +562,7 @@ describe('a key change made while a transition update is still pending', () => {
       setItemKey('b')
     })
 
-    expect(screen.getByTestId('value')).toHaveTextContent('3|0')
+    expect(screen.getByTestId('value').textContent).toContain('3|0')
 
     const setterForB = setValue
 
@@ -569,13 +570,13 @@ describe('a key change made while a transition update is still pending', () => {
       startTransition(() => setterForB(7))
     })
 
-    expect(screen.getByTestId('value')).toHaveTextContent('3|0')
+    expect(screen.getByTestId('value').textContent).toContain('3|0')
 
     await act(async () => {
       setTick(1)
     })
 
-    expect(screen.getByTestId('value')).toHaveTextContent('3|1')
+    expect(screen.getByTestId('value').textContent).toContain('3|1')
   })
 })
 
@@ -629,14 +630,14 @@ describe('a value a transition set but never committed', () => {
       })
     })
 
-    expect(screen.getByTestId('value')).toHaveTextContent('0')
+    expect(screen.getByTestId('value').textContent).toContain('0')
 
     await act(async () => {
       setValue(5)
     })
 
     // The transition that set 5 may never commit, so an urgent 5 must show now, as it would with `useState`.
-    expect(screen.getByTestId('value')).toHaveTextContent('5')
+    expect(screen.getByTestId('value').textContent).toContain('5')
   })
 
   test('starts an urgent updater from the value the transition set, which storage already holds', async () => {
@@ -665,7 +666,7 @@ describe('a value a transition set but never committed', () => {
       })
     })
 
-    expect(screen.getByTestId('value')).toHaveTextContent('0')
+    expect(screen.getByTestId('value').textContent).toContain('0')
     expect(readEntry()).toEqual({ count: 5 })
 
     await act(async () => {
@@ -673,7 +674,7 @@ describe('a value a transition set but never committed', () => {
     })
 
     expect(readEntry()).toEqual({ count: 6 })
-    expect(screen.getByTestId('value')).toHaveTextContent('6')
+    expect(screen.getByTestId('value').textContent).toContain('6')
   })
 })
 
@@ -834,7 +835,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
     // The setter belongs to the visit of `b` being committed, which shows 10.
     expect(readEntry()).toEqual({ a: 1, b: 11 })
-    expect(screen.getByTestId('value')).toHaveTextContent('11')
+    expect(screen.getByTestId('value').textContent).toContain('11')
   })
 
   test('carries a value the new setter set from a child into the state, where reading the entry cannot', () => {
@@ -888,7 +889,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
     const { readEntry } = callKeptSetterOnReturn(caller)
 
     expect(readEntry()).toEqual({ a: 2, b: 10 })
-    expect(screen.getByTestId('value')).toHaveTextContent('2')
+    expect(screen.getByTestId('value').textContent).toContain('2')
   })
 
   test('starts what a setter kept for the key being left sets from a child from storage', () => {
@@ -958,7 +959,7 @@ describe("a report from the previous key's subscription after the key changed", 
     rerender(<Tree definition={definition} entryKey={entryKey} itemKey="b" />)
 
     // The report is about `a`, a key this hook has left; `b` keeps what it holds.
-    expect(screen.getByTestId('value')).toHaveTextContent(shownForB)
+    expect(screen.getByTestId('value').textContent).toContain(shownForB)
   })
 })
 
@@ -1072,7 +1073,7 @@ describe('a setter called while rendering the key change', () => {
 
     rerender(<CountedPager definition={definition} list="b" onRender={countRender} />)
 
-    expect(screen.getByTestId('value')).toHaveTextContent('3')
+    expect(screen.getByTestId('value').textContent).toContain('3')
     expect(readEntry()).toEqual({ 'page:b': 3 })
     expect(set).toHaveBeenCalledTimes(1)
     expect(renders).toBeLessThanOrEqual(4)
@@ -1141,13 +1142,13 @@ describe('a setter called while rendering the key change', () => {
     })
 
     expect(screen.queryByTestId('fallback')).toBeNull()
-    expect(screen.getByTestId('value')).toHaveTextContent('1|1')
+    expect(screen.getByTestId('value').textContent).toContain('1|1')
 
     await act(async () => {
       settle()
     })
 
-    expect(screen.getByTestId('value')).toHaveTextContent('3|1')
+    expect(screen.getByTestId('value').textContent).toContain('3|1')
     expect(readEntry()).toEqual({ 'page:a': 1, 'page:b': 3 })
   })
 })
@@ -1176,7 +1177,7 @@ describe('a setter that escaped a render React discarded', () => {
     })
 
     expect(readEntry()).toEqual({ alpha: 5, beta: 99 })
-    expect(screen.getByTestId('value')).toHaveTextContent('5')
+    expect(screen.getByTestId('value').textContent).toContain('5')
   })
 })
 
@@ -1204,7 +1205,7 @@ describe('the commits a key change costs', () => {
     // returned by the first render with the new key is the one kept after the commit and the subscription
     // stays put.
     const { fakeStorage, definition } = setupSync({ a: 1, b: 2 })
-    const addListener = jest.spyOn(fakeStorage.onChanged, 'addListener')
+    const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
     let commits = 0
     const settersForB = new Set<UsePersistedState<number>[1]>()
     const tree = (itemKey: string) => (
@@ -1228,7 +1229,7 @@ describe('the commits a key change costs', () => {
 
     rerender(tree('b'))
 
-    expect(screen.getByTestId('value')).toHaveTextContent('2')
+    expect(screen.getByTestId('value').textContent).toContain('2')
     expect(commits).toBe(2)
     expect(settersForB.size).toBe(1)
     expect(addListener.mock.calls.length - subscriptionsBeforeKeyChange).toBe(1)
@@ -1283,14 +1284,14 @@ describe('a key change made before the state caught up with the previous one', (
 
     rerender(<RedirectingParent definition={definition} requestedKey="b" onSetter={keepSetter} />)
 
-    expect(screen.getByTestId('value')).toHaveTextContent('c:3')
+    expect(screen.getByTestId('value').textContent).toContain('c:3')
 
     act(() => {
       setter(30)
     })
 
     expect(readEntry()).toEqual({ a: 1, b: 2, c: 30 })
-    expect(screen.getByTestId('value')).toHaveTextContent('c:30')
+    expect(screen.getByTestId('value').textContent).toContain('c:30')
   })
 })
 
@@ -1306,7 +1307,7 @@ describe('a setter kept while the key changes and changes back', () => {
 
     const definition = definePersistedState('roundTrip', backend === 'silent' ? fake.fakeStorage : storage)
     const readStored = (): unknown =>
-      JSON.parse((backend === 'silent' ? fake.stored : localStorage.__STORE__)[entryKey])
+      JSON.parse((backend === 'silent' ? fake.stored[entryKey] : localStorage.getItem(entryKey)) as string)
     const hook = renderHook(({ itemKey }) => usePersistedState<number>(definition, itemKey, 0), {
       initialProps: { itemKey: 'a' },
     })
@@ -1418,8 +1419,8 @@ describe('a setter kept while the key changes and changes back', () => {
   test('throws for an entry it cannot read before calling the updater, logging nothing and leaving it', () => {
     const { hook, silentEntries } = mountRoundTripHook('silent')
     const keptSetter = hook.result.current[1]
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
-    const updater = jest.fn((previous: number) => previous + 1)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const updater = vi.fn((previous: number) => previous + 1)
 
     hook.rerender({ itemKey: 'b' })
     silentEntries[entryKey] = '{not json'
@@ -1444,7 +1445,7 @@ describe('a lazy initial value of a key the hook has left', () => {
 
   test('is resolved as the base of an updater when the key holds nothing', () => {
     const { readEntry, definition } = setupSync()
-    const initializeA = jest.fn(() => 1)
+    const initializeA = vi.fn(() => 1)
     const hook = renderHook(
       ({ itemKey }) => usePersistedState<number>(definition, itemKey, initialValueFor(itemKey, initializeA)),
       {
@@ -1604,7 +1605,7 @@ describe('a clear in another tab', () => {
     unmount()
     localStorage.removeItem('persisted_state_hook:cross_tab')
 
-    const initialValue = jest.fn(() => 'initial')
+    const initialValue = vi.fn(() => 'initial')
 
     renderHook(() => usePersistedState(definition, 'draft', initialValue))
 
@@ -1620,7 +1621,7 @@ describe('a clear in another tab', () => {
   })
 
   test('leaves a hook alone when its entry held nothing', () => {
-    const initialValue = jest.fn(() => 'initial')
+    const initialValue = vi.fn(() => 'initial')
 
     renderHook(() => usePersistedState(definition, 'untouched', initialValue))
 
@@ -1670,7 +1671,7 @@ describe('storage round-trips', () => {
       result.current[1]('first')
     })
 
-    const earlierEntry = localStorage.__STORE__[entryKey]
+    const earlierEntry = localStorage.getItem(entryKey) as string
 
     act(() => {
       storage.set({ [entryKey]: JSON.stringify({ sticky: 'second' }) })
@@ -1690,7 +1691,7 @@ describe('storage round-trips', () => {
     (_, reactStrictMode) => {
       localStorage.setItem(entryKey, JSON.stringify({ settings: { theme: 'dark' } }))
 
-      const effectRuns = jest.fn()
+      const effectRuns = vi.fn()
       const { result } = renderHook(
         () => {
           const [settings] = usePersistedState(definition, 'settings', { theme: 'light' })
@@ -1787,7 +1788,7 @@ describe('a stored falsy value', () => {
 describe('a malformed entry', () => {
   test('is reported while the hook mounts, not only when it subscribes', () => {
     const { stored, entryKey, definition } = setupSync()
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     let loggedInFirstRender: unknown[][] | undefined
 
     stored[entryKey] = '{broken'
@@ -1810,21 +1811,12 @@ describe('foreign entries under the factory key', () => {
 
   test('reports an empty stored entry and falls back to the initial value', () => {
     localStorage.setItem(entryKey, '')
-    const getItem = localStorage.getItem as jest.Mock
-    const defaultGetItem = getItem.getMockImplementation()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    // jest-localstorage-mock treats an empty string as absent, unlike Web Storage.
-    getItem.mockImplementation(key => (key in localStorage.__STORE__ ? localStorage.__STORE__[key] : null))
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const { result } = renderHook(() => usePersistedState(definition, 'foo', 'initial'))
 
-    try {
-      const { result } = renderHook(() => usePersistedState(definition, 'foo', 'initial'))
-
-      expect(result.current[0]).toBe('initial')
-      expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(SyntaxError))
-    } finally {
-      getItem.mockImplementation(defaultGetItem)
-    }
+    expect(result.current[0]).toBe('initial')
+    expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(SyntaxError))
   })
 
   test('does not read an inherited constructor as a persisted value', () => {
@@ -1848,7 +1840,7 @@ describe('foreign entries under the factory key', () => {
       result.current[1]('written')
     })
 
-    expect(localStorage.__STORE__[entryKey]).toBe('{"alpha":"kept","__proto__":"written"}')
+    expect(localStorage.getItem(entryKey)).toBe('{"alpha":"kept","__proto__":"written"}')
 
     const { result: reader } = renderHook(() => usePersistedState(definition, '__proto__', 'fresh initial'))
 
@@ -1857,7 +1849,7 @@ describe('foreign entries under the factory key', () => {
 
   test('reports a non-object JSON entry and mounts on its initial value', () => {
     localStorage.setItem(entryKey, '5')
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { result } = renderHook(() => usePersistedState(definition, 'foo', 'initial'))
 
     expect(result.current[0]).toBe('initial')
@@ -2059,7 +2051,7 @@ describe('a read that fails as the hook subscribes', () => {
     // The reset drops the kind probe, so the test counts the subscription's read alone.
     reads = 0
 
-    jest.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
 
     const { unmount } = render(
       <Boundary>
@@ -2129,7 +2121,7 @@ describe('write failures', () => {
 
     stored[entryKey] = persistedEntry
 
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
     let thrownBySetter: unknown
 
@@ -2151,7 +2143,7 @@ describe('write failures', () => {
     const { entryKey, set, stored, definition } = setupSync({ alpha: 'one' })
     const { result } = renderHook(() => usePersistedState<object>(definition, 'gamma', {}))
     const circular: { self?: unknown } = {}
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     let thrownBySetter: unknown
 
     circular.self = circular

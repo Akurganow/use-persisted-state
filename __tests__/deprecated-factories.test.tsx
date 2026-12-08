@@ -76,11 +76,11 @@ describe('Integration Tests', () => {
     const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
-    expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
 
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue + 1))
+    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue + 1))
   })
 
   test('Component should render with persisted state', () => {
@@ -94,7 +94,7 @@ describe('Integration Tests', () => {
 
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
-    expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue + 1))
+    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue + 1))
   })
 
   test('Should clear persisted state', () => {
@@ -107,15 +107,15 @@ describe('Integration Tests', () => {
     const clearButton = render(<ClearButton testId={clearButtonId} />)
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
-    expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
 
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue + 1))
+    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue + 1))
 
     act(() => fireEvent.click(clearButton.getByTestId(clearButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
   })
 
   test('Should change state when set initial value', () => {
@@ -130,15 +130,15 @@ describe('Integration Tests', () => {
     )
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
-    expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
 
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue + 1))
+    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue + 1))
 
     act(() => fireEvent.click(testInitialButton.getByTestId(testInitialButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId)).toHaveTextContent(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
   })
 })
 
@@ -215,9 +215,9 @@ describe('a deprecated factory called with a storage built during render', () =>
 
 describe('createPersistedState given an asynchronous storage', () => {
   test('makes its hook throw a TypeError naming createAsyncPersistedState at the first read, and writes nothing', () => {
-    const set = jest.spyOn(asyncStorage, 'set')
-    const remove = jest.spyOn(asyncStorage, 'remove')
-    const get = jest.spyOn(asyncStorage, 'get')
+    const set = vi.spyOn(asyncStorage, 'set')
+    const remove = vi.spyOn(asyncStorage, 'remove')
+    const get = vi.spyOn(asyncStorage, 'get')
     const [useRejectedState] = createPersistedState('rejected', asyncStorage as never)
 
     // The named factory does not detect, so creating it reads nothing.
@@ -231,7 +231,7 @@ describe('createPersistedState given an asynchronous storage', () => {
 
   test('claims a rejection of the promise its storage returned', () => {
     const rejection = Promise.reject(new Error('backend unavailable'))
-    const then = jest.spyOn(rejection, 'then')
+    const then = vi.spyOn(rejection, 'then')
     const rejectingStorage = {
       get: () => rejection,
       set: () => undefined,
@@ -246,7 +246,7 @@ describe('createPersistedState given an asynchronous storage', () => {
 
   test('makes clear throw a TypeError and claims a rejection of the promise remove returned', () => {
     const rejection = Promise.reject(new Error('backend unavailable'))
-    const then = jest.spyOn(rejection, 'then')
+    const then = vi.spyOn(rejection, 'then')
     const removingStorage = {
       get: () => ({}),
       set: () => undefined,

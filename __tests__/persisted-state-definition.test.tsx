@@ -64,7 +64,7 @@ describe('module-level hooks', () => {
 
 describe('a definition given to the hook of the other kind', () => {
   beforeEach(() => {
-    jest.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
   })
 
   test('usePersistedState throws a TypeError naming useAsyncPersistedState', () => {

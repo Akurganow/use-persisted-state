@@ -19,9 +19,9 @@ describe('web storage on a runtime with half the DOM event API', () => {
   })
 
   test('should not take a subscription it cannot release', function () {
-    const addEventListener = jest.spyOn(globalThis, 'addEventListener')
+    const addEventListener = vi.spyOn(globalThis, 'addEventListener')
     const storage = createWebStorage(localStorage)
-    const listener = jest.fn()
+    const listener = vi.fn()
 
     storage.onChanged.addListener(listener)
 

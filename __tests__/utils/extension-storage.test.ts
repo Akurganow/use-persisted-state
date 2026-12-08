@@ -4,7 +4,7 @@ describe('extension-storage', function () {
   describe('listener registry', function () {
     test('dispatches to listeners of the area that changed', function () {
       const registry = createListenerRegistry()
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       registry.createOnChanged('local').addListener(listener)
       registry.fire({ key: { oldValue: null, newValue: 'value' } }, 'local')
@@ -14,7 +14,7 @@ describe('extension-storage', function () {
 
     test('does not leak a change between areas', function () {
       const registry = createListenerRegistry()
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       registry.createOnChanged('local').addListener(listener)
       registry.fire({ key: { oldValue: null, newValue: 'value' } }, 'sync')
@@ -26,7 +26,7 @@ describe('extension-storage', function () {
     // track. Dispatching one used to read an undefined listener set and throw.
     test('ignores changes from an area it does not track', function () {
       const registry = createListenerRegistry()
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       registry.createOnChanged('local').addListener(listener)
 
@@ -40,7 +40,7 @@ describe('extension-storage', function () {
     test('ignores the removal of a listener that is not registered', function () {
       const registry = createListenerRegistry()
 
-      expect(() => registry.createOnChanged('local').removeListener(jest.fn())).not.toThrow()
+      expect(() => registry.createOnChanged('local').removeListener(vi.fn())).not.toThrow()
     })
   })
 

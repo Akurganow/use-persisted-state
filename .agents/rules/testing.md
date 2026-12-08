@@ -3,14 +3,14 @@ description: Testing rules - prove a test can fail, never enshrine a bug as the 
 trigger: always
 tags:
   - testing
-  - jest
+  - vitest
   - quality
 ---
 
 ## Testing
 
-Jest with ts-jest and React Testing Library in a jsdom environment. Storage is mocked with
-`jest-localstorage-mock` and `jest-webextension-mock`.
+Vitest and React Testing Library in a jsdom environment. Web storage is jsdom's own `localStorage`
+and `sessionStorage`; extension storage is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
 
 ### Prove sensitivity
 

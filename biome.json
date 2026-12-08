@@ -75,7 +75,7 @@
     {
       "includes": ["__tests__/**"],
       "javascript": {
-        "globals": ["jest", "describe", "it", "test", "expect", "beforeEach", "afterEach", "beforeAll", "afterAll"]
+        "globals": ["vi", "describe", "it", "test", "expect", "beforeEach", "afterEach", "beforeAll", "afterAll"]
       },
       "linter": {
         "rules": {

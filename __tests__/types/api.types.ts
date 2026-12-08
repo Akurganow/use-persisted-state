@@ -1,4 +1,4 @@
-// Type-level checks, not a Jest suite: `npm run typecheck` compiles this file, and a mismatch is a compile error.
+// Type-level checks, not a Vitest suite: `npm run typecheck` compiles this file, and a mismatch is a compile error.
 import { useEffect } from 'react'
 
 import createDefaultPersistedState, {
