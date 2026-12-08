@@ -27,6 +27,9 @@ tests stays there, in `integration/`, such as a hook's write failures, `clearPer
 deprecated factories.
 
 A fixture shared by tests in more than one file lives in `__tests__/helpers/`, which holds no tests.
+A fixture that only the test files of one hook suite share, such as the files in
+`__tests__/integration/use-persisted-state/`, is the exception: it lives in `fixtures.ts` in that
+directory.
 `__tests__/types/` holds type checks that `npm run typecheck` compiles and no runner executes.
 `npm test` runs every kind. A test file outside the three kind directories does not run.
 
