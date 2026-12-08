@@ -70,7 +70,7 @@ untouched.
 
 Tests live in `__tests__/` and run on Vitest with React Testing Library, split by kind into
 `unit/`, `integration/` and `functional/`; [the testing rule](.agents/rules/testing.md#where-a-test-goes)
-says where a new test goes. In the jsdom kinds, web storage is jsdom's own, and extension storage
+says where a new test goes. In the unit and integration kinds, web storage is jsdom's own, and extension storage
 is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
 
 Guidelines:
