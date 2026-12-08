@@ -33,57 +33,6 @@ const FirstRenderParent = ({
   return <ShownRecorder itemKey={itemKey} value={value} shown={shown} />
 }
 
-const SetterRecordingHolder = ({
-  definition,
-  itemKey,
-  settersForB,
-}: {
-  definition: PersistedStateDefinition
-  itemKey: string
-  settersForB: Set<UsePersistedState<number>[1]>
-}) => {
-  const [value, setValue] = usePersistedState(definition, itemKey, 0)
-
-  if (itemKey === 'b') settersForB.add(setValue)
-
-  return <span data-testid="value">{value}</span>
-}
-
-const KeyRedirectHolder = ({
-  definition,
-  itemKey,
-  onSetter,
-}: {
-  definition: PersistedStateDefinition
-  itemKey: string
-  onSetter: (setter: UsePersistedState<number>[1]) => void
-}) => {
-  const [value, setValue] = usePersistedState(definition, itemKey, 0)
-
-  onSetter(setValue)
-
-  return <span data-testid="value">{`${itemKey}:${value}`}</span>
-}
-
-const RedirectingParent = ({
-  definition,
-  requestedKey,
-  onSetter,
-}: {
-  definition: PersistedStateDefinition
-  requestedKey: string
-  onSetter: (setter: UsePersistedState<number>[1]) => void
-}) => {
-  const [redirectedKey, setRedirectedKey] = useState<string>()
-  const itemKey = redirectedKey ?? requestedKey
-
-  useLayoutEffect(() => {
-    if (itemKey === 'b') setRedirectedKey('c')
-  }, [itemKey])
-
-  return <KeyRedirectHolder definition={definition} itemKey={itemKey} onSetter={onSetter} />
-}
-
 describe('changing key', () => {
   const localStorageDefinition = definePersistedState('keys', storage)
 
@@ -195,6 +144,22 @@ describe('changing key', () => {
   })
 })
 
+const SetterRecordingHolder = ({
+  definition,
+  itemKey,
+  settersForB,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  settersForB: Set<UsePersistedState<number>[1]>
+}) => {
+  const [value, setValue] = usePersistedState(definition, itemKey, 0)
+
+  if (itemKey === 'b') settersForB.add(setValue)
+
+  return <span data-testid="value">{value}</span>
+}
+
 describe('the commits a key change costs', () => {
   test('are one to mount and two to change the key, with the record and its setter kept', () => {
     // The key change is committed by one update from the hook's layout effect, which is dispatched only
@@ -233,6 +198,41 @@ describe('the commits a key change costs', () => {
     expect(addListener.mock.calls.length - subscriptionsBeforeKeyChange).toBe(1)
   })
 })
+
+const KeyRedirectHolder = ({
+  definition,
+  itemKey,
+  onSetter,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  onSetter: (setter: UsePersistedState<number>[1]) => void
+}) => {
+  const [value, setValue] = usePersistedState(definition, itemKey, 0)
+
+  onSetter(setValue)
+
+  return <span data-testid="value">{`${itemKey}:${value}`}</span>
+}
+
+const RedirectingParent = ({
+  definition,
+  requestedKey,
+  onSetter,
+}: {
+  definition: PersistedStateDefinition
+  requestedKey: string
+  onSetter: (setter: UsePersistedState<number>[1]) => void
+}) => {
+  const [redirectedKey, setRedirectedKey] = useState<string>()
+  const itemKey = redirectedKey ?? requestedKey
+
+  useLayoutEffect(() => {
+    if (itemKey === 'b') setRedirectedKey('c')
+  }, [itemKey])
+
+  return <KeyRedirectHolder definition={definition} itemKey={itemKey} onSetter={onSetter} />
+}
 
 describe('a key change made before the state caught up with the previous one', () => {
   test('is committed, so the setter for the newest key changes what the hook shows', () => {

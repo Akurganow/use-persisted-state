@@ -3,7 +3,6 @@ import { local as storage } from '../../../src/storages/browser-storage'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import type { AsyncStorage } from '../../../src/@types/storage'
 import { flushPendingWork } from '../../helpers/render-harness'
-import { startWrite } from '../../helpers/outcomes'
 import { setupAsync, visit } from './fixtures'
 
 describe('hook defined correctly', () => {
@@ -119,33 +118,6 @@ describe('concurrent writers on one factory', () => {
   })
 })
 
-describe('a plain value set while an updater waits for storage', () => {
-  test('is shown and stored, as the value set last', async () => {
-    // Fails if the waiting update applies at its turn while later sets apply at once: 11 shown, 7 stored.
-    const { holdReads, releaseReads, readEntry, definition } = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
-
-    holdReads()
-
-    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-
-    const writes = [
-      startWrite(() => hook.result.current[1](previous => previous + 1)),
-      startWrite(() => hook.result.current[1](7)),
-    ]
-
-    await act(async () => {
-      releaseReads()
-      await Promise.all(writes)
-    })
-    await flushPendingWork()
-
-    expect(readEntry()).toEqual({ a: 7 })
-    expect(hook.result.current[0]).toBe(7)
-  })
-})
-
 describe('a function held as the value', () => {
   test('stays the shown value once a load finds nothing stored', async () => {
     const { definition } = setupAsync(undefined, { ownChanges: 'unreported' })
@@ -176,87 +148,5 @@ describe('a function held as the value', () => {
     })
 
     expect(readEntry()).toEqual({ f: 'function' })
-  })
-})
-
-describe("updaters given before the load, queued around a sibling hook's sets", () => {
-  test('each start from what storage holds at their turn, so the sets apply in call order', async () => {
-    const { heldRead, holdReads, releaseReads, readEntry, definition } = setupAsync(
-      { a: 10 },
-      { ownChanges: 'unreported' },
-    )
-
-    holdReads()
-
-    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-    const sibling = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-
-    const load = heldRead(0)
-    const firstUpdater = vi.fn((previous: number) => previous + 1)
-    const secondUpdater = vi.fn((previous: number) => previous + 1)
-    const writes = [
-      startWrite(() => sibling.result.current[1](20)),
-      startWrite(() => hook.result.current[1](firstUpdater)),
-      startWrite(() => sibling.result.current[1](30)),
-      startWrite(() => hook.result.current[1](secondUpdater)),
-    ]
-
-    // The load applies its read before any of those turns come.
-    await act(async () => {
-      load.release()
-    })
-
-    expect(hook.result.current[0]).toBe(10)
-
-    await act(async () => {
-      releaseReads()
-      await Promise.all(writes)
-    })
-    await flushPendingWork()
-
-    expect(firstUpdater).toHaveBeenCalledWith(20)
-    expect(secondUpdater).toHaveBeenCalledWith(30)
-    expect(readEntry()).toEqual({ a: 31 })
-    expect(hook.result.current[0]).toBe(31)
-  })
-})
-
-describe('an updater queued behind one that waits for storage', () => {
-  test('starts from what storage holds, not from a value the earlier one failed to write', async () => {
-    // The `1` holds the mount's load, so the record has taken nothing and both updaters wait.
-    const { releaseReads, set, readEntry, definition } = setupAsync(
-      { a: 10 },
-      { deferredReads: 1, ownChanges: 'unreported' },
-    )
-    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-
-    set.mockRejectedValueOnce(new Error('quota exceeded'))
-
-    let firstWrite: Promise<unknown> = Promise.resolve()
-    let secondWrite: Promise<void> | void
-
-    act(() => {
-      firstWrite = Promise.resolve(hook.result.current[1](previous => previous + 1)).catch((err: unknown) => err)
-      secondWrite = hook.result.current[1](previous => previous + 1)
-    })
-
-    await act(async () => {
-      await firstWrite
-      await secondWrite
-    })
-
-    expect(await firstWrite).toBeInstanceOf(Error)
-    expect(readEntry()).toEqual({ a: 11 })
-    expect(hook.result.current[0]).toBe(11)
-
-    await act(async () => {
-      releaseReads()
-    })
-
-    expect(hook.result.current[0]).toBe(11)
   })
 })

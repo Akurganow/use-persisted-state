@@ -5,9 +5,9 @@ import { flushPendingWork } from '../../helpers/render-harness'
 export type DeferredResolve = () => void
 
 /** A read the fake holds back; `release` settles it wherever it now sits among the held reads. */
-export type HeldRead = { release: () => void }
+type HeldRead = { release: () => void }
 
-export type OwnChanges = 'immediate' | 'queued' | 'unreported'
+type OwnChanges = 'immediate' | 'queued' | 'unreported'
 
 /**
  * An `AsyncStorage` backed by a plain object, so the async hook can be driven without depending on how

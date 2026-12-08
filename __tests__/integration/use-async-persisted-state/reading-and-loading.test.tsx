@@ -7,32 +7,6 @@ import { flushPendingWork } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
 import { createFakeAsyncStorage, setupAsync } from './fixtures'
 
-const SetOnMount = ({ onMount }: { onMount: (value: number) => unknown }) => {
-  // Child effects run before the parent's, so this set lands ahead of the parent's load.
-  React.useEffect(() => {
-    void onMount(42)
-  }, [onMount])
-
-  return null
-}
-
-const MountSetterParent = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
-  const [value, setValue] = useAsyncPersistedState<number>(definition, 'k', 0)
-
-  return (
-    <>
-      <div role="status">{value}</div>
-      <SetOnMount onMount={setValue} />
-    </>
-  )
-}
-
-const ShownEntry = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
-  const [value] = useAsyncPersistedState(definition, 'k', 'initial')
-
-  return <div role="status">{value}</div>
-}
-
 describe('reference initial values', () => {
   test('does not re-render endlessly when initialValue is an inline object and a value is already persisted', async () => {
     const { get, definition } = setupAsync({ inlineObject: { count: 1 } })
@@ -139,6 +113,26 @@ describe('pending loads', () => {
   })
 })
 
+const SetOnMount = ({ onMount }: { onMount: (value: number) => unknown }) => {
+  // Child effects run before the parent's, so this set lands ahead of the parent's load.
+  React.useEffect(() => {
+    void onMount(42)
+  }, [onMount])
+
+  return null
+}
+
+const MountSetterParent = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
+  const [value, setValue] = useAsyncPersistedState<number>(definition, 'k', 0)
+
+  return (
+    <>
+      <div role="status">{value}</div>
+      <SetOnMount onMount={setValue} />
+    </>
+  )
+}
+
 describe('a value set in the commit that starts the load', () => {
   test.each([
     ['an adapter that reports its own writes', 'immediate', false],
@@ -156,6 +150,12 @@ describe('a value set in the commit that starts the load', () => {
     expect(screen.getByRole('status').textContent).toBe('42')
   })
 })
+
+const ShownEntry = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
+  const [value] = useAsyncPersistedState(definition, 'k', 'initial')
+
+  return <div role="status">{value}</div>
+}
 
 describe('a hook hidden by Activity', () => {
   test('reads the entry again when it is shown, having missed changes while hidden', async () => {

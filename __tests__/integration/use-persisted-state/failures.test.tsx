@@ -6,11 +6,6 @@ import type { PersistedStateDefinition } from '../../../src/@types/hook'
 import { catchThrown } from '../../helpers/outcomes'
 import { setupSync } from './fixtures'
 
-// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
-beforeEach(() => {
-  localStorage.clear()
-})
-
 // `getDerivedStateFromError` is static and has no props, so the boundary reports into this array.
 const caughtErrors: unknown[] = []
 

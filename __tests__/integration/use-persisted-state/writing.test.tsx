@@ -12,36 +12,6 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-const CountedChild = memo(({ shownValue, onRender }: { shownValue: number; onRender: () => void }) => {
-  onRender()
-
-  return <span>{String(shownValue)}</span>
-})
-
-const HeldValueHolder = ({
-  definition,
-  heldValue,
-  onState,
-  onEffect,
-  onChildRender,
-}: {
-  definition: PersistedStateDefinition
-  heldValue: number
-  onState: (state: UsePersistedState<number>) => void
-  onEffect: () => void
-  onChildRender: () => void
-}) => {
-  const state = usePersistedState(definition, 'held', heldValue)
-
-  onState(state)
-
-  useEffect(() => {
-    onEffect()
-  })
-
-  return <CountedChild shownValue={state[0]} onRender={onChildRender} />
-}
-
 describe('hook defined correctly', () => {
   const definition = definePersistedState('test', storage)
 
@@ -133,6 +103,36 @@ describe('setter identity', () => {
     expect(result.current[1]).toBe(setterBeforeWrite)
   })
 })
+
+const CountedChild = memo(({ shownValue, onRender }: { shownValue: number; onRender: () => void }) => {
+  onRender()
+
+  return <span>{String(shownValue)}</span>
+})
+
+const HeldValueHolder = ({
+  definition,
+  heldValue,
+  onState,
+  onEffect,
+  onChildRender,
+}: {
+  definition: PersistedStateDefinition
+  heldValue: number
+  onState: (state: UsePersistedState<number>) => void
+  onEffect: () => void
+  onChildRender: () => void
+}) => {
+  const state = usePersistedState(definition, 'held', heldValue)
+
+  onState(state)
+
+  useEffect(() => {
+    onEffect()
+  })
+
+  return <CountedChild shownValue={state[0]} onRender={onChildRender} />
+}
 
 describe('setting the value a hook already holds', () => {
   // NaN is the value `===` would call changed, so it is what tells `Object.is` apart from it.

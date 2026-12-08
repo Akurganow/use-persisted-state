@@ -3,7 +3,6 @@ import React, { Suspense, startTransition, useLayoutEffect } from 'react'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
 import { STRICT_MODES, type SuspenseGate, createSuspenseGate, flushPendingWork } from '../../helpers/render-harness'
-import { startWrite } from '../../helpers/outcomes'
 import { type DeferredResolve, setupAsync, visit } from './fixtures'
 
 /** Reads `itemKey` and, for `second`, suspends on the gate until it settles. */
@@ -23,29 +22,6 @@ const KeyedState = ({
   if (itemKey === 'second' && !gate.isSettled) throw gate.promise
 
   return <div role="status">{`${itemKey}:${value}`}</div>
-}
-
-/** Records what a layout effect sees on each commit, so a render with a stale value shows up. */
-const LayoutRecorder = ({ itemKey, value, shown }: { itemKey: string; value: number; shown: string[] }) => {
-  useLayoutEffect(() => {
-    shown.push(`${itemKey}=${value}`)
-  }, [itemKey, value, shown])
-
-  return null
-}
-
-const ShownRecorder = ({
-  definition,
-  itemKey,
-  shown,
-}: {
-  definition: AsyncPersistedStateDefinition
-  itemKey: string
-  shown: string[]
-}) => {
-  const [value] = useAsyncPersistedState<number>(definition, itemKey, 0)
-
-  return <LayoutRecorder itemKey={itemKey} value={value} shown={shown} />
 }
 
 describe('changing key', () => {
@@ -145,6 +121,29 @@ describe('changing key', () => {
     await waitFor(() => expect(result.current[0]).toBe('initial-second'))
   })
 })
+
+/** Records what a layout effect sees on each commit, so a render with a stale value shows up. */
+const LayoutRecorder = ({ itemKey, value, shown }: { itemKey: string; value: number; shown: string[] }) => {
+  useLayoutEffect(() => {
+    shown.push(`${itemKey}=${value}`)
+  }, [itemKey, value, shown])
+
+  return null
+}
+
+const ShownRecorder = ({
+  definition,
+  itemKey,
+  shown,
+}: {
+  definition: AsyncPersistedStateDefinition
+  itemKey: string
+  shown: string[]
+}) => {
+  const [value] = useAsyncPersistedState<number>(definition, itemKey, 0)
+
+  return <LayoutRecorder itemKey={itemKey} value={value} shown={shown} />
+}
 
 describe('a key change before the new key has loaded', () => {
   test.each(STRICT_MODES)(
@@ -399,37 +398,5 @@ describe('a setter kept while the key changes and changes back', () => {
     })
 
     expect(readEntry()).toEqual({ a: 11, b: 40 })
-  })
-})
-
-describe('an update that waits for storage, for a visit that has ended or never ran', () => {
-  test('does not reach a later visit of the same key', async () => {
-    // Fails if the update applies once its visit has ended: 11 shown while storage holds the 7 set after it.
-    const { holdReads, releaseReads, readEntry, definition } = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
-
-    holdReads()
-
-    const hook = renderHook(({ itemKey }) => useAsyncPersistedState<number>(definition, itemKey, 0), {
-      initialProps: { itemKey: 'a' },
-    })
-
-    await flushPendingWork()
-
-    const writes = [startWrite(() => hook.result.current[1](previous => previous + 1))]
-
-    await visit(hook, 'b')
-
-    await visit(hook, 'a')
-
-    writes.push(startWrite(() => hook.result.current[1](7)))
-
-    await act(async () => {
-      releaseReads()
-      await Promise.all(writes)
-    })
-    await flushPendingWork()
-
-    expect(readEntry()).toEqual({ a: 7 })
-    expect(hook.result.current[0]).toBe(7)
   })
 })

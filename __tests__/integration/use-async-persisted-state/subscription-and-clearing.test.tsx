@@ -3,14 +3,7 @@ import React from 'react'
 import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
 import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
-import { startWrite } from '../../helpers/outcomes'
 import { setupAsync, visit } from './fixtures'
-
-const ShownNumber = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
-  const [value] = useAsyncPersistedState<number>(definition, 'k', 0)
-
-  return <div role="status">{String(value)}</div>
-}
 
 describe('clearing', () => {
   test('is not undone by a write already on its way to storage', async () => {
@@ -67,6 +60,12 @@ describe('subscription lifecycle', () => {
   )
 })
 
+const ShownNumber = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
+  const [value] = useAsyncPersistedState<number>(definition, 'k', 0)
+
+  return <div role="status">{String(value)}</div>
+}
+
 describe('a report still being checked when its visit ends', () => {
   test('does not apply after <Activity> hides the hook and shows it again', async () => {
     // A check keeps the run it started in; the record's run at settle time would be the new, open one.
@@ -117,53 +116,6 @@ describe('a report still being checked when its visit ends', () => {
     })
 
     expect(screen.getByRole('status').textContent).toBe('3')
-  })
-})
-
-describe('a report checked while an updater waits for storage', () => {
-  test.each([
-    [
-      'applies if the updater throws',
-      (): number => {
-        throw new Error('updater failed')
-      },
-      20,
-      expect.any(Error),
-    ],
-    ['gives way to the value the updater takes', (previous: number) => previous + 1, 21, undefined],
-  ])('%s', async (_, updater, expected, outcome) => {
-    const { entryKey, heldReadCount, holdReads, readEntry, releaseReads, writeExternally, definition } = setupAsync(
-      { a: 10 },
-      { ownChanges: 'unreported' },
-    )
-
-    holdReads()
-
-    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-
-    act(() => {
-      writeExternally({ [entryKey]: JSON.stringify({ a: 20 }) })
-    })
-
-    await flushPendingWork()
-
-    const settled = startWrite(() => hook.result.current[1](updater)).catch((err: unknown) => err)
-
-    await flushPendingWork()
-
-    // Held: the load, the report check and the updater's read; released together below.
-    expect(heldReadCount()).toBe(3)
-
-    await act(async () => {
-      releaseReads()
-      await settled
-    })
-
-    expect(await settled).toEqual(outcome)
-    expect(readEntry()).toEqual({ a: expected })
-    expect(hook.result.current[0]).toBe(expected)
   })
 })
 

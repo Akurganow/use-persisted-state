@@ -191,30 +191,3 @@ describe('write failures', () => {
     expect(stored[entryKey]).toBeUndefined()
   })
 })
-
-describe('a waiting update whose read fails', () => {
-  test('rejects, leaves the updater unrun, and lets a later plain value apply at once', async () => {
-    // The `1` holds the mount's load, so the record has taken nothing and the updater waits.
-    const { get, definition } = setupAsync({ a: 10 }, { deferredReads: 1 })
-    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-    const updater = vi.fn((previous: number) => previous + 1)
-
-    await flushPendingWork()
-
-    get.mockRejectedValueOnce(new Error('read failed'))
-
-    const rejection = startWrite(() => hook.result.current[1](updater)).catch((err: unknown) => err)
-
-    await flushPendingWork()
-
-    expect(await rejection).toBeInstanceOf(Error)
-    expect(updater).not.toHaveBeenCalled()
-    expect(hook.result.current[0]).toBe(0)
-
-    act(() => {
-      hook.result.current[1](5)
-    })
-
-    expect(hook.result.current[0]).toBe(5)
-  })
-})

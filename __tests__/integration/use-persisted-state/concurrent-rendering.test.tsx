@@ -10,9 +10,123 @@ import {
 } from '../../helpers/render-harness'
 import { setupSync } from './fixtures'
 
-// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
-beforeEach(() => {
-  localStorage.clear()
+/**
+ * A write to the committed key while a key change is held back has to land exactly as it would with
+ * nothing held back, not by way of a fresh read of the key that only happens to show the same number.
+ */
+describe('a write while a key change is held back', () => {
+  test('keeps the setter, the subscription, the storage reads and the caller value of a plain write', async () => {
+    // Silent, so the write is never reported back and the hook keeps the caller's own object.
+    const { fakeStorage, get, definition } = setupSync({ alpha: { n: 5 }, beta: { n: 50 } })
+    const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
+    let shownValue: { n: number } | undefined
+    let committedSetter: UsePersistedState<{ n: number }>[1] = () => undefined
+    let alphaRenderReads = 0
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
+      const readsBeforeHook = get.mock.calls.length
+      const [value, setValue] = usePersistedState(definition, itemKey, { n: 0 })
+
+      if (itemKey === 'alpha') {
+        alphaRenderReads += get.mock.calls.length - readsBeforeHook
+        shownValue = value
+        committedSetter = setValue
+      }
+
+      return <span data-testid="value">{value.n}</span>
+    })
+
+    // The mount read happens in render on purpose; after it, a write reads nothing while rendering.
+    expect(alphaRenderReads).toBe(1)
+
+    alphaRenderReads = 0
+
+    const plainWrite = { n: 6 }
+
+    act(() => {
+      committedSetter(plainWrite)
+    })
+
+    // With nothing held back, a write shows the caller's own object, so the assertion below can hold.
+    expect(shownValue).toBe(plainWrite)
+    expect(alphaRenderReads).toBe(0)
+
+    const setterBeforeTransition = committedSetter
+
+    await holdBackKeyChange()
+
+    expect(screen.getByTestId('value').textContent).toContain('6')
+
+    const heldBackWrite = { n: 7 }
+    const subscriptionsBeforeWrite = addListener.mock.calls.length
+
+    act(() => {
+      setterBeforeTransition(heldBackWrite)
+    })
+
+    // Reading the key again in place of the write shows the same number, but as a value decoded from
+    // storage instead of the caller's own object, after a read a plain write does not make while
+    // rendering, with a setter of a new identity, and with the subscription renewed for a key that
+    // never changed.
+    expect(screen.getByTestId('value').textContent).toContain('7')
+    expect(shownValue).toBe(heldBackWrite)
+    expect(alphaRenderReads).toBe(0)
+    expect(committedSetter).toBe(setterBeforeTransition)
+    expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
+  })
+
+  test('derives an update from the value it shows, not from what storage holds', async () => {
+    const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
+    let committedSetter: UsePersistedState<number>[1] = () => undefined
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
+      const [count, setCount] = usePersistedState(definition, itemKey, 0)
+
+      if (itemKey === 'alpha') committedSetter = setCount
+
+      return <span data-testid="value">{count}</span>
+    })
+
+    // Another writer moves `alpha` on without a report, so the hook still shows 5, as it should until
+    // something tells it otherwise.
+    stored[entryKey] = JSON.stringify({ alpha: 40, beta: 50 })
+
+    await holdBackKeyChange()
+
+    act(() => {
+      committedSetter(previous => previous + 1)
+    })
+
+    // The discarded render prepared `beta` but never committed it, so `alpha` is still the key on screen
+    // and its updater starts from the value shown there.
+    expect(screen.getByTestId('value').textContent).toContain('6')
+    expect(readEntry()).toEqual({ alpha: 6, beta: 50 })
+  })
+
+  test('keeps the value it set when the write throws', async () => {
+    const { set, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
+    let committedSetter: UsePersistedState<number>[1] = () => undefined
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
+      const [count, setCount] = usePersistedState(definition, itemKey, 0)
+
+      if (itemKey === 'alpha') committedSetter = setCount
+
+      return <span data-testid="value">{count}</span>
+    })
+
+    await holdBackKeyChange()
+
+    set.mockImplementationOnce(() => {
+      throw new Error('quota exceeded')
+    })
+
+    act(() => {
+      expect(() => committedSetter(6)).toThrow('quota exceeded')
+    })
+
+    // Setters update React state optimistically before persistence. Reading the key again in place of
+    // that update would replace the optimistic value with what storage still holds.
+    expect(readEntry()).toEqual({ alpha: 5, beta: 50 })
+    expect(screen.getByTestId('value').textContent).toContain('6')
+  })
 })
 
 const PendingTransitionHolder = ({
@@ -72,6 +186,132 @@ const UrgentRenderHolder = ({
   )
 }
 
+/**
+ * React keeps an update made during render only while nothing of lower priority is pending; otherwise it
+ * replays later updates on a state that predates it. A key change made while this hook still has a
+ * transition update pending is the case that tells a key change committed as an ordinary update apart.
+ */
+describe('a key change made while a transition update is still pending', () => {
+  test('keeps the setter, the subscription, the caller value and the optimistic value of the new key', async () => {
+    const { fakeStorage, set, definition } = setupSync({ a: { n: 1 }, b: { n: 3 } })
+    const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
+    const gate = createSuspenseGate(new Promise<never>(() => undefined))
+    let setItemKey: (itemKey: string) => void = () => undefined
+    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
+    let setValue: UsePersistedState<{ n: number }>[1] = () => undefined
+    let shownValue: { n: number } | undefined
+
+    render(
+      <PendingTransitionHolder
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setItemKey = rendered.setItemKey
+          setIsSuspended = rendered.setIsSuspended
+          setValue = rendered.setValue
+          shownValue = rendered.shownValue
+        }}
+      />,
+    )
+
+    // A write to `a` that a held-back transition keeps pending for good.
+    await act(async () => {
+      startTransition(() => {
+        setIsSuspended(true)
+        setValue({ n: 9 })
+      })
+    })
+
+    // Without the never-settling gate the transition commits and shows 9 instead of the stored 1, and the rest of this
+    // test is no longer about a pending update.
+    expect(screen.getByTestId('value').textContent).toContain('1')
+
+    await act(async () => {
+      setItemKey('b')
+    })
+
+    expect(screen.getByTestId('value').textContent).toContain('3')
+
+    const setterForB = setValue
+    const subscriptionsBeforeWrite = addListener.mock.calls.length
+    const written = { n: 4 }
+
+    await act(async () => {
+      setterForB(written)
+    })
+
+    // Replayed on a state that still holds `a`, a write for `b` is dropped and `b` is read again: the
+    // number matches, but as a decoded copy, with a new setter and a renewed subscription.
+    expect(shownValue).toBe(written)
+    expect(setValue).toBe(setterForB)
+    expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
+
+    const thrownWrite = { n: 5 }
+
+    set.mockImplementationOnce(() => {
+      throw new Error('quota exceeded')
+    })
+
+    await act(async () => {
+      expect(() => setterForB(thrownWrite)).toThrow('quota exceeded')
+    })
+
+    expect(shownValue).toBe(thrownWrite)
+  })
+
+  test('keeps a value a held-back transition set for the new key out of an urgent render', async () => {
+    // An urgent render shows what urgent updates produced: the new key's read. A key change dispatched
+    // during render would take the record's latest value instead, which a held-back transition has
+    // already moved to 7, and show it in a render that transition is not part of.
+    const { definition } = setupSync({ a: 1, b: 3 })
+    const gate = createSuspenseGate(new Promise<never>(() => undefined))
+    let setItemKey: (itemKey: string) => void = () => undefined
+    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
+    let setTick: (tick: number) => void = () => undefined
+    let setValue: UsePersistedState<number>[1] = () => undefined
+
+    render(
+      <UrgentRenderHolder
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setItemKey = rendered.setItemKey
+          setIsSuspended = rendered.setIsSuspended
+          setTick = rendered.setTick
+          setValue = rendered.setValue
+        }}
+      />,
+    )
+
+    await act(async () => {
+      startTransition(() => {
+        setIsSuspended(true)
+        setValue(9)
+      })
+    })
+
+    await act(async () => {
+      setItemKey('b')
+    })
+
+    expect(screen.getByTestId('value').textContent).toContain('3|0')
+
+    const setterForB = setValue
+
+    await act(async () => {
+      startTransition(() => setterForB(7))
+    })
+
+    expect(screen.getByTestId('value').textContent).toContain('3|0')
+
+    await act(async () => {
+      setTick(1)
+    })
+
+    expect(screen.getByTestId('value').textContent).toContain('3|1')
+  })
+})
+
 const TransitionValueHolder = ({
   definition,
   gate,
@@ -96,6 +336,79 @@ const TransitionValueHolder = ({
     </>
   )
 }
+
+describe('a value a transition set but never committed', () => {
+  test('does not keep an urgent update to that same value from showing', async () => {
+    const { definition } = setupSync()
+    const gate = createSuspenseGate(new Promise<never>(() => undefined))
+    let setValue: UsePersistedState<number>[1] = () => undefined
+    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
+
+    render(
+      <TransitionValueHolder
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setValue = rendered.setValue
+          setIsSuspended = rendered.setIsSuspended
+        }}
+      />,
+    )
+
+    await act(async () => {
+      startTransition(() => {
+        setIsSuspended(true)
+        setValue(5)
+      })
+    })
+
+    expect(screen.getByTestId('value').textContent).toContain('0')
+
+    await act(async () => {
+      setValue(5)
+    })
+
+    // The transition that set 5 may never commit, so an urgent 5 must show now, as it would with `useState`.
+    expect(screen.getByTestId('value').textContent).toContain('5')
+  })
+
+  test('starts an urgent updater from the value the transition set, which storage already holds', async () => {
+    // An updater starts from the last value set for the key, which runs ahead of what is shown while a
+    // transition holds it back; starting from the shown 0 would store 1 over the 5 already written.
+    const { readEntry, definition } = setupSync()
+    const gate = createSuspenseGate(new Promise<never>(() => undefined))
+    let setValue: UsePersistedState<number>[1] = () => undefined
+    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
+
+    render(
+      <TransitionValueHolder
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setValue = rendered.setValue
+          setIsSuspended = rendered.setIsSuspended
+        }}
+      />,
+    )
+
+    await act(async () => {
+      startTransition(() => {
+        setIsSuspended(true)
+        setValue(5)
+      })
+    })
+
+    expect(screen.getByTestId('value').textContent).toContain('0')
+    expect(readEntry()).toEqual({ count: 5 })
+
+    await act(async () => {
+      setValue(previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ count: 6 })
+    expect(screen.getByTestId('value').textContent).toContain('6')
+  })
+})
 
 const SilentWriteChild = ({
   entryKey,
@@ -243,6 +556,93 @@ const LeavingKeyHolder = ({ definition, itemKey }: { definition: PersistedStateD
   return <LeavingKeyChild itemKey={itemKey} setCount={keptSetCount} />
 }
 
+/**
+ * Layout effects run children first: a child's layout effect runs before the hook's own, which commits
+ * the key change into its state, and an ancestor's after it. Whatever a setter does there, the hook reads
+ * the entry again as it subscribes, still within the commit, so these cases tell the paths apart by where
+ * an updater starts: another writer moves the key on silently first, and an updater for the key the
+ * commit shows starts from the value shown, while one for another key starts from storage.
+ */
+describe('a setter called from a layout effect in the commit that changes the key', () => {
+  test('derives what the new setter sets from a child from the value shown, before the key committed', () => {
+    const { entryKey, stored, readEntry, definition } = setupSync({ a: 1, b: 10 })
+    const { rerender } = render(
+      <SilentWriteHolder definition={definition} entryKey={entryKey} stored={stored} itemKey="a" />,
+    )
+
+    rerender(<SilentWriteHolder definition={definition} entryKey={entryKey} stored={stored} itemKey="b" />)
+
+    // The setter belongs to the visit of `b` being committed, which shows 10.
+    expect(readEntry()).toEqual({ a: 1, b: 11 })
+    expect(screen.getByTestId('value').textContent).toContain('11')
+  })
+
+  test('carries a value the new setter set from a child into the state, where reading the entry cannot', () => {
+    // A value set in the commit that changes the key is what the hook shows for the new key. `undefined`
+    // never reaches storage, so reading the entry again as the hook subscribes cannot supply it; a key
+    // commit that carried the render's read instead would show 10 here.
+    const { readEntry, definition } = setupSync({ a: 1, b: 10 })
+    let shownValue: number | undefined = -1
+    let setter: UsePersistedState<number | undefined>[1] = () => undefined
+    const keepRendered = (rendered: {
+      value: number | undefined
+      setValue: UsePersistedState<number | undefined>[1]
+    }) => {
+      shownValue = rendered.value
+      setter = rendered.setValue
+    }
+    const { rerender } = render(<UndefinedSettingHolder definition={definition} itemKey="a" onRender={keepRendered} />)
+
+    rerender(<UndefinedSettingHolder definition={definition} itemKey="b" onRender={keepRendered} />)
+
+    expect(shownValue).toBeUndefined()
+
+    act(() => {
+      setter(previous => (previous ?? 100) + 1)
+    })
+
+    expect(readEntry()).toEqual({ a: 1, b: 101 })
+    expect(shownValue).toBe(101)
+  })
+
+  // Mounts on `a`, moves to `b` and back to `a`, where `caller` moves `a` on silently and then calls the
+  // setter the first visit of `a` returned, from its layout effect.
+  const callKeptSetterOnReturn = (caller: KeptSetterCallerKind) => {
+    const fixture = setupSync({ a: 1, b: 10 })
+    const { entryKey, stored, definition } = fixture
+    const keptSetter: KeptSetterProps['keptSetter'] = { current: undefined }
+    const scenario = { definition, caller, entryKey, stored, keptSetter }
+    const { rerender } = render(<Siblings {...scenario} itemKey="a" shouldCall={false} />)
+
+    rerender(<Siblings {...scenario} itemKey="b" shouldCall={false} />)
+    rerender(<Siblings {...scenario} itemKey="a" shouldCall />)
+
+    return fixture
+  }
+
+  test.each([
+    ['a child', 'child' as const],
+    ['an earlier sibling', 'earlier sibling' as const],
+    ['a later sibling', 'later sibling' as const],
+  ])('derives what a setter kept from an earlier visit sets from %s from the value shown', (_, caller) => {
+    const { readEntry } = callKeptSetterOnReturn(caller)
+
+    expect(readEntry()).toEqual({ a: 2, b: 10 })
+    expect(screen.getByTestId('value').textContent).toContain('2')
+  })
+
+  test('starts what a setter kept for the key being left sets from a child from storage', () => {
+    const { entryKey, stored, readEntry, definition } = setupSync({ a: 10, b: 20 })
+    const { rerender } = render(<LeavingKeyHolder definition={definition} itemKey="a" />)
+
+    stored[entryKey] = JSON.stringify({ a: 30, b: 20 })
+    rerender(<LeavingKeyHolder definition={definition} itemKey="b" />)
+
+    // The hook shows `b` from this commit on, so the setter for `a` acts for a key it does not show.
+    expect(readEntry()).toEqual({ a: 31, b: 20 })
+  })
+})
+
 const CountedPager = ({
   definition,
   list,
@@ -337,411 +737,6 @@ const HeldBackPager = ({
     </>
   )
 }
-
-/**
- * A write to the committed key while a key change is held back has to land exactly as it would with
- * nothing held back, not by way of a fresh read of the key that only happens to show the same number.
- */
-describe('a write while a key change is held back', () => {
-  test('keeps the setter, the subscription, the storage reads and the caller value of a plain write', async () => {
-    // Silent, so the write is never reported back and the hook keeps the caller's own object.
-    const { fakeStorage, get, definition } = setupSync({ alpha: { n: 5 }, beta: { n: 50 } })
-    const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
-    let shownValue: { n: number } | undefined
-    let committedSetter: UsePersistedState<{ n: number }>[1] = () => undefined
-    let alphaRenderReads = 0
-    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
-      const readsBeforeHook = get.mock.calls.length
-      const [value, setValue] = usePersistedState(definition, itemKey, { n: 0 })
-
-      if (itemKey === 'alpha') {
-        alphaRenderReads += get.mock.calls.length - readsBeforeHook
-        shownValue = value
-        committedSetter = setValue
-      }
-
-      return <span data-testid="value">{value.n}</span>
-    })
-
-    // The mount read happens in render on purpose; after it, a write reads nothing while rendering.
-    expect(alphaRenderReads).toBe(1)
-
-    alphaRenderReads = 0
-
-    const plainWrite = { n: 6 }
-
-    act(() => {
-      committedSetter(plainWrite)
-    })
-
-    // With nothing held back, a write shows the caller's own object, so the assertion below can hold.
-    expect(shownValue).toBe(plainWrite)
-    expect(alphaRenderReads).toBe(0)
-
-    const setterBeforeTransition = committedSetter
-
-    await holdBackKeyChange()
-
-    expect(screen.getByTestId('value').textContent).toContain('6')
-
-    const heldBackWrite = { n: 7 }
-    const subscriptionsBeforeWrite = addListener.mock.calls.length
-
-    act(() => {
-      setterBeforeTransition(heldBackWrite)
-    })
-
-    // Reading the key again in place of the write shows the same number, but as a value decoded from
-    // storage instead of the caller's own object, after a read a plain write does not make while
-    // rendering, with a setter of a new identity, and with the subscription renewed for a key that
-    // never changed.
-    expect(screen.getByTestId('value').textContent).toContain('7')
-    expect(shownValue).toBe(heldBackWrite)
-    expect(alphaRenderReads).toBe(0)
-    expect(committedSetter).toBe(setterBeforeTransition)
-    expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
-  })
-
-  test('derives an update from the value it shows, not from what storage holds', async () => {
-    const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
-    let committedSetter: UsePersistedState<number>[1] = () => undefined
-    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
-      const [count, setCount] = usePersistedState(definition, itemKey, 0)
-
-      if (itemKey === 'alpha') committedSetter = setCount
-
-      return <span data-testid="value">{count}</span>
-    })
-
-    // Another writer moves `alpha` on without a report, so the hook still shows 5, as it should until
-    // something tells it otherwise.
-    stored[entryKey] = JSON.stringify({ alpha: 40, beta: 50 })
-
-    await holdBackKeyChange()
-
-    act(() => {
-      committedSetter(previous => previous + 1)
-    })
-
-    // The discarded render prepared `beta` but never committed it, so `alpha` is still the key on screen
-    // and its updater starts from the value shown there.
-    expect(screen.getByTestId('value').textContent).toContain('6')
-    expect(readEntry()).toEqual({ alpha: 6, beta: 50 })
-  })
-
-  test('keeps the value it set when the write throws', async () => {
-    const { set, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
-    let committedSetter: UsePersistedState<number>[1] = () => undefined
-    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
-      const [count, setCount] = usePersistedState(definition, itemKey, 0)
-
-      if (itemKey === 'alpha') committedSetter = setCount
-
-      return <span data-testid="value">{count}</span>
-    })
-
-    await holdBackKeyChange()
-
-    set.mockImplementationOnce(() => {
-      throw new Error('quota exceeded')
-    })
-
-    act(() => {
-      expect(() => committedSetter(6)).toThrow('quota exceeded')
-    })
-
-    // Setters update React state optimistically before persistence. Reading the key again in place of
-    // that update would replace the optimistic value with what storage still holds.
-    expect(readEntry()).toEqual({ alpha: 5, beta: 50 })
-    expect(screen.getByTestId('value').textContent).toContain('6')
-  })
-})
-
-/**
- * React keeps an update made during render only while nothing of lower priority is pending; otherwise it
- * replays later updates on a state that predates it. A key change made while this hook still has a
- * transition update pending is the case that tells a key change committed as an ordinary update apart.
- */
-describe('a key change made while a transition update is still pending', () => {
-  test('keeps the setter, the subscription, the caller value and the optimistic value of the new key', async () => {
-    const { fakeStorage, set, definition } = setupSync({ a: { n: 1 }, b: { n: 3 } })
-    const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
-    const gate = createSuspenseGate(new Promise<never>(() => undefined))
-    let setItemKey: (itemKey: string) => void = () => undefined
-    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
-    let setValue: UsePersistedState<{ n: number }>[1] = () => undefined
-    let shownValue: { n: number } | undefined
-
-    render(
-      <PendingTransitionHolder
-        definition={definition}
-        gate={gate}
-        onRender={rendered => {
-          setItemKey = rendered.setItemKey
-          setIsSuspended = rendered.setIsSuspended
-          setValue = rendered.setValue
-          shownValue = rendered.shownValue
-        }}
-      />,
-    )
-
-    // A write to `a` that a held-back transition keeps pending for good.
-    await act(async () => {
-      startTransition(() => {
-        setIsSuspended(true)
-        setValue({ n: 9 })
-      })
-    })
-
-    // Without the never-settling gate the transition commits and shows 9 instead of the stored 1, and the rest of this
-    // test is no longer about a pending update.
-    expect(screen.getByTestId('value').textContent).toContain('1')
-
-    await act(async () => {
-      setItemKey('b')
-    })
-
-    expect(screen.getByTestId('value').textContent).toContain('3')
-
-    const setterForB = setValue
-    const subscriptionsBeforeWrite = addListener.mock.calls.length
-    const written = { n: 4 }
-
-    await act(async () => {
-      setterForB(written)
-    })
-
-    // Replayed on a state that still holds `a`, a write for `b` is dropped and `b` is read again: the
-    // number matches, but as a decoded copy, with a new setter and a renewed subscription.
-    expect(shownValue).toBe(written)
-    expect(setValue).toBe(setterForB)
-    expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
-
-    const thrownWrite = { n: 5 }
-
-    set.mockImplementationOnce(() => {
-      throw new Error('quota exceeded')
-    })
-
-    await act(async () => {
-      expect(() => setterForB(thrownWrite)).toThrow('quota exceeded')
-    })
-
-    expect(shownValue).toBe(thrownWrite)
-  })
-
-  test('keeps a value a held-back transition set for the new key out of an urgent render', async () => {
-    // An urgent render shows what urgent updates produced: the new key's read. A key change dispatched
-    // during render would take the record's latest value instead, which a held-back transition has
-    // already moved to 7, and show it in a render that transition is not part of.
-    const { definition } = setupSync({ a: 1, b: 3 })
-    const gate = createSuspenseGate(new Promise<never>(() => undefined))
-    let setItemKey: (itemKey: string) => void = () => undefined
-    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
-    let setTick: (tick: number) => void = () => undefined
-    let setValue: UsePersistedState<number>[1] = () => undefined
-
-    render(
-      <UrgentRenderHolder
-        definition={definition}
-        gate={gate}
-        onRender={rendered => {
-          setItemKey = rendered.setItemKey
-          setIsSuspended = rendered.setIsSuspended
-          setTick = rendered.setTick
-          setValue = rendered.setValue
-        }}
-      />,
-    )
-
-    await act(async () => {
-      startTransition(() => {
-        setIsSuspended(true)
-        setValue(9)
-      })
-    })
-
-    await act(async () => {
-      setItemKey('b')
-    })
-
-    expect(screen.getByTestId('value').textContent).toContain('3|0')
-
-    const setterForB = setValue
-
-    await act(async () => {
-      startTransition(() => setterForB(7))
-    })
-
-    expect(screen.getByTestId('value').textContent).toContain('3|0')
-
-    await act(async () => {
-      setTick(1)
-    })
-
-    expect(screen.getByTestId('value').textContent).toContain('3|1')
-  })
-})
-
-describe('a value a transition set but never committed', () => {
-  test('does not keep an urgent update to that same value from showing', async () => {
-    const { definition } = setupSync()
-    const gate = createSuspenseGate(new Promise<never>(() => undefined))
-    let setValue: UsePersistedState<number>[1] = () => undefined
-    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
-
-    render(
-      <TransitionValueHolder
-        definition={definition}
-        gate={gate}
-        onRender={rendered => {
-          setValue = rendered.setValue
-          setIsSuspended = rendered.setIsSuspended
-        }}
-      />,
-    )
-
-    await act(async () => {
-      startTransition(() => {
-        setIsSuspended(true)
-        setValue(5)
-      })
-    })
-
-    expect(screen.getByTestId('value').textContent).toContain('0')
-
-    await act(async () => {
-      setValue(5)
-    })
-
-    // The transition that set 5 may never commit, so an urgent 5 must show now, as it would with `useState`.
-    expect(screen.getByTestId('value').textContent).toContain('5')
-  })
-
-  test('starts an urgent updater from the value the transition set, which storage already holds', async () => {
-    // An updater starts from the last value set for the key, which runs ahead of what is shown while a
-    // transition holds it back; starting from the shown 0 would store 1 over the 5 already written.
-    const { readEntry, definition } = setupSync()
-    const gate = createSuspenseGate(new Promise<never>(() => undefined))
-    let setValue: UsePersistedState<number>[1] = () => undefined
-    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
-
-    render(
-      <TransitionValueHolder
-        definition={definition}
-        gate={gate}
-        onRender={rendered => {
-          setValue = rendered.setValue
-          setIsSuspended = rendered.setIsSuspended
-        }}
-      />,
-    )
-
-    await act(async () => {
-      startTransition(() => {
-        setIsSuspended(true)
-        setValue(5)
-      })
-    })
-
-    expect(screen.getByTestId('value').textContent).toContain('0')
-    expect(readEntry()).toEqual({ count: 5 })
-
-    await act(async () => {
-      setValue(previous => previous + 1)
-    })
-
-    expect(readEntry()).toEqual({ count: 6 })
-    expect(screen.getByTestId('value').textContent).toContain('6')
-  })
-})
-
-/**
- * Layout effects run children first: a child's layout effect runs before the hook's own, which commits
- * the key change into its state, and an ancestor's after it. Whatever a setter does there, the hook reads
- * the entry again as it subscribes, still within the commit, so these cases tell the paths apart by where
- * an updater starts: another writer moves the key on silently first, and an updater for the key the
- * commit shows starts from the value shown, while one for another key starts from storage.
- */
-describe('a setter called from a layout effect in the commit that changes the key', () => {
-  test('derives what the new setter sets from a child from the value shown, before the key committed', () => {
-    const { entryKey, stored, readEntry, definition } = setupSync({ a: 1, b: 10 })
-    const { rerender } = render(
-      <SilentWriteHolder definition={definition} entryKey={entryKey} stored={stored} itemKey="a" />,
-    )
-
-    rerender(<SilentWriteHolder definition={definition} entryKey={entryKey} stored={stored} itemKey="b" />)
-
-    // The setter belongs to the visit of `b` being committed, which shows 10.
-    expect(readEntry()).toEqual({ a: 1, b: 11 })
-    expect(screen.getByTestId('value').textContent).toContain('11')
-  })
-
-  test('carries a value the new setter set from a child into the state, where reading the entry cannot', () => {
-    // A value set in the commit that changes the key is what the hook shows for the new key. `undefined`
-    // never reaches storage, so reading the entry again as the hook subscribes cannot supply it; a key
-    // commit that carried the render's read instead would show 10 here.
-    const { readEntry, definition } = setupSync({ a: 1, b: 10 })
-    let shownValue: number | undefined = -1
-    let setter: UsePersistedState<number | undefined>[1] = () => undefined
-    const keepRendered = (rendered: {
-      value: number | undefined
-      setValue: UsePersistedState<number | undefined>[1]
-    }) => {
-      shownValue = rendered.value
-      setter = rendered.setValue
-    }
-    const { rerender } = render(<UndefinedSettingHolder definition={definition} itemKey="a" onRender={keepRendered} />)
-
-    rerender(<UndefinedSettingHolder definition={definition} itemKey="b" onRender={keepRendered} />)
-
-    expect(shownValue).toBeUndefined()
-
-    act(() => {
-      setter(previous => (previous ?? 100) + 1)
-    })
-
-    expect(readEntry()).toEqual({ a: 1, b: 101 })
-    expect(shownValue).toBe(101)
-  })
-
-  // Mounts on `a`, moves to `b` and back to `a`, where `caller` moves `a` on silently and then calls the
-  // setter the first visit of `a` returned, from its layout effect.
-  const callKeptSetterOnReturn = (caller: KeptSetterCallerKind) => {
-    const fixture = setupSync({ a: 1, b: 10 })
-    const { entryKey, stored, definition } = fixture
-    const keptSetter: KeptSetterProps['keptSetter'] = { current: undefined }
-    const scenario = { definition, caller, entryKey, stored, keptSetter }
-    const { rerender } = render(<Siblings {...scenario} itemKey="a" shouldCall={false} />)
-
-    rerender(<Siblings {...scenario} itemKey="b" shouldCall={false} />)
-    rerender(<Siblings {...scenario} itemKey="a" shouldCall />)
-
-    return fixture
-  }
-
-  test.each([
-    ['a child', 'child' as const],
-    ['an earlier sibling', 'earlier sibling' as const],
-    ['a later sibling', 'later sibling' as const],
-  ])('derives what a setter kept from an earlier visit sets from %s from the value shown', (_, caller) => {
-    const { readEntry } = callKeptSetterOnReturn(caller)
-
-    expect(readEntry()).toEqual({ a: 2, b: 10 })
-    expect(screen.getByTestId('value').textContent).toContain('2')
-  })
-
-  test('starts what a setter kept for the key being left sets from a child from storage', () => {
-    const { entryKey, stored, readEntry, definition } = setupSync({ a: 10, b: 20 })
-    const { rerender } = render(<LeavingKeyHolder definition={definition} itemKey="a" />)
-
-    stored[entryKey] = JSON.stringify({ a: 30, b: 20 })
-    rerender(<LeavingKeyHolder definition={definition} itemKey="b" />)
-
-    // The hook shows `b` from this commit on, so the setter for `a` acts for a key it does not show.
-    expect(readEntry()).toEqual({ a: 31, b: 20 })
-  })
-})
 
 /**
  * React's pattern of adjusting state while rendering calls a setter during the render that changes the
