@@ -4,7 +4,7 @@ import isAsyncStorage from '../../src/utils/is-async-storage'
 
 // The adapter registers its one extension listener when it is imported. `clearMocks` erases the record of
 // that call before each case, so the listener is read once, before the first case.
-const [extensionListener] = jest.mocked(chrome.storage.onChanged.addListener).mock.calls[0]
+const [extensionListener] = vi.mocked(chrome.storage.onChanged.addListener).mock.calls[0]
 
 describe('chrome-storage', function () {
   // Every hook creation inspects its storage. Answering "is this async?" by
@@ -51,7 +51,7 @@ describe('chrome-storage', function () {
       })
 
       test(`${type}.onChanged routes an extension change to its own area's listeners only, with non-string values as null`, function () {
-        const listeners = { local: jest.fn(), sync: jest.fn(), managed: jest.fn() }
+        const listeners = { local: vi.fn(), sync: vi.fn(), managed: vi.fn() }
 
         for (const area of types) chromeStorage[area].onChanged.addListener(listeners[area])
 

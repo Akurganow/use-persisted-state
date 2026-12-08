@@ -36,7 +36,7 @@ npm ci
 | `src/storages/` | Bundled storage adapters |
 | `src/utils/` | Internal helpers |
 | `src/@types/` | Public type definitions |
-| `__tests__/` | Jest test suite |
+| `__tests__/` | Vitest test suite |
 | `demo/` | Vite example app (not published) |
 | `docs/` | Documentation, including the [storage API](docs/storage-api.md), [packaging](docs/packaging.md) and the [published claims](docs/claims.md) |
 | `.agents/rules/` | Agent rules — see [agent configuration](.agents/rules/agent-configuration.md) |
@@ -67,9 +67,9 @@ untouched.
 
 ## Testing
 
-Tests live in `__tests__/` and run on Jest with `ts-jest` in a `jsdom` environment, using React
-Testing Library. Browser storage is mocked with `jest-localstorage-mock` and
-`jest-webextension-mock`.
+Tests live in `__tests__/` and run on Vitest in a `jsdom` environment, using React Testing
+Library. Web storage is jsdom's own; extension storage is the fake in
+`__tests__/helpers/webextension-storage-fake.ts`.
 
 Guidelines:
 

@@ -1,15 +1,15 @@
 import createWebStorage from '../../src/utils/create-web-storage'
 
 // Its own file on purpose: the route table behind the shared subscription is
-// module state, and jest gives each test file a fresh module registry. Sharing
+// module state, and Vitest gives each test file a fresh module registry. Sharing
 // a file with other cases would make the counts depend on execution order.
 describe('web storage DOM subscription', () => {
   test('adapters share one subscription and release it with the last listener', () => {
-    const addEventListener = jest.spyOn(globalThis, 'addEventListener')
-    const removeEventListener = jest.spyOn(globalThis, 'removeEventListener')
+    const addEventListener = vi.spyOn(globalThis, 'addEventListener')
+    const removeEventListener = vi.spyOn(globalThis, 'removeEventListener')
 
     const adapters = Array.from({ length: 5 }, () => createWebStorage(localStorage))
-    const listeners = adapters.map(() => jest.fn())
+    const listeners = adapters.map(() => vi.fn())
 
     adapters.forEach((adapter, index) => {
       adapter.onChanged.addListener(listeners[index])
@@ -31,7 +31,7 @@ describe('web storage DOM subscription', () => {
   })
 
   test('a factory call nobody listens to attaches nothing', () => {
-    const addEventListener = jest.spyOn(globalThis, 'addEventListener')
+    const addEventListener = vi.spyOn(globalThis, 'addEventListener')
 
     createWebStorage(localStorage)
 

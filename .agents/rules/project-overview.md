@@ -34,8 +34,8 @@ compatibility checks described in [packaging](../../docs/packaging.md).
 | Check the published package | `npm run check:package` (needs `npm run build` first) |
 | Demo dev server | `npm run demo` |
 
-`typecheck` is the only gate that type-checks the test suite — `ts-jest` transpiles per file without
-checking types, so a type error in a test reaches `main` unnoticed without it. `check:package` packs
+`typecheck` is the only gate that type-checks the test suite — Vitest strips types from each file
+without checking them, so a type error in a test reaches `main` unnoticed without it. `check:package` packs
 a tarball, runs the maintained public and compatibility smoke matrix, then checks the wrapper
 declarations, `publint` and `attw`; see [packaging](../../docs/packaging.md).
 
@@ -78,9 +78,9 @@ the existing tagged version, retains OIDC, and safely repeats the idempotent ste
 
 ### Known upgrade constraint
 
-- **TypeScript must not go to 7.** TypeScript 7 ships the Go compiler and exposes no stable
-  programmatic API, so every tool that type-checks through one is stranded — ts-jest here,
-  typescript-eslint and ts-morph elsewhere. `ts-jest` still declares `typescript@">=4.3 <7"`, and
-  installing 7 fails with ERESOLVE rather than degrading quietly, so the whole test suite stops
-  running. The blocker is TypeScript, not ts-jest: no ts-jest release can fix this before the API
-  lands. Revisit when TypeScript 7.1 ships, not on ts-jest releases.
+- **TypeScript 7 and `check:package`.** The package root of `typescript@7.0.2` exports only the
+  version. The compiler API lives under `typescript/unstable/*`. `scripts/smoke-consumer.mjs`
+  compiles each ESM wrapper through `ts.transpileModule` on this repository's TypeScript, so on
+  7 `npm run check:package` fails. No other dev tool needs the TypeScript API: Vitest needs no
+  TypeScript, and `@arethetypeswrong/cli` carries its own TypeScript 5. #1023 moves the
+  repository to TypeScript 7 and replaces that call.

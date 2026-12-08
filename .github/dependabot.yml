@@ -19,12 +19,11 @@ updates:
       types:
         patterns:
           - '@types/*'
-      jest:
+      vitest:
         patterns:
-          - jest
-          - jest-*
-          - ts-jest
-          - '@types/jest'
+          - vitest
+          - '@vitest/*'
+          - jsdom
       react:
         patterns:
           - react
@@ -44,10 +43,9 @@ updates:
           - '@release-it/*'
           - dotenv-cli
     ignore:
-      # ts-jest@29.4.12 declares `"typescript": ">=4.3 <7"`, so the tool the whole
-      # test suite runs on rules the 7 line out itself: taking it would need
-      # `--legacy-peer-deps` or an `overrides` entry, and neither is allowed here.
-      # Remove this once ts-jest widens that range.
+      # The package root of typescript@7 no longer exports `ts.transpileModule`, which
+      # scripts/smoke-consumer.mjs calls, so a TypeScript major breaks `check:package`.
+      # #1023 moves the repository to TypeScript 7 and removes this rule.
       - dependency-name: typescript
         update-types:
           - 'version-update:semver-major'

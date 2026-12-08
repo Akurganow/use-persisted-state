@@ -6,9 +6,9 @@ const entryKey = 'persisted_state_hook:dataTypes'
 const definition = definePersistedState('dataTypes', storage)
 
 function readStoredEntry(): unknown {
-  const entry = localStorage.__STORE__[entryKey]
+  const entry = localStorage.getItem(entryKey)
 
-  return entry === undefined ? undefined : JSON.parse(entry)
+  return entry === null ? undefined : JSON.parse(entry)
 }
 
 type PersistOutcome<T> = {
@@ -111,7 +111,7 @@ describe('Data Types Persistence', () => {
 
       // The full round trip: the setter writes null into storage and the
       // read path must return it instead of falling back to the initial value.
-      expect(localStorage.__STORE__[entryKey]).toBe(JSON.stringify({ nullRoundTripKey: null }))
+      expect(localStorage.getItem(entryKey)).toBe(JSON.stringify({ nullRoundTripKey: null }))
       expect(result.current[0]).toBeNull()
     })
 
@@ -165,7 +165,7 @@ describe('Data Types Persistence', () => {
 
       // JSON drops an undefined member, so the entry is written without the key
       // and a later mount finds nothing to restore.
-      expect(localStorage.__STORE__[entryKey]).toBe(JSON.stringify({}))
+      expect(localStorage.getItem(entryKey)).toBe(JSON.stringify({}))
       expect(result.current[0]).toBeUndefined()
     })
 

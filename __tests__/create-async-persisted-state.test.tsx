@@ -4,6 +4,7 @@ import React, { Suspense, startTransition, useEffect, useLayoutEffect, useState 
 import { createRoot } from 'react-dom/client'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncStorage, StorageChange, StorageChangeListener } from '../src/@types/storage'
+import type { MockInstance } from 'vitest'
 import type { AsyncPersistedStateDefinition, UsePersistedState } from '../src/@types/hook'
 import {
   STRICT_MODES,
@@ -76,7 +77,7 @@ function createFakeAsyncStorage(
     return changes
   }
   const toKeyList = (keys: string | string[]): string[] => (Array.isArray(keys) ? keys : [keys])
-  const get = jest.fn(async (keys: string | string[]) => {
+  const get = vi.fn(async (keys: string | string[]) => {
     // The empty key is only the kind probe of isAsyncStorage, so it must not count as a read or take a deferred slot.
     if (keys === '') return {}
 
@@ -98,7 +99,7 @@ function createFakeAsyncStorage(
 
     return result
   })
-  const set = jest.fn(async (items: { [key: string]: string }) => {
+  const set = vi.fn(async (items: { [key: string]: string }) => {
     if (isHoldingWrites) {
       await new Promise<void>(resolve => {
         heldWrites.push(resolve)
@@ -107,7 +108,7 @@ function createFakeAsyncStorage(
 
     fire(applyItems(items))
   })
-  const remove = jest.fn(async (keys: string | string[]) => {
+  const remove = vi.fn(async (keys: string | string[]) => {
     const changes: { [key: string]: StorageChange } = {}
 
     for (const key of toKeyList(keys)) {
@@ -120,10 +121,13 @@ function createFakeAsyncStorage(
 
     if (Object.keys(changes).length > 0) fire(changes)
   })
+  // Vitest tags a mock of an async function `AsyncFunction` but gives it the `Function` constructor, so `@plq/is`
+  // recognises it as neither a plain nor an async function (#1044). A plain delegate is recognised, and the kind
+  // probe then reads the promise it returns.
   const asyncStorage: AsyncStorage = {
-    get,
-    set,
-    remove,
+    get: keys => get(keys),
+    set: items => set(items),
+    remove: keys => remove(keys),
     onChanged: {
       addListener: listener => {
         listeners.add(listener)
@@ -263,7 +267,7 @@ describe('reference initial values', () => {
     const { get, definition } = setupAsync({ inlineObject: { count: 1 } })
 
     // With the defect present the load effect re-runs on every render, so the
-    // run is capped by an explicit render budget instead of hanging jest.
+    // run is capped by an explicit render budget instead of hanging the runner.
     const renderBudget = 60
     let renders = 0
 
@@ -519,18 +523,19 @@ describe('pending loads', () => {
 })
 
 describe('a backend that fails the read', () => {
-  let consoleError: jest.SpyInstance
+  let consoleError: MockInstance
 
   beforeEach(() => {
-    consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
   })
 
   test('reports the failure and mounts on the initial value', async () => {
     const failure = new Error('storage unavailable')
     const failingStorage: AsyncStorage = {
-      get: jest.fn(() => Promise.reject(failure)),
-      set: jest.fn(async () => undefined),
-      remove: jest.fn(async () => undefined),
+      get: vi.fn(() => Promise.reject(failure)),
+      // Not `async`: `@plq/is` recognises no Vitest mock of an async function (#1044).
+      set: vi.fn(() => Promise.resolve(undefined)),
+      remove: vi.fn(() => Promise.resolve(undefined)),
       onChanged: {
         addListener: () => undefined,
         removeListener: () => undefined,
@@ -621,7 +626,7 @@ describe('storage round-trips', () => {
     'keeps the identity of a loaded value whose key a write left unchanged (%s)',
     async (_, reactStrictMode) => {
       const { definition } = setupAsync({ settings: { theme: 'dark' } })
-      const effectRuns = jest.fn()
+      const effectRuns = vi.fn()
       const { result } = renderHook(
         () => {
           const [settings] = useAsyncPersistedState(definition, 'settings', { theme: 'light' })
@@ -706,7 +711,7 @@ describe('write failures', () => {
 
     stored[entryKey] = persistedEntry
 
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'gamma', 'initial'))
     let rejection: unknown
 
@@ -756,7 +761,7 @@ describe('write failures', () => {
     const { entryKey, set, stored, definition } = setupAsync({ alpha: 'one' })
     const { result } = renderHook(() => useAsyncPersistedState<object>(definition, 'gamma', {}))
     const circular: { self?: unknown } = {}
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     let rejection: unknown
 
     circular.self = circular
@@ -937,7 +942,7 @@ describe('a key change before the new key has loaded', () => {
 
   test('falls back to the new key initial value when its load fails', async () => {
     const { get, definition } = setupAsync({ a: 10 })
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { result, rerender } = renderHook(({ itemKey }) => useAsyncPersistedState<number>(definition, itemKey, 0), {
       initialProps: { itemKey: 'a' },
     })
@@ -1254,7 +1259,7 @@ describe('changes a backend reports after the write that caused them', () => {
     const { entryKey, get, writeExternally, definition } = setupAsync()
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
     const failure = new Error('storage unavailable')
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     await flushPendingWork()
 
@@ -1280,7 +1285,7 @@ describe('changes a backend reports after the write that caused them', () => {
     const { entryKey, get, holdReads, releaseReads, writeExternally, definition } = setupAsync(undefined, {
       ownChanges: 'unreported',
     })
-    const effectRuns = jest.fn()
+    const effectRuns = vi.fn()
     const { result } = renderHook(() => {
       const state = useAsyncPersistedState<{ n: number }>(definition, 'c', { n: 0 })
 
@@ -1333,7 +1338,7 @@ describe('changes a backend reports after the write that caused them', () => {
       ownChanges: 'queued',
     })
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
-    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     await flushPendingWork()
 
@@ -1568,7 +1573,7 @@ describe('a write while a key change is held back', () => {
   test('is shown, with the setter and the subscription kept', async () => {
     // Unreported, so only the write itself can change what is shown.
     const { asyncStorage, readEntry, definition } = setupAsync({ alpha: 5, beta: 50 }, { ownChanges: 'unreported' })
-    const addListener = jest.spyOn(asyncStorage.onChanged, 'addListener')
+    const addListener = vi.spyOn(asyncStorage.onChanged, 'addListener')
     let committedSetter: UsePersistedState<number>[1] = async () => undefined
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
       const [count, setCount] = useAsyncPersistedState<number>(definition, itemKey, 0)
@@ -1580,7 +1585,7 @@ describe('a write while a key change is held back', () => {
 
     await flushPendingWork()
 
-    expect(screen.getByTestId('value')).toHaveTextContent('5')
+    expect(screen.getByTestId('value').textContent).toContain('5')
 
     const setterBeforeTransition = committedSetter
 
@@ -1593,7 +1598,7 @@ describe('a write while a key change is held back', () => {
     })
 
     expect(readEntry()).toEqual({ alpha: 6, beta: 50 })
-    expect(screen.getByTestId('value')).toHaveTextContent('6')
+    expect(screen.getByTestId('value').textContent).toContain('6')
     expect(committedSetter).toBe(setterBeforeTransition)
     expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
   })
@@ -1632,7 +1637,7 @@ describe('a setter that escaped a render React discarded', () => {
     })
 
     expect(readEntry()).toEqual({ alpha: 5, beta: 101 })
-    expect(screen.getByTestId('value')).toHaveTextContent('5')
+    expect(screen.getByTestId('value').textContent).toContain('5')
   })
 })
 
@@ -1689,7 +1694,7 @@ describe('a key change made while a transition update is still pending', () => {
       { a: { n: 1 }, b: { n: 3 } },
       { ownChanges: 'unreported' },
     )
-    const addListener = jest.spyOn(asyncStorage.onChanged, 'addListener')
+    const addListener = vi.spyOn(asyncStorage.onChanged, 'addListener')
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
     let suspendedRenders = 0
     const controls: TransitionControls = {
@@ -1833,7 +1838,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
     await flushPendingWork()
 
-    expect(screen.getByTestId('value')).toHaveTextContent('a:1')
+    expect(screen.getByTestId('value').textContent).toContain('a:1')
 
     holdReads()
 
@@ -1841,7 +1846,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
       rerender(<LayoutCallHolder definition={definition} itemKey="b" call={call} />)
     })
 
-    expect(screen.getByTestId('value')).toHaveTextContent('b:0')
+    expect(screen.getByTestId('value').textContent).toContain('b:0')
     expect(readEntry()).toEqual({ a: 1, b: 10 })
 
     await act(async () => {
@@ -1849,7 +1854,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
     })
     await flushPendingWork()
 
-    expect(screen.getByTestId('value')).toHaveTextContent('b:11')
+    expect(screen.getByTestId('value').textContent).toContain('b:11')
     expect(readEntry()).toEqual({ a: 1, b: 11 })
   })
 
@@ -1969,7 +1974,7 @@ describe('a setter kept while the key changes and changes back', () => {
 
     stored[entryKey] = 'not json'
 
-    const updater = jest.fn((previous: number) => previous + 1)
+    const updater = vi.fn((previous: number) => previous + 1)
     let rejection: unknown
 
     await act(async () => {
@@ -2187,7 +2192,7 @@ describe('an update that waits for storage while its visit is paused or run agai
       heldRead(0).release()
     })
 
-    expect(screen.getByTestId('value')).toHaveTextContent('10')
+    expect(screen.getByTestId('value').textContent).toContain('10')
 
     act(() => {
       rerender(view('hidden'))
@@ -2215,7 +2220,7 @@ describe('an update that waits for storage while its visit is paused or run agai
 
     await flushPendingWork()
 
-    expect(screen.getByTestId('value')).toHaveTextContent('12')
+    expect(screen.getByTestId('value').textContent).toContain('12')
     expect(readEntry()).toEqual({ a: 12 })
   })
 
@@ -2227,7 +2232,7 @@ describe('an update that waits for storage while its visit is paused or run agai
     await flushPendingWork()
     await flushPendingWork()
 
-    expect(screen.getByTestId('value')).toHaveTextContent('6')
+    expect(screen.getByTestId('value').textContent).toContain('6')
     expect(readEntry()).toEqual({ visits: 6 })
   })
 })
@@ -2378,8 +2383,8 @@ describe("updaters given before the load, queued around a sibling hook's sets", 
     await flushPendingWork()
 
     const load = heldRead(0)
-    const firstUpdater = jest.fn((previous: number) => previous + 1)
-    const secondUpdater = jest.fn((previous: number) => previous + 1)
+    const firstUpdater = vi.fn((previous: number) => previous + 1)
+    const secondUpdater = vi.fn((previous: number) => previous + 1)
     const writes = [
       startWrite(() => sibling.result.current[1](20)),
       startWrite(() => hook.result.current[1](firstUpdater)),
@@ -2450,7 +2455,7 @@ describe('a waiting update whose read fails', () => {
     // The `1` holds the mount's load, so the record has taken nothing and the updater waits.
     const { get, definition } = setupAsync({ a: 10 }, { deferredReads: 1 })
     const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-    const updater = jest.fn((previous: number) => previous + 1)
+    const updater = vi.fn((previous: number) => previous + 1)
 
     await flushPendingWork()
 
@@ -2522,7 +2527,7 @@ describe('a report checked while an updater waits for storage', () => {
 describe('a lazy initial value', () => {
   test('runs once per key visit, not on every render', async () => {
     const { definition } = setupAsync(undefined, { ownChanges: 'unreported' })
-    const initialValue = jest.fn(() => 0)
+    const initialValue = vi.fn(() => 0)
     const hook = renderHook(({ itemKey }) => useAsyncPersistedState(definition, itemKey, initialValue), {
       initialProps: { itemKey: 'a', tick: 0 },
     })

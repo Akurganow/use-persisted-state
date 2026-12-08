@@ -1,6 +1,7 @@
 import isAsyncStorage from '../src/utils/is-async-storage'
 import * as browserStorage from '../src/storages/browser-storage'
 import * as chromeStorage from '../src/storages/chrome-storage'
+import type { Mock } from 'vitest'
 
 const asyncStorage = {
   get: async () => 'value',
@@ -62,11 +63,11 @@ describe('is-async-storage', () => {
   })
 
   test('should never write to or remove from the inspected storage', function () {
-    const set = jest.fn()
-    const remove = jest.fn()
+    const set = vi.fn()
+    const remove = vi.fn()
 
-    isAsyncStorage({ get: jest.fn(() => 'value'), set, remove })
-    isAsyncStorage({ get: jest.fn(() => Promise.resolve('value')), set, remove })
+    isAsyncStorage({ get: vi.fn(() => 'value'), set, remove })
+    isAsyncStorage({ get: vi.fn(() => Promise.resolve('value')), set, remove })
 
     // Full side-effect freedom is unachievable without a breaking change: the
     // public AsyncStorage interface admits a plain function returning a promise,
@@ -92,7 +93,7 @@ describe('is-async-storage', () => {
   })
 
   test('should probe a plain-function get with a single read', function () {
-    const get = jest.fn(() => Promise.resolve('value'))
+    const get = vi.fn(() => Promise.resolve('value'))
 
     expect(isAsyncStorage({ get, set: () => Promise.resolve(), remove: () => Promise.resolve() })).toBe(true)
     expect(get).toHaveBeenCalledTimes(1)
@@ -139,10 +140,9 @@ describe('is-async-storage', () => {
     // A storage whose read fails is still an async storage.
     expect(isAsyncStorage(failingStorage)).toBe(true)
 
-    // Nothing asserts the rejection is claimed, because jest fails this case by itself when it
-    // is not. The wait is what makes that failure usable: it holds the rejection inside the
-    // test's lifetime, so an unclaimed one surfaces here instead of killing the run outright —
-    // which is what it would do to a consuming application on Node.
+    // Nothing asserts the rejection is claimed, because Vitest fails the run on an unhandled rejection
+    // by itself. The wait holds the rejection inside this test's lifetime, so Vitest names this test as
+    // the last one before the error. In a consuming application on Node, the rejection would end the process.
     await new Promise(resolve => setTimeout(resolve, 0))
   })
 })
@@ -150,13 +150,13 @@ describe('is-async-storage', () => {
 describe('is-async-storage against the shipped extension adapters', () => {
   const areas = ['local', 'sync', 'managed'] as const
 
-  // jest-webextension-mock aliases `browser` onto the very same object as `chrome`, so one set of
+  // The extension-storage fake aliases `browser` onto the very same object as `chrome`, so one set of
   // spies covers both adapter families. Clearing first keeps the traffic of importing the modules
   // out of the assertions.
   beforeEach(() => {
     for (const area of areas) {
-      ;(chrome.storage[area].set as unknown as jest.Mock).mockClear()
-      ;(chrome.storage[area].remove as unknown as jest.Mock).mockClear()
+      ;(chrome.storage[area].set as unknown as Mock).mockClear()
+      ;(chrome.storage[area].remove as unknown as Mock).mockClear()
     }
   })
 

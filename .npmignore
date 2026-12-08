@@ -8,4 +8,4 @@ demo
 .editorconfig
 .release-it.json
 tsconfig.json
-jest.config.js
+vitest.config.mts

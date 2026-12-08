@@ -2,16 +2,11 @@ import localStorageAdapter from '../../src/storages/local-storage'
 import sessionStorageAdapter from '../../src/storages/session-storage'
 import createWebStorage from '../../src/utils/create-web-storage'
 
-// jsdom's StorageEvent constructor rejects the storage of jest-localstorage-mock
-// ('member storageArea is not of type Storage'), so the area is attached to the
-// finished event instead. Omitting it produces the unlabelled event a consumer
-// gets when synthesizing one by hand.
+// Omitting `area` dispatches the unlabelled event a consumer gets when synthesizing one by hand.
 function dispatchStorageEvent(key: string | null, area?: globalThis.Storage): void {
-  const event = new StorageEvent('storage', key === null ? { key } : { key, newValue: 'value', oldValue: null })
+  const init = key === null ? { key } : { key, newValue: 'value', oldValue: null }
 
-  if (area) Object.defineProperty(event, 'storageArea', { value: area })
-
-  globalThis.dispatchEvent(event)
+  globalThis.dispatchEvent(new StorageEvent('storage', { ...init, storageArea: area }))
 }
 
 describe('web storage adapter isolation', () => {
@@ -21,7 +16,7 @@ describe('web storage adapter isolation', () => {
   })
 
   test('a write through the sessionStorage adapter does not notify localStorage listeners', () => {
-    const listener = jest.fn()
+    const listener = vi.fn()
 
     localStorageAdapter.onChanged.addListener(listener)
     sessionStorageAdapter.set({ isolation_probe: 'value' })
@@ -39,8 +34,8 @@ describe('web storage adapter isolation', () => {
 
   describe('native storage events', () => {
     test('an event addressed to one area reaches only that adapter', () => {
-      const localListener = jest.fn()
-      const sessionListener = jest.fn()
+      const localListener = vi.fn()
+      const sessionListener = vi.fn()
 
       localStorageAdapter.onChanged.addListener(localListener)
       sessionStorageAdapter.onChanged.addListener(sessionListener)
@@ -62,8 +57,8 @@ describe('web storage adapter isolation', () => {
     test('a clear of one area reports nothing to the adapter of the other', () => {
       const localAdapter = createWebStorage(localStorage)
       const sessionAdapter = createWebStorage(sessionStorage)
-      const localListener = jest.fn()
-      const sessionListener = jest.fn()
+      const localListener = vi.fn()
+      const sessionListener = vi.fn()
 
       localStorage.setItem('cross_tab_probe', 'value')
       sessionStorage.setItem('cross_tab_probe', 'value')
@@ -86,7 +81,7 @@ describe('web storage adapter isolation', () => {
     // Consumers synthesize this event to test cross-tab sync under jsdom, and to
     // notify the writing tab in production. Dropping it would break them silently.
     test('an event that names no area still reaches the adapter', () => {
-      const listener = jest.fn()
+      const listener = vi.fn()
 
       localStorageAdapter.onChanged.addListener(listener)
 
