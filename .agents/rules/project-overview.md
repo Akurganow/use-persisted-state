@@ -79,8 +79,8 @@ the existing tagged version, retains OIDC, and safely repeats the idempotent ste
 ### Known upgrade constraint
 
 - **TypeScript 7 and `check:package`.** The package root of `typescript@7.0.2` exports only the
-  version; the compiler API lives under `typescript/unstable/*`. `scripts/smoke-consumer.mjs`
-  compiles each ESM wrapper through `ts.transpileModule` on this repository's TypeScript, so on 7
-  `npm run check:package` fails. No other dev tool needs the TypeScript API: Vitest needs no
-  TypeScript, and `@arethetypeswrong/cli` carries its own TypeScript 5. #1023 moves the repository
-  to TypeScript 7 and replaces that call.
+  version. The compiler API lives under `typescript/unstable/*`. `scripts/smoke-consumer.mjs`
+  compiles each ESM wrapper through `ts.transpileModule` on this repository's TypeScript, so on
+  7 `npm run check:package` fails. No other dev tool needs the TypeScript API: Vitest needs no
+  TypeScript, and `@arethetypeswrong/cli` carries its own TypeScript 5. #1023 moves the
+  repository to TypeScript 7 and replaces that call.

@@ -2,7 +2,7 @@ import localStorageAdapter from '../../src/storages/local-storage'
 import sessionStorageAdapter from '../../src/storages/session-storage'
 import createWebStorage from '../../src/utils/create-web-storage'
 
-// Omitting the area produces the unlabelled event a consumer gets when synthesizing one by hand.
+// Omitting `area` dispatches the unlabelled event a consumer gets when synthesizing one by hand.
 function dispatchStorageEvent(key: string | null, area?: globalThis.Storage): void {
   const init = key === null ? { key } : { key, newValue: 'value', oldValue: null }
 

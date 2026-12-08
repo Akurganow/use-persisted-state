@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config'
 
-// The demo's vite.config.ts sets its root to demo/, so the suite has a config of its own instead of merging that one.
+// The demo's vite.config.mjs sets its root to demo/, so the suite has a config of its own instead of merging that one.
 export default defineConfig({
   test: {
     environment: 'jsdom',
@@ -9,7 +9,7 @@ export default defineConfig({
     globals: true,
     include: ['__tests__/**/*.test.{ts,tsx}'],
     setupFiles: ['__tests__/helpers/webextension-storage-fake.ts'],
-    // Call history is cleared before each test, and spies are restored; a `vi.fn` keeps its implementation.
+    // Each test starts with no recorded calls and no leftover spy, while a `vi.fn` fake keeps its implementation.
     clearMocks: true,
     restoreMocks: true,
   },

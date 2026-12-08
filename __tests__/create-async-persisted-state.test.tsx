@@ -122,7 +122,8 @@ function createFakeAsyncStorage(
     if (Object.keys(changes).length > 0) fire(changes)
   })
   // Vitest tags a mock of an async function `AsyncFunction` but gives it the `Function` constructor, so `@plq/is`
-  // recognises it as neither kind. A plain delegate is recognised, and the kind probe then reads the promise it returns.
+  // recognises it as neither a plain nor an async function (#1044). A plain delegate is recognised, and the kind
+  // probe then reads the promise it returns.
   const asyncStorage: AsyncStorage = {
     get: keys => get(keys),
     set: items => set(items),
@@ -532,7 +533,7 @@ describe('a backend that fails the read', () => {
     const failure = new Error('storage unavailable')
     const failingStorage: AsyncStorage = {
       get: vi.fn(() => Promise.reject(failure)),
-      // Not `async`: `@plq/is` recognises no Vitest mock of an async function, as `createFakeAsyncStorage` notes.
+      // Not `async`: `@plq/is` recognises no Vitest mock of an async function (#1044).
       set: vi.fn(() => Promise.resolve(undefined)),
       remove: vi.fn(() => Promise.resolve(undefined)),
       onChanged: {

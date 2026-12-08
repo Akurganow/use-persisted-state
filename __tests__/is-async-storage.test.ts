@@ -140,10 +140,9 @@ describe('is-async-storage', () => {
     // A storage whose read fails is still an async storage.
     expect(isAsyncStorage(failingStorage)).toBe(true)
 
-    // Nothing asserts the rejection is claimed, because Vitest reports an unclaimed rejection as
-    // an error by itself. The wait is what makes that failure usable: it holds the rejection inside the
-    // test's lifetime, so an unclaimed one surfaces here instead of killing the run outright —
-    // which is what it would do to a consuming application on Node.
+    // Nothing asserts the rejection is claimed, because Vitest fails the run on an unhandled rejection
+    // by itself. The wait holds the rejection inside this test's lifetime, so Vitest names this test as
+    // the last one before the error. In a consuming application on Node, the rejection would end the process.
     await new Promise(resolve => setTimeout(resolve, 0))
   })
 })

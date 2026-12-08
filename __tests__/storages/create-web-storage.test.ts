@@ -149,8 +149,8 @@ describe('create-web-storage', function () {
 
   // Per the HTML Standard, `clear()` broadcasts a storage event whose key, oldValue
   // and newValue are all null: the browser names nothing that was removed. The
-  // area is attached afterwards, as in web-storage-isolation.test.ts, because
-  // jsdom's constructor rejects a storage it did not create.
+  // area is attached afterwards, because jsdom's constructor rejects a storage
+  // it did not create.
   describe('a storage event from another document', function () {
     function dispatchStorageEvent(area: globalThis.Storage, init: StorageEventInit): void {
       const event = new StorageEvent('storage', init)
