@@ -12,7 +12,6 @@ describe('hook defined correctly', () => {
   // event at whatever listener that test has registered by then.
   beforeEach(async () => {
     await clearPersistedState(definition)
-    localStorage.clear()
   })
 
   test('localstorage called correctly', async () => {

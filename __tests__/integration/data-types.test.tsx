@@ -40,7 +40,6 @@ function persistThroughStorage<T>(key: string, initialValue: T, value: T): Persi
 describe('Data Types Persistence', () => {
   beforeEach(() => {
     clearPersistedState(definition)
-    localStorage.clear()
   })
 
   describe('Number values', () => {

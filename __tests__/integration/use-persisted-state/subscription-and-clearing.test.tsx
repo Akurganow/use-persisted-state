@@ -4,11 +4,6 @@ import React, { useLayoutEffect } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
 
-// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
-beforeEach(() => {
-  localStorage.clear()
-})
-
 const LateReportHolder = ({ definition, itemKey }: { definition: PersistedStateDefinition; itemKey: string }) => {
   const [count] = usePersistedState(definition, itemKey, 0)
 

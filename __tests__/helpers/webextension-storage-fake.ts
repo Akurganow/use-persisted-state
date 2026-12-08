@@ -13,8 +13,12 @@ function pick(keys: Keys, store: Map<string, unknown>): Items {
   return { ...keys, ...pick(Object.keys(keys), store) }
 }
 
+const stores: Map<string, unknown>[] = []
+
 function createArea() {
   const store = new Map<string, unknown>()
+
+  stores.push(store)
 
   return {
     get: vi.fn((keys?: Keys) => Promise.resolve(pick(keys, store))),
@@ -61,3 +65,11 @@ const extension = {
 }
 
 Object.assign(globalThis, { chrome: extension, browser: extension })
+
+/**
+ * Empties every area without touching the `vi.fn` members, so the call history that `clearMocks` resets stays
+ * the test's own.
+ */
+export function resetExtensionStorage(): void {
+  for (const store of stores) store.clear()
+}

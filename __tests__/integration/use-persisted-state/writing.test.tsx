@@ -7,11 +7,6 @@ import type { Storage as StorageAdapter } from '../../../src/@types/storage'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
 import { setupSync } from './fixtures'
 
-// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
-beforeEach(() => {
-  localStorage.clear()
-})
-
 describe('hook defined correctly', () => {
   const definition = definePersistedState('test', storage)
 

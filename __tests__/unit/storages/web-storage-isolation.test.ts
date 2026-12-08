@@ -10,26 +10,24 @@ function dispatchStorageEvent(key: string | null, area?: globalThis.Storage): vo
 }
 
 describe('web storage adapter isolation', () => {
-  beforeEach(() => {
-    localStorage.clear()
-    sessionStorage.clear()
-  })
-
   test('a write through the sessionStorage adapter does not notify localStorage listeners', () => {
     const listener = vi.fn()
 
     localStorageAdapter.onChanged.addListener(listener)
-    sessionStorageAdapter.set({ isolation_probe: 'value' })
 
-    expect(listener).not.toHaveBeenCalled()
+    try {
+      sessionStorageAdapter.set({ isolation_probe: 'value' })
 
-    // Paired with the negative assertion above, which on its own would also
-    // hold if the localStorage adapter notified nobody at all.
-    localStorageAdapter.set({ isolation_probe: 'value' })
+      expect(listener).not.toHaveBeenCalled()
 
-    expect(listener).toHaveBeenCalledTimes(1)
+      // Paired with the negative assertion above, which on its own would also
+      // hold if the localStorage adapter notified nobody at all.
+      localStorageAdapter.set({ isolation_probe: 'value' })
 
-    localStorageAdapter.onChanged.removeListener(listener)
+      expect(listener).toHaveBeenCalledTimes(1)
+    } finally {
+      localStorageAdapter.onChanged.removeListener(listener)
+    }
   })
 
   describe('native storage events', () => {
@@ -40,20 +38,22 @@ describe('web storage adapter isolation', () => {
       localStorageAdapter.onChanged.addListener(localListener)
       sessionStorageAdapter.onChanged.addListener(sessionListener)
 
-      dispatchStorageEvent('cross_tab_probe', localStorage)
+      try {
+        dispatchStorageEvent('cross_tab_probe', localStorage)
 
-      localStorageAdapter.onChanged.removeListener(localListener)
-      sessionStorageAdapter.onChanged.removeListener(sessionListener)
-
-      expect(localListener).toHaveBeenCalledTimes(1)
-      expect(sessionListener).not.toHaveBeenCalled()
+        expect(localListener).toHaveBeenCalledTimes(1)
+        expect(sessionListener).not.toHaveBeenCalled()
+      } finally {
+        localStorageAdapter.onChanged.removeListener(localListener)
+        sessionStorageAdapter.onChanged.removeListener(sessionListener)
+      }
     })
 
     // Another document can clear one area and then remove a key from the other, and
     // the area already reflects both when the clear's event arrives. Acting on the
     // clear in the untouched adapter would report that removal twice.
     // Adapters of their own: the shared ones remember keys from earlier cases that
-    // beforeEach removed behind their backs, and they would report those too.
+    // the setup file removed behind their backs, and they would report those too.
     test('a clear of one area reports nothing to the adapter of the other', () => {
       const localAdapter = createWebStorage(localStorage)
       const sessionAdapter = createWebStorage(sessionStorage)
@@ -67,15 +67,17 @@ describe('web storage adapter isolation', () => {
       localAdapter.onChanged.addListener(localListener)
       sessionAdapter.onChanged.addListener(sessionListener)
 
-      sessionStorage.clear()
-      localStorage.removeItem('cross_tab_probe')
-      dispatchStorageEvent(null, sessionStorage)
+      try {
+        sessionStorage.clear()
+        localStorage.removeItem('cross_tab_probe')
+        dispatchStorageEvent(null, sessionStorage)
 
-      localAdapter.onChanged.removeListener(localListener)
-      sessionAdapter.onChanged.removeListener(sessionListener)
-
-      expect(localListener).not.toHaveBeenCalled()
-      expect(sessionListener).toHaveBeenCalledWith({ cross_tab_probe: { oldValue: null, newValue: null } })
+        expect(localListener).not.toHaveBeenCalled()
+        expect(sessionListener).toHaveBeenCalledWith({ cross_tab_probe: { oldValue: null, newValue: null } })
+      } finally {
+        localAdapter.onChanged.removeListener(localListener)
+        sessionAdapter.onChanged.removeListener(sessionListener)
+      }
     })
 
     // Consumers synthesize this event to test cross-tab sync under jsdom, and to
@@ -85,11 +87,13 @@ describe('web storage adapter isolation', () => {
 
       localStorageAdapter.onChanged.addListener(listener)
 
-      dispatchStorageEvent('cross_tab_probe')
+      try {
+        dispatchStorageEvent('cross_tab_probe')
 
-      localStorageAdapter.onChanged.removeListener(listener)
-
-      expect(listener).toHaveBeenCalledTimes(1)
+        expect(listener).toHaveBeenCalledTimes(1)
+      } finally {
+        localStorageAdapter.onChanged.removeListener(listener)
+      }
     })
   })
 })

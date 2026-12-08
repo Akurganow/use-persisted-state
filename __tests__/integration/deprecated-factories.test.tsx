@@ -46,10 +46,6 @@ const ClearButton = ({ testId }: { testId: string }) => (
 )
 
 describe('Integration Tests', () => {
-  beforeEach(() => {
-    localStorage.clear()
-  })
-
   test('should create async hook if provided async storage', async function () {
     const { result } = renderHook(() => useDeprecatedAsyncState('foo', 'bar'))
     const [, setValue] = result.current

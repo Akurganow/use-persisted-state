@@ -6,11 +6,6 @@ import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@
 import { catchThrown } from '../../helpers/outcomes'
 import { createFakeSyncStorage, setupSync } from './fixtures'
 
-// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
-beforeEach(() => {
-  localStorage.clear()
-})
-
 const ShownRecorder = ({ itemKey, value, shown }: { itemKey: string; value: number; shown: string[] }) => {
   useLayoutEffect(() => {
     shown.push(`${itemKey}=${value}`)

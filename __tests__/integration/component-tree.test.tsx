@@ -102,7 +102,6 @@ const KeySwapParent = () => {
  */
 describe('a tree holding the hook', () => {
   beforeEach(() => {
-    localStorage.clear()
     writeButtonCommits = 0
   })
 
@@ -211,10 +210,6 @@ describe('a tree holding the hook', () => {
  * survives it, describing a key that never committed.
  */
 describe('a key change in a render React discards', () => {
-  beforeEach(() => {
-    localStorage.clear()
-  })
-
   test('leaves the committed key to derive and write from its own value', async () => {
     localStorage.setItem(entryKey, JSON.stringify({ alpha: 5, beta: 50 }))
 
@@ -318,10 +313,6 @@ const ThemeConsumer = ({ onSettingsSeen }: { onSettingsSeen: (settings: { theme:
  * that check is missing.
  */
 describe('a change landing between a render and its subscription', () => {
-  beforeEach(() => {
-    localStorage.clear()
-  })
-
   test.each(STRICT_MODES)('shows a value a sibling wrote from its mount effect (%s)', (_, reactStrictMode) => {
     render(
       <>

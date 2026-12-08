@@ -16,7 +16,7 @@ export default defineConfig({
           name: 'unit',
           environment: 'jsdom',
           include: ['__tests__/unit/**/*.test.{ts,tsx}'],
-          setupFiles: ['__tests__/helpers/webextension-storage-fake.ts'],
+          setupFiles: ['__tests__/helpers/webextension-storage-fake.ts', '__tests__/helpers/reset-storage.ts'],
         },
       },
       {
@@ -25,7 +25,7 @@ export default defineConfig({
           name: 'integration',
           environment: 'jsdom',
           include: ['__tests__/integration/**/*.test.{ts,tsx}'],
-          setupFiles: ['__tests__/helpers/webextension-storage-fake.ts'],
+          setupFiles: ['__tests__/helpers/webextension-storage-fake.ts', '__tests__/helpers/reset-storage.ts'],
         },
       },
       {

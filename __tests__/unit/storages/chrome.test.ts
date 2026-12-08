@@ -64,10 +64,6 @@ describe('chrome-storage', function () {
           for (const area of types) chromeStorage[area].onChanged.removeListener(listeners[area])
         }
       })
-
-      afterEach(() => {
-        chrome.storage[type].clear()
-      })
     })
   }
 })
