@@ -1,5 +1,6 @@
 import { clearPersistedState, definePersistedState, usePersistedState } from '../../../src'
 import storage from '../../../src/storages/local-storage'
+import sessionStorageAdapter from '../../../src/storages/session-storage'
 import React, { useLayoutEffect } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
@@ -234,5 +235,48 @@ describe('a clear in another tab', () => {
     })
 
     expect(initialValue).toHaveBeenCalledTimes(callsBeforeClear)
+  })
+})
+
+describe('a change from another tab after another hook unmounts', () => {
+  const leaving = definePersistedState('leaving', storage)
+  const staying = definePersistedState('staying', storage)
+  const onSession = definePersistedState('onSession', sessionStorageAdapter)
+
+  // The event is dispatched by the area it came from, as a browser does, so a route that listens to another area
+  // ignores it. jsdom rejects the mock storage as a constructor argument, so the area is attached afterwards.
+  function dispatchFromAnotherTab(area: globalThis.Storage, entryKey: string, newValue: string): void {
+    const event = new StorageEvent('storage', { key: entryKey, oldValue: null, newValue })
+
+    Object.defineProperty(event, 'storageArea', { value: area })
+
+    globalThis.dispatchEvent(event)
+  }
+
+  test('still reaches a hook on the same adapter', () => {
+    const gone = renderHook(() => usePersistedState(leaving, 'count', 0))
+    const { result } = renderHook(() => usePersistedState(staying, 'count', 0))
+
+    gone.unmount()
+
+    act(() => {
+      dispatchFromAnotherTab(localStorage, 'persisted_state_hook:staying', JSON.stringify({ count: 5 }))
+    })
+
+    expect(result.current[0]).toBe(5)
+  })
+
+  // The adapters share one DOM subscription, which only the last adapter to leave may release.
+  test('still reaches a hook on another adapter', () => {
+    const gone = renderHook(() => usePersistedState(leaving, 'count', 0))
+    const { result } = renderHook(() => usePersistedState(onSession, 'count', 0))
+
+    gone.unmount()
+
+    act(() => {
+      dispatchFromAnotherTab(sessionStorage, 'persisted_state_hook:onSession', JSON.stringify({ count: 5 }))
+    })
+
+    expect(result.current[0]).toBe(5)
   })
 })

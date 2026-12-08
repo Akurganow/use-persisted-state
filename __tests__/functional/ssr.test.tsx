@@ -8,30 +8,81 @@ import { renderToString } from 'react-dom/server'
 import type * as Package from '../../src'
 import type * as LocalStorage from '../../src/storages/local-storage'
 
-// The package root may load only after the storage globals are gone, so the test loads it and hands the hook over
-// through this variable. React's rules forbid passing a hook as a prop. Biome 2.6's `noComponentHookFactories`
-// flags a hook defined inside the test. So `Counter` takes the definition instead.
+// The package root may load only after the storage globals are gone, so each test loads it and hands the hooks over
+// through these variables. React's rules forbid passing a hook as a prop. Biome 2.6's `noComponentHookFactories`
+// flags a hook defined inside the test. So `Counter` and `AsyncCounter` take the definition instead.
 let usePersistedState: typeof Package.usePersistedState
+let useAsyncPersistedState: typeof Package.useAsyncPersistedState
 
 const Counter = ({ definition }: { definition: Package.PersistedStateDefinition }) => (
   <span>{usePersistedState(definition, 'count', 7)[0]}</span>
 )
 
+const AsyncCounter = ({ definition }: { definition: Package.AsyncPersistedStateDefinition }) => (
+  <span>{useAsyncPersistedState(definition, 'count', 7)[0]}</span>
+)
+
+async function loadPackageWithoutStorage(): Promise<typeof Package> {
+  // Node 26 defines a `sessionStorage` global of its own, and `localStorage` when started with
+  // `--localstorage-file`; the test removes both to check a runtime that has none.
+  delete (globalThis as { localStorage?: unknown }).localStorage
+  delete (globalThis as { sessionStorage?: unknown }).sessionStorage
+
+  const pkg = await vi.importActual<typeof Package>('../../src')
+
+  usePersistedState = pkg.usePersistedState
+  useAsyncPersistedState = pkg.useAsyncPersistedState
+
+  return pkg
+}
+
 describe('a hook rendered on the server', () => {
   test('renders the initial value without a DOM and without logging an error', async () => {
-    // Node 26 defines a `sessionStorage` global of its own, and `localStorage` when started with
-    // `--localstorage-file`; the test removes both to check a runtime that has none.
-    delete (globalThis as { localStorage?: unknown }).localStorage
-    delete (globalThis as { sessionStorage?: unknown }).sessionStorage
-
     const consoleError = vi.spyOn(console, 'error')
-    const pkg = await vi.importActual<typeof Package>('../../src')
+    const pkg = await loadPackageWithoutStorage()
     const { default: storage } = await vi.importActual<typeof LocalStorage>('../../src/storages/local-storage')
-    usePersistedState = pkg.usePersistedState
     const definition = pkg.definePersistedState('ssr', storage)
 
     expect(typeof globalThis.window).toBe('undefined')
     expect(renderToString(<Counter definition={definition} />)).toBe('<span>7</span>')
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  test('renders the initial value of an asynchronous storage without reading it', async () => {
+    let getCalls = 0
+    const listeners = new Set<Package.StorageChangeListener>()
+    // Plain methods, not `vi.fn`: `@plq/is` recognises no Vitest mock of an async function (#1044), so the
+    // definition would not see an asynchronous storage.
+    const storage: Package.AsyncStorage = {
+      async get() {
+        getCalls += 1
+
+        return {}
+      },
+      async set() {},
+      async remove() {},
+      onChanged: {
+        addListener: listener => {
+          listeners.add(listener)
+        },
+        removeListener: listener => {
+          listeners.delete(listener)
+        },
+        hasListener: listener => listeners.has(listener),
+      },
+    }
+
+    const consoleError = vi.spyOn(console, 'error')
+    const pkg = await loadPackageWithoutStorage()
+    const definition = pkg.definePersistedState('ssr-async', storage)
+
+    expect(typeof globalThis.window).toBe('undefined')
+    expect(renderToString(<AsyncCounter definition={definition} />)).toBe('<span>7</span>')
+    // A read waits behind the queued writes, so one begun during render reaches `get` after this render returned.
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    // A server render runs no effect, and a read during render would hand every request a storage call.
+    expect(getCalls).toBe(0)
     expect(consoleError).not.toHaveBeenCalled()
   })
 })

@@ -76,10 +76,16 @@ describe('a definition given to the hook of the other kind', () => {
 
   test('a value that is not a definition throws a TypeError naming definePersistedState', () => {
     expect(() => renderHook(() => usePersistedState(undefined as never, 'count', 0))).toThrow(
-      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('definePersistedState') }),
+      expect.objectContaining({
+        name: 'TypeError',
+        message: expect.stringContaining('usePersistedState got a value that is not a definition'),
+      }),
     )
     expect(() => renderHook(() => useAsyncPersistedState({} as never, 'count', 0))).toThrow(
-      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('definePersistedState') }),
+      expect.objectContaining({
+        name: 'TypeError',
+        message: expect.stringContaining('useAsyncPersistedState got a value that is not a definition'),
+      }),
     )
   })
 })
