@@ -10,7 +10,10 @@ import { setupAsync, visit } from './fixtures'
 describe('an update that waits for storage, for a visit that has ended or never ran', () => {
   test('does not reach a later visit of the same key', async () => {
     // Fails if the update applies once its visit has ended: 11 shown while storage holds the 7 set after it.
-    const { holdReads, releaseReads, readEntry, definition } = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
+    const { heldRead, heldReadCount, holdReads, releaseReads, readEntry, definition } = setupAsync(
+      { a: 10 },
+      { ownChanges: 'unreported' },
+    )
 
     holdReads()
 
@@ -28,7 +31,12 @@ describe('an update that waits for storage, for a visit that has ended or never 
 
     writes.push(startWrite(() => hook.result.current[1](7)))
 
+    await flushPendingWork()
+
     await act(async () => {
+      // Settles the newest held read first. A write that skips the queue holds a read of its own: it lands first
+      // and the earlier write then overwrites it. Queued, it has no read yet, and this settles the earlier one.
+      heldRead(heldReadCount() - 1).release()
       releaseReads()
       await Promise.all(writes)
     })
@@ -217,22 +225,21 @@ describe('an update whose queued write runs before its visit has run its effects
     try {
       root.render(holder)
 
-      for (let tick = 0; tick < 50 && fixture.heldReadCount() === 0; tick += 1) {
-        await new Promise(resolve => setTimeout(resolve, 0))
-      }
-      for (let tick = 0; tick < 10; tick += 1) await new Promise(resolve => setTimeout(resolve, 0))
+      // Polls every millisecond: the default interval of 50 ms would outlast the rest of the test.
+      await vi.waitFor(
+        () => {
+          expect(order).toEqual(['write settled', 'holder passive effect, after 1 write'])
+          expect(fixture.heldReadCount()).toBe(1)
+        },
+        { interval: 1 },
+      )
 
-      expect(order).toEqual(['write settled', 'holder passive effect, after 1 write'])
-      expect(fixture.heldReadCount()).toBe(1)
       expect(container.textContent).toBe('0')
 
       fixture.releaseReads()
 
-      for (let tick = 0; tick < 50 && container.textContent !== '11'; tick += 1) {
-        await new Promise(resolve => setTimeout(resolve, 0))
-      }
+      await vi.waitFor(() => expect(container.textContent).toBe('11'), { interval: 1 })
 
-      expect(container.textContent).toBe('11')
       expect(fixture.readEntry()).toEqual({ a: 11 })
     } finally {
       root.unmount()
@@ -416,10 +423,13 @@ describe('a waiting update whose read fails', () => {
     expect(updater).not.toHaveBeenCalled()
     expect(hook.result.current[0]).toBe(0)
 
-    act(() => {
-      hook.result.current[1](5)
-    })
+    const later = startWrite(() => hook.result.current[1](5))
 
     expect(hook.result.current[0]).toBe(5)
+
+    // The write's own report updates the hook once it has landed, and that update belongs in `act` too.
+    await act(async () => {
+      await later
+    })
   })
 })

@@ -1,6 +1,6 @@
 import { clearPersistedState, useAsyncPersistedState } from '../../../src'
 import React from 'react'
-import { renderHook, act, render, screen } from '@testing-library/react'
+import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
 import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
 import { setupAsync, visit } from './fixtures'
@@ -51,7 +51,7 @@ describe('subscription lifecycle', () => {
         writeExternally({ [entryKey]: JSON.stringify({ first: 'one', second: 'two' }) })
       })
 
-      expect(result.current[0]).toBe('two')
+      await waitFor(() => expect(result.current[0]).toBe('two'))
 
       unmount()
 
@@ -139,6 +139,6 @@ describe('a removal another writer makes', () => {
       await remove(entryKey)
     })
 
-    expect(result.current[0]).toBe('second')
+    await waitFor(() => expect(result.current[0]).toBe('second'))
   })
 })

@@ -71,6 +71,7 @@ describe('changing key', () => {
       await act(async () => {
         await asyncStorage.remove(entryKey)
       })
+      await flushPendingWork()
 
       expect(screen.getByRole('status').textContent).toBe('first:initial-first')
     } finally {

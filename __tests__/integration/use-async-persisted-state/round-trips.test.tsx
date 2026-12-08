@@ -14,8 +14,9 @@ describe('storage round-trips', () => {
       await result.current[1](applied)
     })
 
+    // A read checks the write's own report, and the value it decodes replaces the one that was set.
+    await waitFor(() => expect(result.current[0]).not.toBe(applied))
     expect(result.current[0]).toEqual(applied)
-    expect(result.current[0]).not.toBe(applied)
   })
 
   test.each(STRICT_MODES)(
@@ -63,13 +64,13 @@ describe('storage round-trips', () => {
       await result.current[1](Number.NaN)
     })
 
-    expect(result.current[0]).toBeNull()
+    await waitFor(() => expect(result.current[0]).toBeNull())
 
     await act(async () => {
       await result.current[1](Number.NaN)
     })
 
-    expect(result.current[0]).toBeNull()
+    await waitFor(() => expect(result.current[0]).toBeNull())
   })
 
   test('rewrites the entry without the key when a setter receives undefined', async () => {
@@ -114,6 +115,7 @@ describe('changes a backend reports after the write that caused them', () => {
       await act(async () => {
         deliverChanges(1)
       })
+      await flushPendingWork()
 
       expect(result.current[0]).toBe(2)
 
@@ -124,6 +126,7 @@ describe('changes a backend reports after the write that caused them', () => {
       await act(async () => {
         deliverChanges()
       })
+      await flushPendingWork()
 
       expect(result.current[0]).toBe(3)
       expect(readEntry()).toEqual({ c: 3 })
@@ -145,12 +148,14 @@ describe('changes a backend reports after the write that caused them', () => {
       deliverChanges()
       await result.current[1](2)
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe(2)
 
     await act(async () => {
       deliverChanges()
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe(2)
     expect(readEntry()).toEqual({ c: 2 })
@@ -171,12 +176,14 @@ describe('changes a backend reports after the write that caused them', () => {
     await act(async () => {
       deliverChanges(2)
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe('after clear')
 
     await act(async () => {
       deliverChanges()
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe('after clear')
     expect(readEntry()).toEqual({ c: 'after clear' })
@@ -196,12 +203,14 @@ describe('changes a backend reports after the write that caused them', () => {
       await remove(entryKey)
       deliverChanges(1)
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe('initial')
 
     await act(async () => {
       deliverChanges()
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe('initial')
   })
@@ -221,7 +230,7 @@ describe('changes a backend reports after the write that caused them', () => {
       deliverChanges()
     })
 
-    expect(result.current[0]).toBe('initial')
+    await waitFor(() => expect(result.current[0]).toBe('initial'))
   })
 
   test('keeps a checked report over the older snapshot of a mount load still in flight', async () => {
@@ -241,7 +250,8 @@ describe('changes a backend reports after the write that caused them', () => {
     })
 
     expect(get).toHaveBeenCalledTimes(2)
-    expect(result.current[0]).toBe('from a tab')
+
+    await waitFor(() => expect(result.current[0]).toBe('from a tab'))
 
     // The load read storage before the tab wrote, so applying it now would step back.
     await act(async () => {
@@ -272,7 +282,7 @@ describe('changes a backend reports after the write that caused them', () => {
     })
 
     // The second write is in `set` and has not landed, so storage still holds 1.
-    expect(set).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(2))
     expect(readEntry()).toEqual({ c: 1 })
 
     // Storage holds what the report of the first write describes, and no write follows it; only
@@ -280,6 +290,7 @@ describe('changes a backend reports after the write that caused them', () => {
     await act(async () => {
       deliverChanges()
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe(2)
 
@@ -287,12 +298,14 @@ describe('changes a backend reports after the write that caused them', () => {
       releaseWrites()
       await pendingWrite
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe(2)
 
     await act(async () => {
       deliverChanges()
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe(2)
     expect(readEntry()).toEqual({ c: 2 })
@@ -321,7 +334,7 @@ describe('changes a backend reports after the write that caused them', () => {
       writeExternally({ [entryKey]: JSON.stringify({ c: 8 }) })
     })
 
-    expect(result.current[0]).toBe(8)
+    await waitFor(() => expect(result.current[0]).toBe(8))
   })
 
   test('decodes its item once when two reports that leave it unchanged are checked together', async () => {
@@ -391,12 +404,14 @@ describe('changes a backend reports after the write that caused them', () => {
     await act(async () => {
       deliverChanges(1)
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe(0)
 
     await act(async () => {
       deliverChanges()
     })
+    await flushPendingWork()
 
     // The unparsable entry is reported when its own change arrives, and leaves the hook alone.
     expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(SyntaxError))
@@ -420,7 +435,7 @@ describe('changes a backend reports after the write that caused them', () => {
       deliverChanges()
     })
 
-    expect(result.current[0]).toBeNull()
+    await waitFor(() => expect(result.current[0]).toBeNull())
   })
 
   test('takes another tab write that lands after its own', async () => {
@@ -441,6 +456,7 @@ describe('changes a backend reports after the write that caused them', () => {
     await act(async () => {
       deliverChanges(1)
     })
+    await flushPendingWork()
 
     // Storage has moved past the first write, so its report must not take the hook back to it.
     expect(result.current[0]).toBe(2)
@@ -449,7 +465,7 @@ describe('changes a backend reports after the write that caused them', () => {
       deliverChanges()
     })
 
-    expect(result.current[0]).toBe(100)
+    await waitFor(() => expect(result.current[0]).toBe(100))
     expect(readEntry()).toEqual({ c: 100 })
   })
 
@@ -474,12 +490,14 @@ describe('changes a backend reports after the write that caused them', () => {
     await act(async () => {
       deliverChanges(2)
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe(2)
 
     await act(async () => {
       deliverChanges()
     })
+    await flushPendingWork()
 
     expect(result.current[0]).toBe(2)
     expect(readEntry()).toEqual({ c: 2, other: 'tab' })
@@ -500,6 +518,6 @@ describe('changes a backend reports after the write that caused them', () => {
       writeExternally({ [entryKey]: JSON.stringify({ on: true }) })
     })
 
-    expect(result.current[0]).toBe(true)
+    await waitFor(() => expect(result.current[0]).toBe(true))
   })
 })

@@ -7,8 +7,15 @@ export const STRICT_MODES = [
   ['under StrictMode', true],
 ] as const
 
-/** Runs queued promise callbacks and their renders inside `act`; a hook's read starts behind the write queue. */
-export const flushPendingWork = (): Promise<void> => act(async () => {})
+/**
+ * Runs queued promise callbacks and their renders inside `act`, then one macrotask more: a hook's read starts
+ * behind the write queue, and a backend such as `chrome.storage` answers in a macrotask, not a microtask. The
+ * macrotask is queued after the microtasks, so it follows a read that they start.
+ */
+export const flushPendingWork = async (): Promise<void> => {
+  await act(async () => {})
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)))
+}
 
 /**
  * A promise and whether it has settled. `Suspender` takes the gate as a prop and reads the flag during
