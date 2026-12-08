@@ -62,9 +62,8 @@ describe('changing key', () => {
     expect(screen.getByRole('status').textContent).toBe('first:initial-first')
 
     try {
-      await act(async () => {
-        releaseReads()
-      })
+      releaseReads()
+      await flushPendingWork()
 
       expect(screen.getByRole('status').textContent).toBe('first:initial-first')
 
@@ -99,9 +98,8 @@ describe('changing key', () => {
 
     // Both loads are in flight and the one started for the abandoned key settles
     // first, which is the order that lets a stale read win.
-    await act(async () => {
-      releaseReads()
-    })
+    releaseReads()
+    await flushPendingWork()
 
     expect(result.current[0]).toBe('value-second')
   })
@@ -159,9 +157,8 @@ describe('a key change before the new key has loaded', () => {
       })
 
       await flushPendingWork()
-      await act(async () => {
-        releaseReads()
-      })
+      releaseReads()
+      await flushPendingWork()
 
       expect(result.current[0]).toBe(10)
 
@@ -182,9 +179,8 @@ describe('a key change before the new key has loaded', () => {
       expect(result.current[0]).toBe(1)
       expect(readEntry()).toEqual({ a: 10, b: 1 })
 
-      await act(async () => {
-        releaseReads()
-      })
+      releaseReads()
+      await flushPendingWork()
 
       expect(result.current[0]).toBe(1)
     },
@@ -258,9 +254,8 @@ describe('a key change before the new key has loaded', () => {
 
     expect(shown).toEqual(['a=0', 'a=1', 'b=0'])
 
-    await act(async () => {
-      releaseReads()
-    })
+    releaseReads()
+    await flushPendingWork()
 
     expect(shown).toEqual(['a=0', 'a=1', 'b=0', 'b=2'])
   })
@@ -362,15 +357,11 @@ describe('a setter kept while the key changes and changes back', () => {
     stored[entryKey] = 'not json'
 
     const updater = vi.fn((previous: number) => previous + 1)
-    let rejection: unknown
 
     await act(async () => {
-      await Promise.resolve(keptSetter(updater)).catch((err: unknown) => {
-        rejection = err
-      })
+      await expect(keptSetter(updater)).rejects.toBeInstanceOf(Error)
     })
 
-    expect(rejection).toBeInstanceOf(Error)
     expect(updater).not.toHaveBeenCalled()
     expect(stored[entryKey]).toBe('not json')
   })

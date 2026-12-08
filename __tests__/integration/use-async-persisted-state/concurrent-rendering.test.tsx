@@ -187,9 +187,8 @@ describe('a key change made while a transition update is still pending', () => {
     })
 
     await flushPendingWork()
-    await act(async () => {
-      releaseReads(1)
-    })
+    releaseReads(1)
+    await flushPendingWork()
 
     expect(get.mock.calls.length - readsBeforeKeyChange).toBe(1)
     expect(addListener.mock.calls.length - subscriptionsBeforeKeyChange).toBe(1)
@@ -295,9 +294,9 @@ describe('a setter called from a layout effect in the commit that changes the ke
     expect(screen.getByTestId('value').textContent).toBe('b:0')
     expect(readEntry()).toEqual({ a: 1, b: 10 })
 
-    await act(async () => {
-      releaseReads()
-    })
+    // The released read is one round trip and the write it starts is a second.
+    releaseReads()
+    await flushPendingWork()
     await flushPendingWork()
 
     expect(screen.getByTestId('value').textContent).toBe('b:11')

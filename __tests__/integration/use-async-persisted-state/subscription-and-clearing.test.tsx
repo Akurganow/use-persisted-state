@@ -1,6 +1,6 @@
 import { clearPersistedState, useAsyncPersistedState } from '../../../src'
 import React from 'react'
-import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
+import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
 import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
 import { setupAsync, visit } from './fixtures'
@@ -51,7 +51,9 @@ describe('subscription lifecycle', () => {
         writeExternally({ [entryKey]: JSON.stringify({ first: 'one', second: 'two' }) })
       })
 
-      await waitFor(() => expect(result.current[0]).toBe('two'))
+      await flushPendingWork()
+
+      expect(result.current[0]).toBe('two')
 
       unmount()
 
@@ -105,15 +107,13 @@ describe('a report still being checked when its visit ends', () => {
 
     await flushPendingWork()
 
-    await act(async () => {
-      releaseAllBut(checkBeforeHide)
-    })
+    releaseAllBut(checkBeforeHide)
+    await flushPendingWork()
 
     expect(screen.getByRole('status').textContent).toBe('3')
 
-    await act(async () => {
-      checkBeforeHide.release()
-    })
+    checkBeforeHide.release()
+    await flushPendingWork()
 
     expect(screen.getByRole('status').textContent).toBe('3')
   })
@@ -139,6 +139,8 @@ describe('a removal another writer makes', () => {
       await remove(entryKey)
     })
 
-    await waitFor(() => expect(result.current[0]).toBe('second'))
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe('second')
   })
 })

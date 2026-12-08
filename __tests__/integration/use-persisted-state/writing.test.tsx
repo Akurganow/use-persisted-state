@@ -1,4 +1,4 @@
-import { clearPersistedState, definePersistedState, usePersistedState } from '../../../src'
+import { definePersistedState, usePersistedState } from '../../../src'
 import storage from '../../../src/storages/local-storage'
 import createStorage from '../../../src/utils/create-web-storage'
 import React, { memo, useEffect } from 'react'
@@ -9,10 +9,6 @@ import { setupSync } from './fixtures'
 
 describe('hook defined correctly', () => {
   const definition = definePersistedState('test', storage)
-
-  beforeEach(() => {
-    clearPersistedState(definition)
-  })
 
   test('localstorage called correctly', () => {
     const { result } = renderHook(() => usePersistedState(definition, 'foo', 'bar'))

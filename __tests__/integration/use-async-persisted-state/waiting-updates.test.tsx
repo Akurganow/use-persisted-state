@@ -34,8 +34,9 @@ describe('an update that waits for storage, for a visit that has ended or never 
     await flushPendingWork()
 
     await act(async () => {
-      // Settles the newest held read first. A write that skips the queue holds a read of its own: it lands first
-      // and the earlier write then overwrites it. Queued, it has no read yet, and this settles the earlier one.
+      // Settle the newest held read first. A write that skips the queue holds a read of its own, so its write
+      // lands first and the earlier write then overwrites it. A queued write has no read yet, so the newest held
+      // read belongs to the earlier write.
       heldRead(heldReadCount() - 1).release()
       releaseReads()
       await Promise.all(writes)
@@ -102,9 +103,8 @@ describe('an update that waits for storage while its visit is paused or run agai
     // The load, then the update's turn in the write queue.
     expect(heldReadCount()).toBe(2)
 
-    await act(async () => {
-      heldRead(0).release()
-    })
+    heldRead(0).release()
+    await flushPendingWork()
 
     expect(screen.getByTestId('value').textContent).toBe('10')
 
@@ -143,6 +143,7 @@ describe('an update that waits for storage while its visit is paused or run agai
 
     render(<VisitCounter definition={definition} />, { reactStrictMode: true })
 
+    // The update's read is one round trip and its write a second.
     await flushPendingWork()
     await flushPendingWork()
 
@@ -201,13 +202,14 @@ const OrderedHolder = ({
   )
 }
 
-// Only a backend that answers within microtasks can settle the write before the visit's passive effects run.
+// The scenario needs a backend that answers within microtasks: only then does the queued write settle before the
+// visit's passive effects run, so the fake answers in microtasks here and in a macrotask everywhere else.
 describe('an update whose queued write runs before its visit has run its effects', () => {
   test('resolves, stays unshown, and is shown by the load the visit starts afterwards', async () => {
     // Off `act`, which would flush passive effects before the write queue settles.
     const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     const wasActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
-    const fixture = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
+    const fixture = setupAsync({ a: 10 }, { ownChanges: 'unreported', timing: 'microtask' })
     const order: string[] = []
     const holder = (
       <OrderedHolder
@@ -226,7 +228,7 @@ describe('an update whose queued write runs before its visit has run its effects
     try {
       root.render(holder)
 
-      // Polls every millisecond: the default interval of 50 ms would outlast the rest of the test.
+      // Polls every millisecond: a 50 ms interval would add that much to this test on every run.
       await vi.waitFor(
         () => {
           expect(order).toEqual(['write settled', 'holder passive effect, after 1 write'])
@@ -234,7 +236,11 @@ describe('an update whose queued write runs before its visit has run its effects
         },
         { interval: 1 },
       )
+      // The poll stops at the first match, so a late render or a third entry in `order` needs these extra turns.
+      await flushPendingWork()
+      await flushPendingWork()
 
+      expect(order).toEqual(['write settled', 'holder passive effect, after 1 write'])
       expect(container.textContent).toBe('0')
 
       fixture.releaseReads()
@@ -301,9 +307,8 @@ describe("updaters given before the load, queued around a sibling hook's sets", 
     ]
 
     // The load applies its read before any of those turns come.
-    await act(async () => {
-      load.release()
-    })
+    load.release()
+    await flushPendingWork()
 
     expect(hook.result.current[0]).toBe(10)
 
@@ -350,9 +355,8 @@ describe('an updater queued behind one that waits for storage', () => {
     expect(readEntry()).toEqual({ a: 11 })
     expect(hook.result.current[0]).toBe(11)
 
-    await act(async () => {
-      releaseReads()
-    })
+    releaseReads()
+    await flushPendingWork()
 
     expect(hook.result.current[0]).toBe(11)
   })
@@ -370,16 +374,16 @@ describe('a report checked while an updater waits for storage', () => {
     ],
     ['gives way to the value the updater takes', (previous: number) => previous + 1, 21, undefined],
   ])('%s', async (_, updater, expected, outcome) => {
-    const { entryKey, heldReadCount, holdReads, readEntry, releaseReads, writeExternally, definition } = setupAsync(
-      { a: 10 },
-      { ownChanges: 'unreported' },
-    )
+    const { entryKey, heldRead, heldReadCount, holdReads, readEntry, releaseAllBut, writeExternally, definition } =
+      setupAsync({ a: 10 }, { ownChanges: 'unreported' })
 
     holdReads()
 
     const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
     await flushPendingWork()
+
+    const load = heldRead(0)
 
     act(() => {
       writeExternally({ [entryKey]: JSON.stringify({ a: 20 }) })
@@ -391,13 +395,18 @@ describe('a report checked while an updater waits for storage', () => {
 
     await flushPendingWork()
 
-    // Held: the load, the report check and the updater's read; released together below.
+    // Held: the load, the report check and the updater's read.
     expect(heldReadCount()).toBe(3)
 
     await act(async () => {
-      releaseReads()
+      releaseAllBut(load)
       await settled
     })
+    await flushPendingWork()
+
+    // The load read storage before the updater took its value, and settles after it, as a slow backend's would.
+    load.release()
+    await flushPendingWork()
 
     expect(await settled).toEqual(outcome)
     expect(readEntry()).toEqual({ a: expected })

@@ -89,9 +89,8 @@ describe('pending loads', () => {
       result.current[1]('set by the user')
     })
 
-    await act(async () => {
-      releaseReads()
-    })
+    releaseReads()
+    await flushPendingWork()
 
     expect(result.current[0]).toBe('set by the user')
   })
@@ -144,6 +143,9 @@ describe('a value set in the commit that starts the load', () => {
 
     render(<MountSetterParent definition={definition} />, { reactStrictMode })
 
+    // The write, then the load's read behind it, then the check of the write's report: three round trips.
+    await flushPendingWork()
+    await flushPendingWork()
     await flushPendingWork()
 
     expect(readEntry()).toEqual({ k: 42 })
@@ -216,9 +218,8 @@ describe('a hook shown again while its earlier load is still in flight', () => {
     // Both loads are held: the first read what storage held before it was hidden, and it settles first.
     expect(get).toHaveBeenCalledTimes(2)
 
-    await act(async () => {
-      releaseReads()
-    })
+    releaseReads()
+    await flushPendingWork()
 
     expect(screen.getByRole('status').textContent).toBe('while hidden')
   })

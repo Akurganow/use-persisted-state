@@ -1,3 +1,4 @@
+import { act } from '@testing-library/react'
 import { definePersistedState } from '../../../src'
 import type { AsyncStorage, StorageChange, StorageChangeListener } from '../../../src/@types/storage'
 import { flushPendingWork } from '../../helpers/render-harness'
@@ -9,6 +10,9 @@ type HeldRead = { release: () => void }
 
 type OwnChanges = 'immediate' | 'queued' | 'unreported'
 
+/** When a call settles: after a macrotask, as a backend that answers over IPC does, or within microtasks. */
+type Timing = 'macrotask' | 'microtask'
+
 /**
  * An `AsyncStorage` backed by a plain object, so the async hook can be driven without depending on how
  * the extension mock schedules its promises.
@@ -17,11 +21,15 @@ type OwnChanges = 'immediate' | 'queued' | 'unreported'
  * @param ownChanges How the fake reports its own `set` and `remove`: `'immediate'` inside the call,
  * `'queued'` until `deliverChanges` (as an extension backend may, after the write settled), `'unreported'`
  * never (as a backend that announces only other writers' changes).
+ * @param timing When a call takes effect and settles. By default `get` settles a macrotask after it was called
+ * or released, with what it read at the call, and `set` and `remove` land a macrotask after they were called or
+ * released. `'microtask'` answers within microtasks.
  */
 export function createFakeAsyncStorage(
   entries: { [key: string]: string } = {},
   deferredReads = 0,
   ownChanges: OwnChanges = 'immediate',
+  timing: Timing = 'macrotask',
 ) {
   const stored: { [key: string]: string } = { ...entries }
   const listeners = new Set<StorageChangeListener>()
@@ -62,6 +70,9 @@ export function createFakeAsyncStorage(
 
     return changes
   }
+  const answerLater = async (): Promise<void> => {
+    if (timing === 'macrotask') await new Promise<void>(resolve => setTimeout(resolve, 0))
+  }
   const toKeyList = (keys: string | string[]): string[] => (Array.isArray(keys) ? keys : [keys])
   const get = vi.fn(async (keys: string | string[]) => {
     // The empty key is only the kind probe of isAsyncStorage, so it must not count as a read or take a deferred slot.
@@ -83,6 +94,8 @@ export function createFakeAsyncStorage(
       })
     }
 
+    await answerLater()
+
     return result
   })
   const set = vi.fn(async (items: { [key: string]: string }) => {
@@ -92,9 +105,12 @@ export function createFakeAsyncStorage(
       })
     }
 
+    await answerLater()
     fire(applyItems(items))
   })
   const remove = vi.fn(async (keys: string | string[]) => {
+    await answerLater()
+
     const changes: { [key: string]: StorageChange } = {}
 
     for (const key of toKeyList(keys)) {
@@ -152,6 +168,13 @@ export function createFakeAsyncStorage(
     writeExternally,
     /** Hands out queued reports in the order they happened. */
     deliverChanges,
+    /** Hands out queued reports as `deliverChanges` does, then flushes the check each one starts. */
+    deliverAndSettle: async (count?: number): Promise<void> => {
+      await act(async () => {
+        deliverChanges(count)
+      })
+      await flushPendingWork()
+    },
     /** Holds back every later `get` until it is released. */
     holdReads: () => {
       isHoldingReads = true
@@ -207,10 +230,15 @@ export function createFakeAsyncStorage(
  */
 export function setupAsync(
   item?: object,
-  { deferredReads, ownChanges }: { deferredReads?: number; ownChanges?: OwnChanges } = {},
+  { deferredReads, ownChanges, timing }: { deferredReads?: number; ownChanges?: OwnChanges; timing?: Timing } = {},
 ) {
   const entryKey = 'persisted_state_hook:fixture'
-  const fake = createFakeAsyncStorage(item ? { [entryKey]: JSON.stringify(item) } : {}, deferredReads, ownChanges)
+  const fake = createFakeAsyncStorage(
+    item ? { [entryKey]: JSON.stringify(item) } : {},
+    deferredReads,
+    ownChanges,
+    timing,
+  )
   const definition = definePersistedState('fixture', fake.asyncStorage)
 
   fake.get.mockClear()

@@ -64,5 +64,7 @@ A suite run against the wrong branch, environment, or build proves nothing. In p
   one case can silently pass because another ran first.
 - Cover both the sync and the async storage paths — they are separate implementations with separate
   failure modes.
+- Every unit and integration test starts with empty `localStorage`, `sessionStorage` and extension storage,
+  because `__tests__/helpers/reset-storage.ts` clears them before each test.
 - Verify that listeners are removed and effects cleaned up. Leaked subscriptions are a real failure
   mode for this library, not a hypothetical one.

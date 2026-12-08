@@ -8,9 +8,12 @@ export const STRICT_MODES = [
 ] as const
 
 /**
- * Runs queued promise callbacks and their renders inside `act`, then one macrotask more: a hook's read starts
- * behind the write queue, and a backend such as `chrome.storage` answers in a macrotask, not a microtask. The
- * macrotask is queued after the microtasks, so it follows a read that they start.
+ * Runs queued promise callbacks and their renders inside `act`, then waits one macrotask more. That covers one
+ * backend round trip. `docs/storage-api.md` says only that `AsyncStorage` methods "return `Promise`s", so
+ * nothing promises that they settle within microtasks.
+ *
+ * Flush before asserting that something did not change, or after a known round trip. When the number of round
+ * trips is unknown, `waitFor` the exact value instead.
  */
 export const flushPendingWork = async (): Promise<void> => {
   await act(async () => {})

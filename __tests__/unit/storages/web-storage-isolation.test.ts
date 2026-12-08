@@ -38,22 +38,20 @@ describe('web storage adapter isolation', () => {
       localStorageAdapter.onChanged.addListener(localListener)
       sessionStorageAdapter.onChanged.addListener(sessionListener)
 
-      try {
-        dispatchStorageEvent('cross_tab_probe', localStorage)
+      dispatchStorageEvent('cross_tab_probe', localStorage)
 
-        expect(localListener).toHaveBeenCalledTimes(1)
-        expect(sessionListener).not.toHaveBeenCalled()
-      } finally {
-        localStorageAdapter.onChanged.removeListener(localListener)
-        sessionStorageAdapter.onChanged.removeListener(sessionListener)
-      }
+      localStorageAdapter.onChanged.removeListener(localListener)
+      sessionStorageAdapter.onChanged.removeListener(sessionListener)
+
+      expect(localListener).toHaveBeenCalledTimes(1)
+      expect(sessionListener).not.toHaveBeenCalled()
     })
 
     // Another document can clear one area and then remove a key from the other, and
     // the area already reflects both when the clear's event arrives. Acting on the
     // clear in the untouched adapter would report that removal twice.
     // Adapters of their own: the shared ones remember keys from earlier cases that
-    // the setup file removed behind their backs, and they would report those too.
+    // `__tests__/helpers/reset-storage.ts` removed behind their backs, and they would report those too.
     test('a clear of one area reports nothing to the adapter of the other', () => {
       const localAdapter = createWebStorage(localStorage)
       const sessionAdapter = createWebStorage(sessionStorage)
@@ -67,17 +65,15 @@ describe('web storage adapter isolation', () => {
       localAdapter.onChanged.addListener(localListener)
       sessionAdapter.onChanged.addListener(sessionListener)
 
-      try {
-        sessionStorage.clear()
-        localStorage.removeItem('cross_tab_probe')
-        dispatchStorageEvent(null, sessionStorage)
+      sessionStorage.clear()
+      localStorage.removeItem('cross_tab_probe')
+      dispatchStorageEvent(null, sessionStorage)
 
-        expect(localListener).not.toHaveBeenCalled()
-        expect(sessionListener).toHaveBeenCalledWith({ cross_tab_probe: { oldValue: null, newValue: null } })
-      } finally {
-        localAdapter.onChanged.removeListener(localListener)
-        sessionAdapter.onChanged.removeListener(sessionListener)
-      }
+      localAdapter.onChanged.removeListener(localListener)
+      sessionAdapter.onChanged.removeListener(sessionListener)
+
+      expect(localListener).not.toHaveBeenCalled()
+      expect(sessionListener).toHaveBeenCalledWith({ cross_tab_probe: { oldValue: null, newValue: null } })
     })
 
     // Consumers synthesize this event to test cross-tab sync under jsdom, and to
@@ -87,13 +83,11 @@ describe('web storage adapter isolation', () => {
 
       localStorageAdapter.onChanged.addListener(listener)
 
-      try {
-        dispatchStorageEvent('cross_tab_probe')
+      dispatchStorageEvent('cross_tab_probe')
 
-        expect(listener).toHaveBeenCalledTimes(1)
-      } finally {
-        localStorageAdapter.onChanged.removeListener(listener)
-      }
+      localStorageAdapter.onChanged.removeListener(listener)
+
+      expect(listener).toHaveBeenCalledTimes(1)
     })
   })
 })

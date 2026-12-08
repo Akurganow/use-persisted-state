@@ -1,4 +1,4 @@
-import { clearPersistedState, definePersistedState, usePersistedState } from '../../src'
+import { definePersistedState, usePersistedState } from '../../src'
 import { renderHook, act } from '@testing-library/react'
 import storage from '../../src/storages/local-storage'
 
@@ -38,10 +38,6 @@ function persistThroughStorage<T>(key: string, initialValue: T, value: T): Persi
 }
 
 describe('Data Types Persistence', () => {
-  beforeEach(() => {
-    clearPersistedState(definition)
-  })
-
   describe('Number values', () => {
     test('should persist positive integer values', () => {
       const persisted = persistThroughStorage('numberKey', 0, 42)

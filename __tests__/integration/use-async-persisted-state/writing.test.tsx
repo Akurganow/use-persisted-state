@@ -1,4 +1,4 @@
-import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../../../src'
+import { definePersistedState, useAsyncPersistedState } from '../../../src'
 import { local as storage } from '../../../src/storages/browser-storage'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import type { AsyncStorage } from '../../../src/@types/storage'
@@ -7,12 +7,6 @@ import { setupAsync, visit } from './fixtures'
 
 describe('hook defined correctly', () => {
   const definition = definePersistedState('test', storage)
-
-  // Awaited, or the removal settles inside the next test and fires a change
-  // event at whatever listener that test has registered by then.
-  beforeEach(async () => {
-    await clearPersistedState(definition)
-  })
 
   test('localstorage called correctly', async () => {
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'foo', 'bar'))

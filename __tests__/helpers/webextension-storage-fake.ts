@@ -67,8 +67,7 @@ const extension = {
 Object.assign(globalThis, { chrome: extension, browser: extension })
 
 /**
- * Empties every area without touching the `vi.fn` members, so the call history that `clearMocks` resets stays
- * the test's own.
+ * Empties every area through its backing map, so the reset adds no call to the `vi.fn` members that tests assert on.
  */
 export function resetExtensionStorage(): void {
   for (const store of stores) store.clear()
