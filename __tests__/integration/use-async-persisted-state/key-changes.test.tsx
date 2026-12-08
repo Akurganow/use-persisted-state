@@ -80,7 +80,7 @@ describe('changing key', () => {
   })
 
   test('ignores a load left in flight by the previous key', async () => {
-    const { get, releaseAndSettle, definition } = setupAsync(
+    const { get, heldRead, releaseAllBut, definition } = setupAsync(
       { first: 'value-first', second: 'value-second' },
       { deferredReads: 2 },
     )
@@ -95,9 +95,16 @@ describe('changing key', () => {
 
     expect(get).toHaveBeenCalledTimes(2)
 
-    // Both loads are in flight and the one started for the abandoned key settles
-    // first, which is the order that lets a stale read win.
-    await releaseAndSettle()
+    // The abandoned key's read settles last, so a stale load that applied would be the final value.
+    const staleRead = heldRead(0)
+
+    releaseAllBut(staleRead)
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe('value-second')
+
+    staleRead.release()
+    await flushPendingWork()
 
     expect(result.current[0]).toBe('value-second')
   })

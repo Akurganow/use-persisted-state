@@ -82,7 +82,11 @@ describe('mount order', () => {
 
 describe('pending loads', () => {
   test('does not overwrite a value set before the initial load resolved', async () => {
-    const { releaseAndSettle, definition } = setupAsync({ foo: 'persisted' }, { deferredReads: 1 })
+    // Unreported, so no report check can restore the set value after a load replaced it; only the load's own guard stands.
+    const { releaseAndSettle, definition } = setupAsync(
+      { foo: 'persisted' },
+      { deferredReads: 1, ownChanges: 'unreported' },
+    )
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'foo', 'initial'))
 
     await act(async () => {
@@ -140,13 +144,18 @@ describe('a value set in the commit that starts the load', () => {
     ['an adapter that does not report its own writes', 'unreported', false],
     ['an adapter that does not report its own writes, under StrictMode', 'unreported', true],
   ] as const)('survives the load (%s)', async (_, ownChanges, reactStrictMode) => {
-    const { readEntry, definition } = setupAsync(undefined, { ownChanges })
+    const { readEntry, holdReads, heldReadCount, releaseAndSettle, definition } = setupAsync(undefined, { ownChanges })
 
+    holdReads()
     render(<MountSetterParent definition={definition} />, { reactStrictMode })
-
-    // The write is one round trip and the load's read, queued behind it, a second. A third flush would let a
-    // wrong order correct itself through the write's report.
     await flushPendingWork()
+
+    // Only the write's own read is out; the load's read waits behind the write. A load that read at once would
+    // be held too, and would apply the initial value over the set one before a later report could restore it.
+    expect(heldReadCount()).toBe(1)
+
+    await releaseAndSettle()
+    // Drains what the release starts: the write's landing, then the load's read behind it.
     await flushPendingWork()
 
     expect(readEntry()).toEqual({ k: 42 })
