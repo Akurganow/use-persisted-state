@@ -28,18 +28,14 @@ async function loadPackageWithoutStorage(): Promise<typeof Package> {
   delete (globalThis as { localStorage?: unknown }).localStorage
   delete (globalThis as { sessionStorage?: unknown }).sessionStorage
 
-  const pkg = await vi.importActual<typeof Package>('../../src')
-
-  usePersistedState = pkg.usePersistedState
-  useAsyncPersistedState = pkg.useAsyncPersistedState
-
-  return pkg
+  return vi.importActual<typeof Package>('../../src')
 }
 
 describe('a hook rendered on the server', () => {
   test('renders the initial value without a DOM and without logging an error', async () => {
     const consoleError = vi.spyOn(console, 'error')
     const pkg = await loadPackageWithoutStorage()
+    usePersistedState = pkg.usePersistedState
     const { default: storage } = await vi.importActual<typeof LocalStorage>('../../src/storages/local-storage')
     const definition = pkg.definePersistedState('ssr', storage)
 
@@ -74,6 +70,7 @@ describe('a hook rendered on the server', () => {
 
     const consoleError = vi.spyOn(console, 'error')
     const pkg = await loadPackageWithoutStorage()
+    useAsyncPersistedState = pkg.useAsyncPersistedState
     const definition = pkg.definePersistedState('ssr-async', storage)
 
     expect(typeof globalThis.window).toBe('undefined')
@@ -81,8 +78,10 @@ describe('a hook rendered on the server', () => {
     // A read waits behind the queued writes, so one begun during render reaches `get` after this render returned.
     await new Promise(resolve => setTimeout(resolve, 0))
 
-    // A server render runs no effect, and a read during render would hand every request a storage call.
+    // A server render runs no effect. A read or a subscription made during render would cost every request a
+    // storage call or a listener that nothing removes.
     expect(getCalls).toBe(0)
+    expect(listeners.size).toBe(0)
     expect(consoleError).not.toHaveBeenCalled()
   })
 })
