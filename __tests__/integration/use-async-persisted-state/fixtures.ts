@@ -137,13 +137,10 @@ export function createFakeAsyncStorage({
 
     if (Object.keys(changes).length > 0) fire(changes)
   })
-  // Vitest tags a mock of an async function `AsyncFunction` but gives it the `Function` constructor, so `@plq/is`
-  // recognises it as neither a plain nor an async function (#1044). A plain delegate is recognised, and the kind
-  // probe then reads the promise it returns.
   const asyncStorage: AsyncStorage = {
-    get: keys => get(keys),
-    set: items => set(items),
-    remove: keys => remove(keys),
+    get,
+    set,
+    remove,
     onChanged: {
       addListener: listener => {
         listeners.add(listener)

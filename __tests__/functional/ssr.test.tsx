@@ -41,8 +41,6 @@ describe('a hook rendered on the server', () => {
   test('renders the initial value of an asynchronous storage without reading it', async () => {
     let getCalls = 0
     const listeners = new Set<Package.StorageChangeListener>()
-    // Plain methods, not `vi.fn`: `@plq/is` recognises no Vitest mock of an async function (#1044), so the
-    // definition would not see an asynchronous storage.
     const storage: Package.AsyncStorage = {
       async get() {
         getCalls += 1

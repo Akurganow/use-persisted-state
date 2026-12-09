@@ -155,6 +155,8 @@ listener registered.
   declared `async` gets one call to `get('')`, as a method of your storage, and the result is
   checked for a `Promise`. All three members must be functions. A promise stored in place of one
   is not a method and is rejected. A `get` that has side effects runs them during that one call.
+  A test mock such as `vi.fn(async …)` is not itself declared `async`, so its call count includes
+  that call.
   The probe's result is discarded. A rejection from the probe is handled rather than left to
   terminate the consuming process on Node. A `get` that
   throws outright is reported as not asynchronous instead of taking the import down. The

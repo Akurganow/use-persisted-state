@@ -43,6 +43,18 @@ describe('is-async-storage', () => {
     expect(isAsyncStorage(promiseReturningStorage)).toBe(true)
   })
 
+  test('should return true if the members are mocks of async functions', function () {
+    // Vitest tags such a mock `AsyncFunction` but gives it the `Function` constructor, so a type check
+    // from `@plq/is` recognises it as neither a plain nor an async function.
+    expect(
+      isAsyncStorage({
+        get: vi.fn(async () => 'value'),
+        set: vi.fn(async () => undefined),
+        remove: vi.fn(async () => undefined),
+      }),
+    ).toBe(true)
+  })
+
   test('should return false if not async storage', function () {
     expect(isAsyncStorage(syncStorage1)).toBe(false)
     expect(isAsyncStorage(syncStorage2)).toBe(false)
