@@ -22,11 +22,15 @@ cd use-persisted-state
 npm ci
 ```
 
-The end-to-end tests need the browsers Playwright drives. Install them once:
+The end-to-end tests need the browsers Playwright drives.
+
+Install them, and again after an upgrade of `@playwright/test`:
 
 ```sh
 npx playwright install chromium firefox webkit
 ```
+
+On Linux, add `--with-deps` to install their system libraries too.
 
 ## Project layout
 
@@ -76,10 +80,10 @@ untouched.
 ## Testing
 
 Tests live in `__tests__/` and run on Vitest with React Testing Library, split by kind into
-`unit/`, `integration/` and `functional/`, plus the Playwright tests in `e2e/` that run the built package
-in real browsers; [the testing rule](.agents/rules/testing.md#where-a-test-goes)
-says where a new test goes. In the unit and integration kinds, web storage is jsdom's own, and extension storage
-is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
+`unit/`, `integration/` and `functional/`. The Playwright tests in `e2e/` run the built package in real browsers.
+[The testing rule](.agents/rules/testing.md#where-a-test-goes) says where a new test goes.
+In the unit and integration kinds, web storage is jsdom's own, and extension storage is the fake in
+`__tests__/helpers/webextension-storage-fake.ts`.
 
 Guidelines:
 

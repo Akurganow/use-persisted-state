@@ -34,8 +34,18 @@ A fixture that only the test files of one hook suite share, such as the files in
 directory.
 `__tests__/types/` holds type checks that `npm run typecheck` compiles and no runner executes.
 `npm test` runs the three Vitest kinds. The e2e kind is not a Vitest project: it runs under Playwright, which
-builds the package and the fixture app in `__tests__/e2e/fixture/` before it starts. A test file outside the
+builds the package and the app in `__tests__/e2e/app/`, then serves them. A test file outside the
 four kind directories does not run.
+
+### End-to-end tests
+
+The app in `__tests__/e2e/app/` is the e2e kind's own fixture, not a helper.
+
+- An e2e test covers only what jsdom cannot show: a storage event between real tabs, per-tab `sessionStorage`, and extension storage.
+- The app serves `/?storage=local`, `/?storage=session` and `extension/page.html`.
+- Each run builds the package and the app, then serves them on port 4173, so run one at a time per machine.
+- Extension tests live in `__tests__/e2e/extension/` and run on Chromium only, because Playwright loads extensions only there ([Playwright docs](https://playwright.dev/docs/chrome-extensions)).
+- Run one browser with `npm run test:e2e -- --project=webkit`, one test with `-g "<title>"`, and watch with `--headed`.
 
 ### Prove sensitivity
 

@@ -1,14 +1,14 @@
 import path from 'node:path'
 import { type BrowserContext, chromium, test as base, expect } from '@playwright/test'
 
-const extensionPath = path.join(__dirname, 'fixture', 'dist')
+// The webServer's Vite build writes the app, the extension included, to app/dist.
+const extensionPath = path.join(__dirname, '..', 'app', 'dist')
 
 // Chromium loads an extension only into a persistent context (https://playwright.dev/docs/chrome-extensions).
 const test = base.extend<{ context: BrowserContext; extensionId: string }>({
-  // biome-ignore lint/correctness/noEmptyPattern: Playwright rejects a fixture whose first argument is not destructured.
-  context: async ({}, use) => {
+  context: async ({ channel }, use) => {
     const context = await chromium.launchPersistentContext('', {
-      channel: 'chromium',
+      channel,
       args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
     })
 
@@ -30,14 +30,13 @@ test('shows a chrome.storage change from another extension page', async ({ conte
 
   await first.goto(pageUrl)
   await first.getByRole('button', { name: 'Increment' }).click()
-  await expect(first.locator('output')).toHaveText('1')
+  await expect(first.getByRole('status')).toHaveText('1')
 
-  // The second page has read 1 once it shows it, and it subscribes before it reads, so the next write can
-  // reach it only as a change event.
+  // Once the second page shows 1, it has subscribed, so the next write can reach it only as a change event.
   await second.goto(pageUrl)
-  await expect(second.locator('output')).toHaveText('1')
+  await expect(second.getByRole('status')).toHaveText('1')
 
   await first.getByRole('button', { name: 'Increment' }).click()
 
-  await expect(second.locator('output')).toHaveText('2')
+  await expect(second.getByRole('status')).toHaveText('2')
 })

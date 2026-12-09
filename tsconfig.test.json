@@ -6,8 +6,9 @@
     "noEmit": true,
     "rootDir": ".",
     // The base list exists for the extension adapters in src; tests additionally
-    // need Vitest's globals, which are ambient and not reachable through imports.
-    "types": ["vitest/globals", "chrome"],
+    // need Vitest's globals, which are ambient and not reachable through imports,
+    // and the e2e config and tests need Node's types.
+    "types": ["vitest/globals", "chrome", "node"],
     // The e2e fixture imports the package by name. Its types come from src, so the check needs no build first;
     // Vite resolves the same names to the built package at run time.
     "paths": {
@@ -21,7 +22,7 @@
     "src/**/*.ts",
     "vitest.config.mts",
     "playwright.config.ts",
-    "__tests__/e2e/fixture/vite.config.mts"
+    "__tests__/e2e/app/vite.config.mts"
   ],
   "exclude": ["node_modules", "lib"]
 }
