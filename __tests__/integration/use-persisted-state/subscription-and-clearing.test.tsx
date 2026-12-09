@@ -3,6 +3,7 @@ import storage from '../../../src/storages/local-storage'
 import React, { useLayoutEffect } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
+import type { StorageChange } from '../../../src/@types/storage'
 import { catchThrown } from '../../helpers/outcomes'
 
 const LateReportHolder = ({ definition, itemKey }: { definition: PersistedStateDefinition; itemKey: string }) => {
@@ -269,5 +270,65 @@ describe('a clear in another tab', () => {
     })
 
     expect(initialValue).toHaveBeenCalledTimes(callsBeforeClear)
+  })
+})
+
+describe('a listener that writes while a change is delivered', () => {
+  const definition = definePersistedState('writer', storage)
+  const entryKey = 'persisted_state_hook:writer'
+  const replacement = JSON.stringify({ a: 'replacement' })
+
+  // The adapter is a module-level singleton, so `finally` removes the writer even when the render or the trigger
+  // throws. The writer's own rewrite never matches `shouldRewrite`, so it writes once.
+  function renderAfterWriter(
+    shouldRewrite: (change: StorageChange) => boolean,
+    trigger: () => void,
+  ): { shown: string; stored: string | null } {
+    const writer = (changes: { [key: string]: StorageChange }): void => {
+      const change = changes[entryKey]
+
+      if (!change || !shouldRewrite(change)) return
+
+      storage.set({ [entryKey]: replacement })
+    }
+
+    storage.onChanged.addListener(writer)
+
+    try {
+      // The hook mounts after the writer is subscribed, so the notifier reaches the hook after the writer.
+      const { result } = renderHook(() => usePersistedState(definition, 'a', 'initial'))
+
+      act(trigger)
+
+      return { shown: result.current[0], stored: localStorage.getItem(entryKey) }
+    } finally {
+      storage.onChanged.removeListener(writer)
+    }
+  }
+
+  test('shows what the entry holds in a hook subscribed after the writer, when the change is a removal', () => {
+    localStorage.setItem(entryKey, JSON.stringify({ a: 'stored' }))
+
+    const { shown, stored } = renderAfterWriter(
+      change => change.newValue === null,
+      () => storage.remove(entryKey),
+    )
+
+    expect(stored).toBe(replacement)
+    expect(shown).toBe('replacement')
+  })
+
+  test('shows what the entry holds in a hook subscribed after the writer, when the change is an update', () => {
+    const updated = JSON.stringify({ a: 'updated' })
+
+    localStorage.setItem(entryKey, JSON.stringify({ a: 'stored' }))
+
+    const { shown, stored } = renderAfterWriter(
+      change => change.newValue === updated,
+      () => storage.set({ [entryKey]: updated }),
+    )
+
+    expect(stored).toBe(replacement)
+    expect(shown).toBe('replacement')
   })
 })
