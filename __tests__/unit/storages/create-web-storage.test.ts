@@ -1,4 +1,5 @@
 import createWebStorage from '../../../src/utils/create-web-storage'
+import { catchThrown } from '../../helpers/outcomes'
 
 function createMemoryArea(entries: { [key: string]: string }): globalThis.Storage {
   const store = new Map(Object.entries(entries))
@@ -23,6 +24,25 @@ function createMemoryArea(entries: { [key: string]: string }): globalThis.Storag
       store.set(key, value)
     },
   }
+}
+
+// An area holding `entries` whose `method` refuses to write or remove `failingKey`, throwing `error`.
+function createAreaFailing(
+  method: 'setItem' | 'removeItem',
+  failingKey: string,
+  error: Error,
+  entries: { [key: string]: string } = {},
+): globalThis.Storage {
+  const area = createMemoryArea(entries)
+  const original = area[method] as (key: string, value?: string) => void
+
+  const failing = (key: string, value?: string): void => {
+    if (key === failingKey) throw error
+
+    original(key, value)
+  }
+
+  return Object.assign(area, { [method]: failing })
 }
 
 describe('create-web-storage', function () {
@@ -145,6 +165,64 @@ describe('create-web-storage', function () {
     } finally {
       emptyWriteStorage.onChanged.removeListener(listener)
     }
+  })
+
+  // A write or removal that throws partway leaves the keys before it changed, so their listeners must hear of them.
+  describe('a write or removal that throws partway', function () {
+    test('should notify the changes that landed, then rethrow the write error', function () {
+      const writeError = new Error('quota exceeded')
+      const partialStorage = createWebStorage(createAreaFailing('setItem', 'b', writeError))
+      const listener = vi.fn()
+
+      partialStorage.onChanged.addListener(listener)
+
+      try {
+        expect(catchThrown(() => partialStorage.set({ a: '1', b: '2' }))).toBe(writeError)
+
+        expect(listener).toHaveBeenCalledTimes(1)
+        expect(listener).toHaveBeenCalledWith({ a: { oldValue: null, newValue: '1' } })
+      } finally {
+        partialStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    test('should notify the removals that landed, then rethrow the removal error', function () {
+      const removalError = new Error('removal refused')
+      const partialStorage = createWebStorage(createAreaFailing('removeItem', 'b', removalError, { a: '1', b: '2' }))
+      const listener = vi.fn()
+
+      partialStorage.onChanged.addListener(listener)
+
+      try {
+        expect(catchThrown(() => partialStorage.remove(['a', 'b']))).toBe(removalError)
+
+        expect(listener).toHaveBeenCalledTimes(1)
+        expect(listener).toHaveBeenCalledWith({ a: { oldValue: '1', newValue: null } })
+      } finally {
+        partialStorage.onChanged.removeListener(listener)
+      }
+    })
+
+    // The notification failed too, so the caller gets both errors, the write's first.
+    test('should throw the write error and the notification error together', function () {
+      const writeError = new Error('quota exceeded')
+      const listenerError = new Error('listener failed')
+      const partialStorage = createWebStorage(createAreaFailing('setItem', 'b', writeError))
+      const listener = vi.fn(() => {
+        throw listenerError
+      })
+
+      partialStorage.onChanged.addListener(listener)
+
+      try {
+        const thrown = catchThrown(() => partialStorage.set({ a: '1', b: '2' }))
+
+        expect(thrown).toBeInstanceOf(AggregateError)
+        expect((thrown as AggregateError).errors).toEqual([writeError, listenerError])
+      } finally {
+        partialStorage.onChanged.removeListener(listener)
+      }
+    })
   })
 
   // Per the HTML Standard, `clear()` broadcasts a storage event whose key, oldValue

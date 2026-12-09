@@ -104,6 +104,69 @@ describe('web storage adapter isolation', () => {
       expect(sessionListener).toHaveBeenCalledTimes(1)
     })
 
+    // The router runs as a DOM listener, so a route's error reaches the window's `error` event. Cancelling it keeps
+    // jsdom from logging the error as uncaught.
+    describe('an adapter whose listener throws', () => {
+      const routeErrors: unknown[] = []
+      const recordRouteError = (event: ErrorEvent): void => {
+        event.preventDefault()
+        routeErrors.push(event.error)
+      }
+
+      beforeEach(() => {
+        routeErrors.length = 0
+        globalThis.addEventListener('error', recordRouteError)
+      })
+
+      afterEach(() => {
+        globalThis.removeEventListener('error', recordRouteError)
+      })
+
+      test('does not keep a keyed event from the adapters after it', () => {
+        const listenerError = new Error('listener failed')
+        const throwingListener = vi.fn(() => {
+          throw listenerError
+        })
+        const sessionListener = vi.fn()
+
+        localStorageAdapter.onChanged.addListener(throwingListener)
+        sessionStorageAdapter.onChanged.addListener(sessionListener)
+
+        dispatchStorageEvent('cross_tab_probe')
+
+        localStorageAdapter.onChanged.removeListener(throwingListener)
+        sessionStorageAdapter.onChanged.removeListener(sessionListener)
+
+        expect(sessionListener).toHaveBeenCalledTimes(1)
+        expect(routeErrors).toEqual([listenerError])
+      })
+
+      // Adapters of their own: the shared ones remember keys that the storage reset cleared behind their backs.
+      test('does not keep a clear from the adapters after it', () => {
+        const listenerError = new Error('listener failed')
+        const first = createWebStorage(localStorage)
+        const second = createWebStorage(localStorage)
+        const throwingListener = vi.fn(() => {
+          throw listenerError
+        })
+        const secondListener = vi.fn()
+
+        first.set({ clear_probe: 'value' })
+        second.get('clear_probe')
+        first.onChanged.addListener(throwingListener)
+        second.onChanged.addListener(secondListener)
+
+        localStorage.clear()
+        dispatchStorageEvent(null, localStorage)
+
+        first.onChanged.removeListener(throwingListener)
+        second.onChanged.removeListener(secondListener)
+
+        expect(secondListener).toHaveBeenCalledWith({ clear_probe: { oldValue: null, newValue: null } })
+        expect(routeErrors).toEqual([listenerError])
+      })
+    })
+
     // Consumers synthesize this event to test cross-tab sync under jsdom, and to
     // notify the writing tab in production. Dropping it would break them silently.
     test('an event that names no area still reaches the adapter', () => {

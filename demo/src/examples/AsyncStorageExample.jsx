@@ -3,10 +3,20 @@ import { clearPersistedState, definePersistedState, useAsyncPersistedState } fro
 
 let listeners = []
 
+// A listener can throw, as a hook's does when its initial value throws during a reset. The others still have to run.
 function fireStorageEvent(changes) {
+  const errors = []
+
   for (const listener of listeners) {
-    listener(changes)
+    try {
+      listener(changes)
+    } catch (error) {
+      errors.push(error)
+    }
   }
+
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, 'Storage change listeners threw')
 }
 
 globalThis.addEventListener('storage', event => {
