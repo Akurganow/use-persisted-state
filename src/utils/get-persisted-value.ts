@@ -1,11 +1,11 @@
 import type React from 'react'
 import isFunction from '@plq/is/is-function'
-import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
+import parsePersistedEntry, { hasOwnPersistedKey, type ParseEntry, type PersistedEntry } from './parse-persisted-entry'
 
 /**
  * Where the value a hook holds came from. A stored item is identified by its serialization, because
- * every read decodes it into a new object: comparing serializations is what tells an event that left
- * the item untouched from one that changed it.
+ * reading a changed entry decodes every item in it into a new object. Comparing serializations tells an
+ * event that left the item untouched from one that changed it.
  */
 export type ValueSource = { from: 'storage'; serialized: string } | { from: 'initial' } | { from: 'caller' }
 
@@ -28,12 +28,20 @@ export interface PersistedValue<T> {
   source: ValueSource
 }
 
-/** Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. */
-export function readPersistedValue<T>(key: string, initialValue: T | (() => T), persist?: string): PersistedValue<T> {
+/**
+ * Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. The default
+ * parser serves callers of the `lib/utils` path.
+ */
+export function readPersistedValue<T>(
+  key: string,
+  initialValue: T | (() => T),
+  persist?: string,
+  parseEntry: ParseEntry = parsePersistedEntry,
+): PersistedValue<T> {
   let initialPersist: PersistedEntry
 
   try {
-    initialPersist = parsePersistedEntry(persist)
+    initialPersist = parseEntry(persist)
   } catch (err) {
     // A shared backend can hold a foreign or truncated entry, so a parse failure must not stop the mount.
     console.error("use-persisted-state: Can't parse value from storage", err)
@@ -66,6 +74,7 @@ export function resolveStoredUpdate<T>(
 ): T {
   if (!isFunction(newState)) return newState
 
+  // Parsed afresh, not through the definition's shared parser, so an updater that mutates its argument changes no hook.
   const persisted = parsePersistedEntry(entry)
 
   if (hasOwnPersistedKey(persisted, key)) return newState(persisted[key] as T)

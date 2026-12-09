@@ -417,6 +417,10 @@ until the backend reports that write back, the next change to the entry decodes 
 again, so with a backend that does not report its own writes, a sibling's write still gives that
 value a new identity once.
 
+Hooks of one definition share the objects they read from storage until the entry changes. A sibling
+hook on the same key, and a hook mounted later, receive the same object. Never mutate a value a hook
+returns, or an updater's argument, in place.
+
 A synchronous hook reads its value during the first render and subscribes after the commit, so it
 reads the entry again as it subscribes and catches up with any change made in between, such as a
 write from a sibling component's mount effect.

@@ -24,3 +24,32 @@ export default function parsePersistedEntry(entry: string | undefined): Persiste
 
   return parsed
 }
+
+/** Turns a raw shared entry into its object. A parser from `createEntryParser` may return a cached object. */
+export type ParseEntry = (entry: string | undefined) => PersistedEntry
+
+/**
+ * Returns a parser that keeps the last raw entry and the object parsed from it. Every hook of a definition reads the
+ * same entry on mount and on each change, so they parse it once. The object stays shared until the raw entry changes,
+ * so no caller may mutate it. Copy a parsed entry only by spread or a computed key, as `PersistedEntry` says. A parse
+ * that throws caches nothing, and an absent entry is never cached. The parser holds its last entry for as long as the
+ * definition lives.
+ *
+ * Writes do not use it. A write parses the entry it merges into with `parsePersistedEntry`, since a hook may have
+ * mutated a shared object.
+ */
+export function createEntryParser(): ParseEntry {
+  let last: { raw: string; entry: PersistedEntry } | undefined
+
+  return raw => {
+    if (raw === undefined) return parsePersistedEntry(raw)
+
+    if (last?.raw === raw) return last.entry
+
+    const entry = parsePersistedEntry(raw)
+
+    last = { raw, entry }
+
+    return entry
+  }
+}

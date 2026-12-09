@@ -210,3 +210,62 @@ describe('concurrent writers on one factory', () => {
     expect(readEntry()).toEqual({ alpha: 'one', beta: 'two' })
   })
 })
+
+describe('hooks that share one entry', () => {
+  const definition = definePersistedState('sharedParse', storage)
+  const entryKey = 'persisted_state_hook:sharedParse'
+
+  test('parse the entry once, however many hooks read it', () => {
+    const before = JSON.stringify({ shared: 'before', sibling: 1 })
+    const parse = vi.spyOn(JSON, 'parse')
+    const parsesOf = (raw: string): number => parse.mock.calls.filter(([text]) => text === raw).length
+
+    localStorage.setItem(entryKey, before)
+
+    const hooks = Array.from({ length: 5 }, () =>
+      renderHook(() => usePersistedState<string>(definition, 'shared', 'initial')),
+    )
+
+    expect(parsesOf(before)).toBe(1)
+
+    act(() => {
+      hooks[0].result.current[1]('after')
+    })
+
+    const after = localStorage.getItem(entryKey) as string
+
+    // The write parses the entry it merges into afresh, so it never hands storage an object a hook holds.
+    expect(parsesOf(before)).toBe(2)
+    expect(parsesOf(after)).toBe(1)
+    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(5).fill('after'))
+  })
+
+  test('keep a value a hook mutates in place out of the entry a sibling writes', () => {
+    const leakDefinition = definePersistedState('sharedLeak', storage)
+    const leakEntryKey = 'persisted_state_hook:sharedLeak'
+
+    localStorage.setItem(leakEntryKey, JSON.stringify({ a: { n: 1 }, b: 1 }))
+
+    const a = renderHook(() => usePersistedState(leakDefinition, 'a', { n: 0 }))
+    const b = renderHook(() => usePersistedState(leakDefinition, 'b', 0))
+
+    a.result.current[0].n = 99
+
+    act(() => {
+      b.result.current[1](2)
+    })
+
+    expect(JSON.parse(localStorage.getItem(leakEntryKey) as string)).toEqual({ a: { n: 1 }, b: 2 })
+  })
+
+  test('hand every hook of one key the same object read from storage', () => {
+    const identityDefinition = definePersistedState('sharedIdentity', storage)
+
+    localStorage.setItem('persisted_state_hook:sharedIdentity', JSON.stringify({ shared: { count: 1 } }))
+
+    const first = renderHook(() => usePersistedState(identityDefinition, 'shared', { count: 0 }))
+    const second = renderHook(() => usePersistedState(identityDefinition, 'shared', { count: 0 }))
+
+    expect(second.result.current[0]).toBe(first.result.current[0])
+  })
+})
