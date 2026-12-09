@@ -105,7 +105,7 @@ Both work like `useState`: they return the current state and a setter that accep
 - `initialValue` is a value or a function that returns it.
 - The synchronous setter returns `void`. The asynchronous setter returns a `Promise<void>`.
 - Values follow `JSON.stringify`: unsupported members may be omitted or transformed, while values that make serialization throw are not persisted. See [Values JSON cannot carry](#values-json-cannot-carry).
-- Setters update React state optimistically before persistence. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged.
+- Setters update React state optimistically before persistence. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged. With a bundled web storage adapter, a synchronous setter also throws what a change listener throws, after every listener has run. Several listener errors arrive as an `AggregateError`.
 - A setter acts for the key it was returned for: it writes that key, and while the hook shows another key, the set does not show its value.
 - A set made during a render React discards, such as one a suspended transition holds back, writes storage but may not show ([#992](https://github.com/Akurganow/use-persisted-state/issues/992)).
 
@@ -334,6 +334,11 @@ they read back nothing and discard every write. That happens without a `window`,
 [HTML Standard](https://html.spec.whatwg.org/multipage/webstorage.html#dom-localstorage) has the storage
 getter throw a `SecurityError` for an opaque origin, such as a sandboxed iframe's. It also lets the browser
 throw one where its policy forbids storage.
+
+A bundled web storage adapter's `set` and `remove`, called directly with several keys, notify listeners of
+the keys that landed even when a later key fails, then rethrow the failure. If that notification throws too,
+an `AggregateError` holds the write or removal error first, then the notification error. That second error is
+itself an `AggregateError` when several listeners threw.
 
 ### [localStorage](https://developer.mozilla.org/docs/Web/API/Window/localStorage) `@plq/use-persisted-state/storages/local-storage`
 

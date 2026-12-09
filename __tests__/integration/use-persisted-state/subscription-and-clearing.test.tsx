@@ -3,6 +3,7 @@ import storage from '../../../src/storages/local-storage'
 import React, { useLayoutEffect } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
+import { catchThrown } from '../../helpers/outcomes'
 
 const LateReportHolder = ({ definition, itemKey }: { definition: PersistedStateDefinition; itemKey: string }) => {
   const [count] = usePersistedState(definition, itemKey, 0)
@@ -123,6 +124,43 @@ describe('clearing', () => {
     // the mount-time one makes one hook answer "what is my initial value?" two
     // different ways depending on which path asked.
     expect(result.current[0]).toBe('second')
+  })
+
+  // Both hooks sit in one component, so React subscribes them in declaration order. The throwing hook must
+  // come first: a loop that stops at the first error skips only the listeners after the one that threw.
+  test('resets a sibling hook when another hook on the entry throws while resetting', () => {
+    const resetError = new Error('reset failed')
+    let shouldThrow = false
+
+    // Only the reset that the clear triggers throws.
+    const initialValue = (): string => {
+      if (shouldThrow) throw resetError
+
+      return 'first'
+    }
+
+    const { result } = renderHook(() => ({
+      first: usePersistedState(definition, 'draft', initialValue),
+      second: usePersistedState(definition, 'draft', 'sibling'),
+    }))
+
+    act(() => {
+      result.current.first[1]('stored')
+    })
+
+    expect(result.current.first[0]).toBe('stored')
+    expect(result.current.second[0]).toBe('stored')
+
+    let thrown: unknown
+
+    shouldThrow = true
+
+    act(() => {
+      thrown = catchThrown(() => clearPersistedState(definition))
+    })
+
+    expect(thrown).toBe(resetError)
+    expect(result.current.second[0]).toBe('sibling')
   })
 })
 

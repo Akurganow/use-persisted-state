@@ -1,4 +1,5 @@
 import type { StorageChange, StorageChangeEvent, StorageChangeListener } from '../@types/storage'
+import callEachThenRethrow from './call-each-then-rethrow'
 
 export interface ChangeNotifier {
   fire(changes: { [key: string]: StorageChange }): void
@@ -12,9 +13,7 @@ export function createChangeNotifier(): ChangeNotifier {
 
   return {
     fire(changes) {
-      for (const listener of listeners) {
-        listener(changes)
-      }
+      callEachThenRethrow(listeners, listener => listener(changes), 'Storage change listeners threw')
     },
     hasListeners() {
       return listeners.size > 0

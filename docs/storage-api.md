@@ -78,6 +78,12 @@ the entry but left a hook's key as it was does not reach that hook. `oldValue` i
 this either; the comparison is against what the hook holds, which is the only thing the library can
 vouch for.
 
+A listener may throw: a hook's listener throws when its functional initial value throws during a reset.
+Call every listener even after one throws, then rethrow, so the other hooks on the entry stay in step. An
+adapter that stops at the first throw leaves the hooks after it showing a value storage no longer holds.
+The bundled adapters rethrow a single error as it is and several as an `AggregateError` in listener
+order.
+
 On an `AsyncStorage`, a change that would reach a hook is checked before it is applied: the hook calls
 `get` for the entry once more, after every write and removal the definition has queued, and applies the
 change only if the entry still holds it — the same item, or for a removal no item for the hook's key —
@@ -171,9 +177,18 @@ onChangeSomeStorage((key, oldValue, newValue) => {
     [key]: { oldValue, newValue },
   }
 
+  const errors = []
+
   for (const listener of storageListeners) {
-    listener(changes)
+    try {
+      listener(changes)
+    } catch (error) {
+      errors.push(error)
+    }
   }
+
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, 'Storage change listeners threw')
 })
 
 const myStorage = {

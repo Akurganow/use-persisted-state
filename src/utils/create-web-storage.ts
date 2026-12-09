@@ -1,4 +1,5 @@
 import type { Storage, StorageChange, StorageChangeEvent } from '../@types/storage'
+import callEachThenRethrow from './call-each-then-rethrow'
 import { createChangeNotifier } from './change-notifier'
 import { addRoute, removeRoute, type StorageEventRoute } from './storage-event-router'
 
@@ -76,6 +77,24 @@ export default (storage: globalThis.Storage | undefined): Storage => {
     },
   }
 
+  // Reports the changes that landed even when a later write throws, so no listener stays out of step with storage.
+  // `write` records a key only after its storage call returns, so the map never names a write that did not land.
+  function writeAndNotify(write: (changes: Map<string, StorageChange>) => void): void {
+    const changes = new Map<string, StorageChange>()
+    const performWrite = (): void => write(changes)
+    // No key changed, so no listener is told.
+    const notifyLanded = (): void => {
+      if (changes.size > 0) notifier.fire(Object.fromEntries(changes))
+    }
+
+    // The step order is the error order: when both throw, the write error comes first.
+    callEachThenRethrow(
+      [performWrite, notifyLanded],
+      step => step(),
+      'A storage write and the notification of the changes that landed both threw',
+    )
+  }
+
   return {
     get: keys => {
       const result = new Map<string, string>()
@@ -92,47 +111,42 @@ export default (storage: globalThis.Storage | undefined): Storage => {
       return Object.fromEntries(result)
     },
     set: items => {
-      const changes = new Map<string, StorageChange>()
+      writeAndNotify(changes => {
+        for (const [key, value] of Object.entries(items)) {
+          const oldValue = storage.getItem(key)
 
-      for (const [key, value] of Object.entries(items)) {
-        const oldValue = storage.getItem(key)
+          storage.setItem(key, value)
 
-        storage.setItem(key, value)
+          presentKeys.add(key)
 
-        presentKeys.add(key)
-
-        changes.set(key, {
-          oldValue,
-          newValue: value,
-        })
-      }
-
-      // Nothing was asked for, so nothing changed.
-      if (changes.size > 0) notifier.fire(Object.fromEntries(changes))
+          changes.set(key, {
+            oldValue,
+            newValue: value,
+          })
+        }
+      })
     },
     remove: keys => {
-      const changes = new Map<string, StorageChange>()
+      writeAndNotify(changes => {
+        for (const key of toKeyList(keys)) {
+          const oldValue = storage.getItem(key)
 
-      for (const key of toKeyList(keys)) {
-        const oldValue = storage.getItem(key)
+          notePresence(key, oldValue)
 
-        notePresence(key, oldValue)
+          // Nothing was there, so nothing changed. A reported removal resets every
+          // hook on the entry, calling a functional initial value to do it.
+          if (oldValue === null) continue
 
-        // Nothing was there, so nothing changed. A reported removal resets every
-        // hook on the entry, calling a functional initial value to do it.
-        if (oldValue === null) continue
+          storage.removeItem(key)
 
-        storage.removeItem(key)
+          presentKeys.delete(key)
 
-        presentKeys.delete(key)
-
-        changes.set(key, {
-          oldValue,
-          newValue: null,
-        })
-      }
-
-      if (changes.size > 0) notifier.fire(Object.fromEntries(changes))
+          changes.set(key, {
+            oldValue,
+            newValue: null,
+          })
+        }
+      })
     },
     onChanged,
   }
