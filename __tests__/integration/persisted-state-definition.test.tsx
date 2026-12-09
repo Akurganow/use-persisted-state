@@ -109,20 +109,14 @@ describe('clearPersistedState', () => {
   })
 
   test('throws a TypeError naming definePersistedState for a value that is not a definition', () => {
-    expect(() => clearPersistedState(undefined as never)).toThrow(
-      expect.objectContaining({
-        name: 'TypeError',
-        message:
-          'use-persisted-state: clearPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
-      }),
-    )
-    expect(() => clearPersistedState((() => undefined) as never)).toThrow(
-      expect.objectContaining({
-        name: 'TypeError',
-        message:
-          'use-persisted-state: clearPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
-      }),
-    )
+    const notADefinition = expect.objectContaining({
+      name: 'TypeError',
+      message:
+        'use-persisted-state: clearPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
+    })
+
+    expect(() => clearPersistedState(undefined as never)).toThrow(notADefinition)
+    expect(() => clearPersistedState((() => undefined) as never)).toThrow(notADefinition)
   })
 
   test('returns a promise for an asynchronous definition, and a clear right after a set leaves no entry', async () => {
