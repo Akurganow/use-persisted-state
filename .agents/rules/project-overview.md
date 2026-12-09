@@ -1,10 +1,11 @@
 ---
-description: What this library is, its public API surface, commands, and which upgrades are blocked
+description: What this library is, its public API surface, commands, releases, and how scripts compile with TypeScript
 trigger: always
 tags:
   - overview
   - library
   - versioning
+  - typescript
 ---
 
 ## Project Overview
@@ -76,11 +77,12 @@ The release loop relies on these invariants:
 After a partial release failure, run **Release** with **retry-current** in GitHub Actions. It targets
 the existing tagged version, retains OIDC, and safely repeats the idempotent steps.
 
-### Known upgrade constraint
+### TypeScript has no stable compiler API
 
-- **TypeScript 7 and `check:package`.** The package root of `typescript@7.0.2` exports only the
-  version. The compiler API lives under `typescript/unstable/*`. `scripts/smoke-consumer.mjs`
-  compiles each ESM wrapper through `ts.transpileModule` on this repository's TypeScript, so on
-  7 `npm run check:package` fails. No other dev tool needs the TypeScript API: Vitest needs no
-  TypeScript, and `@arethetypeswrong/cli` carries its own TypeScript 5. #1023 moves the
-  repository to TypeScript 7 and replaces that call.
+- **`check:package` runs the `tsc` command.** TypeScript 7 ships no stable JavaScript compiler API
+  ([announcement](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/)). The
+  `typescript` package root exports only its version. In 7.0.2 the unstable API under
+  `typescript/unstable/*` has no `transpileModule`. `scripts/smoke-consumer.mjs` compiles each ESM
+  wrapper with the `tsc` command of this repository, not with the API. No other tool imports this
+  repository's `typescript`: Vitest needs none, and `@arethetypeswrong/cli` carries its own
+  TypeScript 5.

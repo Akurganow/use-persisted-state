@@ -43,12 +43,6 @@ updates:
           - '@release-it/*'
           - dotenv-cli
     ignore:
-      # The package root of typescript@7 no longer exports `ts.transpileModule`, which
-      # scripts/smoke-consumer.mjs calls, so a TypeScript major breaks `check:package`.
-      # #1023 moves the repository to TypeScript 7 and removes this rule.
-      - dependency-name: typescript
-        update-types:
-          - 'version-update:semver-major'
       # The type check must not offer Node APIs that Node 24, the lowest Node in `engines`, lacks.
       - dependency-name: '@types/node'
         update-types:
