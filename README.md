@@ -232,6 +232,7 @@ function Counter() {
 - The returned hook becomes `usePersistedState(definition, key, initialValue)` for a synchronous backend or `useAsyncPersistedState(definition, key, initialValue)` for an asynchronous one.
 - `clear()` becomes `clearPersistedState(definition)`.
 - Given an asynchronous storage, the hook of the named `createPersistedState` now throws a `TypeError` at its first read. It used to read the backend as synchronous and lose the entry's other keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)). Use `definePersistedState` and `useAsyncPersistedState` instead.
+- The `local-storage` and `session-storage` adapters are [inert](#storage-adapters) without a `window`, even where the runtime defines `localStorage` or `sessionStorage`, as Node 26 does for `sessionStorage` ([#999](https://github.com/Akurganow/use-persisted-state/issues/999)). Run tests that need them in a DOM environment such as jsdom.
 - The setter of `UsePersistedState` returns `void`. Code that awaits a setter types its hook with `UseAsyncPersistedState`, whose setter returns `Promise<void>`. `initialValue` is typed as a value or a function that returns it.
 
 ## Clear storage
@@ -327,6 +328,13 @@ to work. Prefer the shorter ones below: imported from ES module code, the `lib` 
 CommonJS exports object rather than the adapter, so it needs an extra `.default` that the shorter
 path does not.
 
+The `local-storage` and `session-storage` adapters are inert where the page cannot use the storage area:
+they read back nothing and discard every write. That happens without a `window`, as on a server (see
+[server-side rendering](#server-side-rendering)), and where the browser denies access. The
+[HTML Standard](https://html.spec.whatwg.org/multipage/webstorage.html#dom-localstorage) has the storage
+getter throw a `SecurityError` for an opaque origin, such as a sandboxed iframe's. It also lets the browser
+throw one where its policy forbids storage.
+
 ### [localStorage](https://developer.mozilla.org/docs/Web/API/Window/localStorage) `@plq/use-persisted-state/storages/local-storage`
 
 - Useful for the average web application.
@@ -368,7 +376,7 @@ function Counter() {
 
 This library targets browser environments. Two things matter when rendering on a server:
 
-- The bundled `local-storage` and `session-storage` adapters can be imported without `localStorage` / `sessionStorage`. Where the global is missing the adapter reads back nothing and discards every write, so the hook keeps its initial value rather than throwing.
+- The bundled `local-storage` and `session-storage` adapters are inert wherever `window` is undefined, as on a server, so the hook keeps its initial value. Node's own `localStorage` and `sessionStorage` stay unused. A `window` shim that points at the global object brings back Node's `sessionStorage`, and `localStorage` when Node runs with `--localstorage-file`, so do not define one on the server.
 - The synchronous hook reads from storage during render.
 
 When using an SSR framework (Next.js, Remix, etc.), make sure the components using the hook run only on the client — for example, in client-only components or behind a dynamic import that is disabled during SSR.
