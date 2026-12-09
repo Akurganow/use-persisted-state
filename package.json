@@ -131,7 +131,7 @@
   "homepage": "https://github.com/Akurganow/use-persisted-state#readme",
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
-    "@biomejs/biome": "^2.5.6",
+    "@biomejs/biome": "^2.6.10",
     "@playwright/test": "^1.65.2",
     "@release-it/conventional-changelog": "^12.0.2",
     "@testing-library/dom": "^10.4.2",
