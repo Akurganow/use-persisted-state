@@ -44,9 +44,9 @@ The app in `__tests__/e2e/app/` is the e2e kind's own fixture, not a helper.
 - An e2e test covers only what jsdom cannot show: a storage event between real tabs, per-tab `sessionStorage`, and extension storage.
 - The app serves `/?storage=local`, `/?storage=session` and `extension/page.html`.
 - Each run builds the package and the app, then serves them on port 4173, so run one at a time per machine.
-- Web tests live in `__tests__/e2e/`. Extension tests live in `__tests__/e2e/extension/` and run on Chromium only, because Playwright loads extensions only there ([Playwright docs](https://playwright.dev/docs/chrome-extensions)).
+- Test files end in `.test.ts`. The extension project runs no other name. Web tests live in `__tests__/e2e/`, outside `extension/`. Extension tests live in `__tests__/e2e/extension/` and run on Chromium only, because Playwright loads extensions only there ([Playwright docs](https://playwright.dev/docs/chrome-extensions)).
 - Tests find the counter's `<output>` by its role, `status`.
-- Run one browser with `npm run test:e2e -- --project=webkit`, both Chromium projects with `--project='chromium*'`, and one test with `-g "<title>"`. `--headed` shows the browser, and `--debug` steps through a test.
+- Run one browser with `npm run test:e2e -- --project=webkit`. Run both Chromium projects with `--project="chromium*"`. Run one test with `-g "<title>"`. `--headed` shows the browser, and `--debug` steps through a test.
 
 ### Prove sensitivity
 
