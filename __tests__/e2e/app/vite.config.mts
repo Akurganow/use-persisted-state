@@ -7,7 +7,7 @@ import { defineConfig } from 'vite'
 // which point at the built `esm/` wrappers over `lib/`, never at `src/`. The `dist/` folder is also the
 // unpacked extension.
 export default defineConfig({
-  // Set explicitly: the config is passed by path from the repository root, which would otherwise be the root.
+  // Set explicitly: the config is passed by path, and Vite's default root is the working directory.
   root: import.meta.dirname,
   plugins: [react()],
   // Relative asset URLs keep the same build valid under `http://` and under `chrome-extension://`

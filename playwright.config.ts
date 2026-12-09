@@ -3,18 +3,18 @@ import { defineConfig, devices } from '@playwright/test'
 const PORT = 4173
 const APP_CONFIG = '__tests__/e2e/app/vite.config.mts'
 const WEB_STORAGE_PROJECT = { testIgnore: 'extension/**' }
-// The `chromium` channel is the full browser, which runs headless with extensions. Without it, the web project
+// The `chromium` channel is the full browser, which runs headless with extensions. Without it, the chromium project
 // would need the headless shell, which CI's `--no-shell` install lacks (https://playwright.dev/docs/chrome-extensions).
 const FULL_CHROMIUM = { ...devices['Desktop Chrome'], channel: 'chromium' } as const
 
 export default defineConfig({
   testDir: '__tests__/e2e',
-  testMatch: '**/*.test.ts',
   forbidOnly: !!process.env.CI,
   // Retries stay off so a flaky test fails the run on its first failure.
   retries: 0,
   reporter: process.env.CI ? [['github'], ['list']] : 'list',
   use: { baseURL: `http://127.0.0.1:${PORT}` },
+  // CI runs each job's projects with `--project='<browser>*'`, so a project's name starts with the browser it needs.
   projects: [
     { name: 'chromium', ...WEB_STORAGE_PROJECT, use: FULL_CHROMIUM },
     { name: 'firefox', ...WEB_STORAGE_PROJECT, use: { ...devices['Desktop Firefox'] } },

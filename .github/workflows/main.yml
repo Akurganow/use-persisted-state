@@ -134,7 +134,7 @@ jobs:
       matrix:
         include:
           - browser: chromium
-            # The extension project needs the full Chromium, so the headless shell is skipped.
+            # Both Chromium projects use the full browser, so the headless shell is skipped.
             install-flags: --no-shell
           - browser: firefox
           - browser: webkit
@@ -165,7 +165,7 @@ jobs:
         id: playwright
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      # Browser binaries are cached by Playwright version, the owner's choice in #1036, although
+      # Browser binaries are cached by Playwright version, as decided in #1036, although
       # https://playwright.dev/docs/ci advises against it. System libraries cannot be cached, so both paths install them.
       - name: Restore the ${{ matrix.browser }} browser cache
         id: browser-cache
@@ -182,6 +182,7 @@ jobs:
         if: steps.browser-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps ${{ matrix.browser }}
 
+      # `chromium*` also selects the chromium-extension project.
       - name: Run the end-to-end tests
         run: npm run test:e2e -- --project='${{ matrix.browser }}*'
 

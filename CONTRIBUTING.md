@@ -79,7 +79,7 @@ untouched.
 
 ## Testing
 
-Tests live in `__tests__/` and run on Vitest with React Testing Library, split by kind into
+Tests live in `__tests__/`. Vitest with React Testing Library runs the kinds in
 `unit/`, `integration/` and `functional/`. The Playwright tests in `e2e/` run the built package in real browsers.
 [The testing rule](.agents/rules/testing.md#where-a-test-goes) says where a new test goes.
 In the unit and integration kinds, web storage is jsdom's own, and extension storage is the fake in

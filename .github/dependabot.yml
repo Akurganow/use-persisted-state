@@ -49,6 +49,10 @@ updates:
       - dependency-name: typescript
         update-types:
           - 'version-update:semver-major'
+      # The type check must not offer Node APIs that Node 24, the lowest Node in `engines`, lacks.
+      - dependency-name: '@types/node'
+        update-types:
+          - 'version-update:semver-major'
     open-pull-requests-limit: 5
     commit-message:
       # Conventional commits drive the released version, so dependency updates
