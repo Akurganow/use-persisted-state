@@ -22,6 +22,12 @@ cd use-persisted-state
 npm ci
 ```
 
+The end-to-end tests need the browsers Playwright drives. Install them once:
+
+```sh
+npx playwright install chromium firefox webkit
+```
+
 ## Project layout
 
 | Path | Purpose |
@@ -36,7 +42,7 @@ npm ci
 | `src/storages/` | Bundled storage adapters |
 | `src/utils/` | Internal helpers |
 | `src/@types/` | Public type definitions |
-| `__tests__/` | Vitest test suite |
+| `__tests__/` | Test suite: Vitest in `unit/`, `integration/` and `functional/`, Playwright in `e2e/` |
 | `demo/` | Vite example app (not published) |
 | `docs/` | Documentation, including the [storage API](docs/storage-api.md), [packaging](docs/packaging.md) and the [published claims](docs/claims.md) |
 | `.agents/rules/` | Agent rules — see [agent configuration](.agents/rules/agent-configuration.md) |
@@ -56,6 +62,7 @@ untouched.
 | --- | --- |
 | Run tests | `npm test` |
 | Run one kind of test | `npm run test:unit`, `npm run test:integration` or `npm run test:functional` |
+| Run the end-to-end tests | `npm run test:e2e` (needs the browsers from Setup) |
 | Run tests in watch mode | `npm run test:watch` |
 | Type-check the tests | `npm run typecheck` |
 | Lint (Biome) | `npm run lint` |
@@ -69,7 +76,8 @@ untouched.
 ## Testing
 
 Tests live in `__tests__/` and run on Vitest with React Testing Library, split by kind into
-`unit/`, `integration/` and `functional/`; [the testing rule](.agents/rules/testing.md#where-a-test-goes)
+`unit/`, `integration/` and `functional/`, plus the Playwright tests in `e2e/` that run the built package
+in real browsers; [the testing rule](.agents/rules/testing.md#where-a-test-goes)
 says where a new test goes. In the unit and integration kinds, web storage is jsdom's own, and extension storage
 is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
 

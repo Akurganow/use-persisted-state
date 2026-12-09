@@ -9,18 +9,20 @@ tags:
 
 ## Testing
 
-Vitest and React Testing Library. In the jsdom kinds, web storage is jsdom's own `localStorage` and
-`sessionStorage`, and extension storage is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
+Vitest and React Testing Library, plus Playwright for the end-to-end kind. In the jsdom kinds, web storage is
+jsdom's own `localStorage` and `sessionStorage`, and extension storage is the fake in
+`__tests__/helpers/webextension-storage-fake.ts`.
 
 ### Where a test goes
 
-Each kind is a Vitest project in `vitest.config.mts`, with its own directory and environment:
+Each kind has its own directory and environment. The first three are Vitest projects in `vitest.config.mts`:
 
 | Directory | Kind | Environment | Script |
 | --- | --- | --- | --- |
 | `__tests__/unit/` | No React rendering; fakes allowed | jsdom | `npm run test:unit` |
 | `__tests__/integration/` | A hook rendered by React Testing Library with a storage adapter or fake | jsdom | `npm run test:integration` |
 | `__tests__/functional/` | The package in a runtime without a DOM, such as a server render or an import | Node | `npm run test:functional` |
+| `__tests__/e2e/` | The built package in real browsers, for what jsdom cannot show | Chromium, Firefox and WebKit (Playwright) | `npm run test:e2e` |
 
 A test goes by its kind. A test that renders nothing but belongs in the `describe` of rendering
 tests stays there, in `integration/`, such as a hook's write failures, `clearPersistedState` or the
@@ -31,7 +33,9 @@ A fixture that only the test files of one hook suite share, such as the files in
 `__tests__/integration/use-persisted-state/`, is the exception: it lives in `fixtures.ts` in that
 directory.
 `__tests__/types/` holds type checks that `npm run typecheck` compiles and no runner executes.
-`npm test` runs every kind. A test file outside the three kind directories does not run.
+`npm test` runs the three Vitest kinds. The e2e kind is not a Vitest project: it runs under Playwright, which
+builds the package and the fixture app in `__tests__/e2e/fixture/` before it starts. A test file outside the
+four kind directories does not run.
 
 ### Prove sensitivity
 
