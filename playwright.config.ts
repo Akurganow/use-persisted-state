@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test'
 const PORT = 4173
 const APP_CONFIG = '__tests__/e2e/app/vite.config.mts'
 const WEB_STORAGE_PROJECT = { testIgnore: 'extension/**' }
-// The `chromium` channel is the full browser, which runs headless with extensions. Without it, the chromium project
+// The `chromium` channel is the full browser, which runs headless with extensions. Without it, the web chromium project
 // would need the headless shell, which CI's `--no-shell` install lacks (https://playwright.dev/docs/chrome-extensions).
 const FULL_CHROMIUM = { ...devices['Desktop Chrome'], channel: 'chromium' } as const
 

@@ -8,6 +8,7 @@ const extensionPath = path.join(__dirname, '..', 'app', 'dist')
 
 // Chromium loads an extension only into a persistent context (https://playwright.dev/docs/chrome-extensions).
 const test = base.extend<{ context: BrowserContext; extensionId: string }>({
+  // `headless` is passed through so `--headed` shows the extension run too.
   context: async ({ channel, headless }, use) => {
     const context = await chromium.launchPersistentContext('', {
       channel,

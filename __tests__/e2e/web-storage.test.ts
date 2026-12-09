@@ -12,8 +12,7 @@ test.describe('web storage in a real browser', () => {
     await expect(second.getByRole('status')).toHaveText('0')
 
     await first.getByRole('button', incrementButton).click()
-    // The second tab may have picked up 1 by reading storage when it subscribed. Either way it has
-    // subscribed once it shows 1, so the next write can reach it only as a storage event.
+    // Once the second tab shows 1, it has subscribed, so the next write can reach it only as a storage event.
     await expect(second.getByRole('status')).toHaveText('1')
 
     await first.getByRole('button', incrementButton).click()

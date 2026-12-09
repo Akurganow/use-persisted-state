@@ -182,7 +182,6 @@ jobs:
         if: steps.browser-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps ${{ matrix.browser }}
 
-      # `chromium*` also selects the chromium-extension project.
       - name: Run the end-to-end tests
         run: npm run test:e2e -- --project='${{ matrix.browser }}*'
 
