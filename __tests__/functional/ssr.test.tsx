@@ -8,9 +8,9 @@ import { renderToString } from 'react-dom/server'
 import type * as Package from '../../src'
 import type * as LocalStorage from '../../src/storages/local-storage'
 
-// The package root may load only after the storage globals are gone, so each test loads it and hands the hooks over
-// through these variables. React's rules forbid passing a hook as a prop. Biome 2.6's `noComponentHookFactories`
-// flags a hook defined inside the test. So `Counter` and `AsyncCounter` take the definition instead.
+// Each test loads the package and hands the hooks over through these variables. React's rules forbid passing a hook
+// as a prop. Biome 2.6's `noComponentHookFactories` flags a hook defined inside the test. So `Counter` and
+// `AsyncCounter` take the definition instead.
 let usePersistedState: typeof Package.usePersistedState
 let useAsyncPersistedState: typeof Package.useAsyncPersistedState
 
@@ -22,19 +22,10 @@ const AsyncCounter = ({ definition }: { definition: Package.AsyncPersistedStateD
   <span>{useAsyncPersistedState(definition, 'count', 7)[0]}</span>
 )
 
-async function loadPackageWithoutStorage(): Promise<typeof Package> {
-  // Node 26 defines a `sessionStorage` global of its own, and `localStorage` when started with
-  // `--localstorage-file`; this helper removes both to check a runtime that has none.
-  delete (globalThis as { localStorage?: unknown }).localStorage
-  delete (globalThis as { sessionStorage?: unknown }).sessionStorage
-
-  return vi.importActual<typeof Package>('../../src')
-}
-
 describe('a hook rendered on the server', () => {
   test('renders the initial value without a DOM and without logging an error', async () => {
     const consoleError = vi.spyOn(console, 'error')
-    const pkg = await loadPackageWithoutStorage()
+    const pkg = await vi.importActual<typeof Package>('../../src')
     usePersistedState = pkg.usePersistedState
     const { default: storage } = await vi.importActual<typeof LocalStorage>('../../src/storages/local-storage')
     const definition = pkg.definePersistedState('ssr', storage)
@@ -72,7 +63,7 @@ describe('a hook rendered on the server', () => {
     }
 
     const consoleError = vi.spyOn(console, 'error')
-    const pkg = await loadPackageWithoutStorage()
+    const pkg = await vi.importActual<typeof Package>('../../src')
     useAsyncPersistedState = pkg.useAsyncPersistedState
     const definition = pkg.definePersistedState('ssr-async', storage)
 

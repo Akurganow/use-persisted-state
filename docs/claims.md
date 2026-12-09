@@ -14,7 +14,8 @@ defect. A change to an owner that changes a claim updates this list in the same 
 - **Browsers and extension environments** that provide the storage the chosen adapter wraps — see
   [storage adapters](../README.md#storage-adapters). Like React 19, the package names no minimum
   browser versions: it expects a modern browser and uses current built-ins such as `Object.hasOwn`
-  without polyfills. CI runs no browser: the suite uses jsdom and mocked storage.
+  without polyfills. CI runs the unit and integration suites in jsdom, the functional suite in Node, and
+  the end-to-end suite in Chromium, Firefox and WebKit.
 - **Server-side rendering** needs precautions — see
   [server-side rendering](../README.md#server-side-rendering). The library targets browsers.
 

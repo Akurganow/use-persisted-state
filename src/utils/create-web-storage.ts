@@ -6,12 +6,12 @@ function toKeyList(keys: string | string[]): string[] {
   return Array.isArray(keys) ? keys : [keys]
 }
 
-/** Adapts a Web Storage area. With `undefined`, as on a server, it reads back nothing and discards every write. */
+/** Adapts a Web Storage area. With `undefined` it is inert: it reads back nothing and discards every write. */
 export default (storage: globalThis.Storage | undefined): Storage => {
   // Per instance: the localStorage and sessionStorage adapters must not share listeners.
   const notifier = createChangeNotifier()
 
-  // Only a missing global is inert; anything else a caller passes has to fail on first use.
+  // Only `undefined` is inert; anything else a caller passes has to fail on first use.
   if (storage === undefined) {
     return {
       get: () => ({}),

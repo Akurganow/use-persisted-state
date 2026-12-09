@@ -49,7 +49,10 @@ function defineGlobal(name, value) {
   Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
 }
 
-// Import-time browser stubs keep this check focused on package resolution and module identity.
+// Import-time browser stubs keep this check focused on package resolution and module identity. The web storage
+// adapters use a storage area only where `window` exists. The cross-style check below writes through one, so
+// `window` stands in for the browser's global object.
+defineGlobal('window', globalThis)
 defineGlobal('addEventListener', () => {})
 defineGlobal('removeEventListener', () => {})
 defineGlobal('localStorage', createMemoryWebStorage())

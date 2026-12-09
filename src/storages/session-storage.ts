@@ -1,4 +1,4 @@
 import createStorage from '../utils/create-web-storage'
+import getWindowStorage from '../utils/get-window-storage'
 
-// The typeof guard keeps this import from throwing on server runtimes, where the global is not defined.
-export default createStorage(typeof sessionStorage !== 'undefined' ? sessionStorage : undefined)
+export default createStorage(getWindowStorage('sessionStorage'))

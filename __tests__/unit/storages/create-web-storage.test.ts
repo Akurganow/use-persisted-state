@@ -387,9 +387,9 @@ describe('create-web-storage', function () {
     })
   })
 
-  // Without a storage global the adapter is inert, but it still has to satisfy
+  // Given `undefined`, the adapter is inert, but it still has to satisfy
   // the Storage contract: a caller subscribing on the server must not crash.
-  describe('without a storage global', function () {
+  describe('given undefined', function () {
     const inertStorage = createWebStorage(undefined)
 
     test('should add and remove listener', function () {
@@ -413,7 +413,7 @@ describe('create-web-storage', function () {
     })
   })
 
-  // A missing global is the only inert case. Anything else broken has to fail on
+  // `undefined` is the only inert input. Anything else broken has to fail on
   // first use, as it did before, rather than quietly drop the caller's data.
   test('should fail loudly when handed a broken storage', function () {
     const brokenStorage = createWebStorage(null as unknown as globalThis.Storage)
