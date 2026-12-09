@@ -106,6 +106,13 @@ Both work like `useState`: they return the current state and a setter that accep
 - The synchronous setter returns `void`. The asynchronous setter returns a `Promise<void>`.
 - Values follow `JSON.stringify`: unsupported members may be omitted or transformed, while values that make serialization throw are not persisted. See [Values JSON cannot carry](#values-json-cannot-carry).
 - Setters update React state optimistically before persistence. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged. With a bundled web storage adapter, a synchronous setter also throws what a change listener throws, after every listener has run. Several listener errors arrive as an `AggregateError`. With such an adapter, a setter called inside a change listener of the same storage throws none of the listener errors. The call that started the delivery throws them, such as the outer setter or another document's `storage` event. The [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md#listener-signature) describes the order in which writes made inside a listener reach listeners, and the limit of 100 on them.
+- A failed write rolls its update back:
+  - When a synchronous setter's write fails, the hook shows the value it held before the set, and the setter throws.
+  - When an asynchronous setter's write fails, the hook reads the entry again behind the definition's queued writes and shows what storage holds. Only then does the setter reject, so a failed write costs one read before the rejection.
+  - If that read fails, or finds an entry that does not parse, the hook shows the value it held before the set. A load still in flight then applies. With an earlier set still in flight, that value is the earlier set's value, which storage may never have held. The hook then shows it until the next set, load or storage report.
+  - A failed read makes the setter reject with an `AggregateError` that holds the write error first and the read error second. An entry that does not parse makes the setter reject with the write error alone.
+  - No rollback happens when a newer value has reached the hook since the set. The report of a write that landed before a change listener threw is such a value.
+  - An updater given after a failed set starts from the value the hook then shows.
 - A setter acts for the key it was returned for: it writes that key, and while the hook shows another key, the set does not show its value.
 - A set made during a render React discards, such as one a suspended transition holds back, writes storage but may not show ([#992](https://github.com/Akurganow/use-persisted-state/issues/992)).
 
@@ -122,7 +129,7 @@ Both work like `useState`: they return the current state and a setter that accep
 
 - **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node.
 - The hook resolves an `initialValue` function when it starts on a key and when a removal resets the key. Its load and its updaters reuse the value resolved at the start.
-- The hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the definition's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it.
+- The hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the definition's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it. A value set before the load comes back from it as a copy decoded from storage, not as the object passed to the setter. If that value's write failed, the hook shows what storage holds.
 - When `key` changes, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.
 - A hook given a definition of another storage or another name behaves as on a key change. It shows `initialValue` until the new entry's value has loaded.
 - An updater given to a setter kept for a key the hook does not show waits until the definition's earlier writes have landed. It then starts from what storage holds, or from the `initialValue` given with that key.
@@ -233,6 +240,7 @@ function Counter() {
 - `clear()` becomes `clearPersistedState(definition)`.
 - Given an asynchronous storage, the hook of the named `createPersistedState` now throws a `TypeError` at its first read. It used to read the backend as synchronous and lose the entry's other keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)). Use `definePersistedState` and `useAsyncPersistedState` instead.
 - The `local-storage` and `session-storage` adapters are [inert](#storage-adapters) without a `window`, even where the runtime defines `localStorage` or `sessionStorage`, as Node 26 does for `sessionStorage` ([#999](https://github.com/Akurganow/use-persisted-state/issues/999)). Run tests that need them in a DOM environment such as jsdom.
+- A failed write no longer leaves its value on screen. A synchronous hook shows the value it held before the set. An asynchronous hook reads the entry again and shows what storage holds before its setter rejects. When that read fails too, the setter rejects with an `AggregateError`. In that case, with an earlier set still in flight, the hook shows that earlier set's value, which storage may never have held ([#1011](https://github.com/Akurganow/use-persisted-state/issues/1011), [#1014](https://github.com/Akurganow/use-persisted-state/issues/1014)). To keep the user's input after a failed write, catch the setter's error and keep that input in your own state.
 - The setter of `UsePersistedState` returns `void`. Code that awaits a setter types its hook with `UseAsyncPersistedState`, whose setter returns `Promise<void>`. `initialValue` is typed as a value or a function that returns it.
 
 ## Clear storage
@@ -424,6 +432,9 @@ returns, or an updater's argument, in place.
 A synchronous hook reads its value during the first render and subscribes after the commit, so it
 reads the entry again as it subscribes and catches up with any change made in between, such as a
 write from a sibling component's mount effect.
+That read also covers a value the hook's own setter set between the render and the subscription,
+such as from a mount effect. The hook then shows a copy decoded from storage, not the object passed
+to the setter. If that write failed, the hook shows the value it held before the set.
 
 ### An entry the library cannot read
 
@@ -434,9 +445,9 @@ never rebuilt, and every other hook's key stays exactly where it is:
 
 - an initial read reports the entry on `console.error` and the hook mounts on its initial value;
 - a storage change carrying such an entry is reported and ignored, leaving the hook where it is;
-- a setter keeps the value you set in memory, writes nothing, and then throws on a synchronous
-  backend or rejects on an asynchronous one, so the failure is yours to handle. Earlier versions
-  reported it on `console.error` instead; nothing is logged for a failed write now.
+- a setter writes nothing and rolls back to the value the hook held before the set. It then throws on
+  a synchronous backend or rejects on an asynchronous one, so the failure is yours to handle.
+  Nothing is logged for a failed write.
 
 `clearPersistedState` removes the entry and lets writing resume.
 

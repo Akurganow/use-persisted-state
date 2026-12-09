@@ -105,7 +105,7 @@ describe('a write while a key change is held back', () => {
     expect(readEntry()).toEqual({ alpha: 6, beta: 50 })
   })
 
-  test('keeps the value it set when the write throws', async () => {
+  test('shows the value it held before the set when the write throws', async () => {
     const { set, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
     let committedSetter: UsePersistedState<number>[1] = () => undefined
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
@@ -126,10 +126,9 @@ describe('a write while a key change is held back', () => {
       expect(() => committedSetter(6)).toThrow('quota exceeded')
     })
 
-    // Setters update React state optimistically before persistence. Reading the key again in place of
-    // that update would replace the optimistic value with what storage still holds.
+    // The failed write rolls back to what `alpha` held, not to what the held-back `beta` render would show.
     expect(readEntry()).toEqual({ alpha: 5, beta: 50 })
-    expect(screen.getByTestId('value').textContent).toBe('6')
+    expect(screen.getByTestId('value').textContent).toBe('5')
   })
 })
 
@@ -196,7 +195,7 @@ const UrgentRenderHolder = ({
  * transition update pending is the case that tells a key change committed as an ordinary update apart.
  */
 describe('a key change made while a transition update is still pending', () => {
-  test('keeps the setter, the subscription, the caller value and the optimistic value of the new key', async () => {
+  test('keeps the setter, the subscription and the caller value of the new key, and rolls back a failed write', async () => {
     const { fakeStorage, set, definition } = setupSync({ a: { n: 1 }, b: { n: 3 } })
     const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
@@ -260,7 +259,8 @@ describe('a key change made while a transition update is still pending', () => {
       expect(() => setterForB(thrownWrite)).toThrow('quota exceeded')
     })
 
-    expect(shownValue).toBe(thrownWrite)
+    // A rollback puts back the object the hook held, which is `written`, not a decoded copy.
+    expect(shownValue).toBe(written)
   })
 
   test('keeps a value a held-back transition set for the new key out of an urgent render', async () => {

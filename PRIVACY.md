@@ -43,8 +43,9 @@ rejected, or all of a short one, so a fragment of a stored entry can appear in t
 library logs nothing for a failed write.
 
 A failed write reaches the application instead. A setter called on an entry that will not parse
-throws or rejects with the parser's error, which can quote the entry in the same way. The
-application decides where that error goes.
+throws or rejects with the parser's error, which can quote the entry in the same way. When the read
+that rolls back an asynchronous write fails too, the setter rejects with an `AggregateError` that
+also carries the backend's read error. The application decides where that error goes.
 
 ## What it sends
 

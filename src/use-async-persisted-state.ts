@@ -6,7 +6,7 @@ import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@t
 import { requireAsyncDefinition } from './utils/definition'
 import type { VisitRun } from './utils/async-definition'
 import useStorageHandler from './utils/use-storage-handler'
-import useKeyRecordState from './utils/use-key-record-state'
+import useKeyRecordState, { holdsValueTakenSince, markOf } from './utils/use-key-record-state'
 import { hasOwnPersistedKey, type ParseEntry } from './utils/parse-persisted-entry'
 import { isSameStoredSource, readPersistedValue, storedSource, type ValueSource } from './utils/get-persisted-value'
 
@@ -63,7 +63,8 @@ export default function useAsyncPersistedState<T>(
 
   // A report can arrive after newer writes have landed, so it applies only while storage still holds it.
   // shortcut: report checks assume the backend answers reads in call order; number the checks if one does not.
-  // shortcut: a set with a value drops a report under check, even if its write fails; the next change or load corrects it.
+  // A set with a value drops a report under check. If its write fails, the rollback read shows what storage holds.
+  // If that read fails too, the hook shows the value it held before the set.
   const applyReportedValue = useCallback(
     (reportedValue: T, source: ValueSource): void => {
       const { run, writeCount } = visitRecord
@@ -103,7 +104,7 @@ export default function useAsyncPersistedState<T>(
 
   useEffect(() => {
     const run: VisitRun = { isActive: true }
-    const { takenCount } = visitRecord
+    const mark = markOf(visitRecord)
 
     visitRecord.run = run
 
@@ -111,9 +112,9 @@ export default function useAsyncPersistedState<T>(
       try {
         const entry = await visitRecord.readEntry()
 
-        // A value taken after the load began is newer than what it read.
-        // shortcut: that value wins even if its write fails; the next change or load corrects it.
-        if (!run.isActive || visitRecord.takenCount !== takenCount) return
+        // A value taken after the load began is newer than what it read. One whose write failed and was undone
+        // is not: it left no value, so the load still applies.
+        if (!run.isActive || holdsValueTakenSince(visitRecord, mark)) return
 
         const persisted = readPersistedValue<T>(
           visitRecord.key,

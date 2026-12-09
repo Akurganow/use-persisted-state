@@ -139,6 +139,13 @@ listener registered.
   outside the library are not coordinated. An entry the library cannot read — a string that will not
   parse, or one that parses to something other than a JSON object — is left untouched: `set` is not
   called at all, and the setter throws on a synchronous backend or rejects on an asynchronous one.
+- **A failed write costs one more read.** When an asynchronous write fails after the hook took the
+  set's value, the library calls `get` once more, behind the definition's queued writes, to show
+  what storage holds. That covers a rejected `get` or `set`, an entry that does not parse, and a
+  value that will not serialize. The setter rejects after that read. If that `get` rejects too, the
+  setter rejects with an `AggregateError` holding the write error first and the `get` error second.
+  A queued updater that fails before it has a value, and a stale setter of a key the hook no longer
+  shows, cost no extra read.
 - **The refusal reaches only as far as `get` reports.** An adapter that narrows a value to absent
   hides it from that check, and the next write replaces it. This is what the bundled extension
   adapters do with the non-string values their backend allows, so a foreign object under a

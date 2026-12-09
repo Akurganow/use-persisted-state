@@ -3,6 +3,7 @@ import storage from '../../../src/storages/local-storage'
 import React, { Profiler, useEffect, useLayoutEffect, useState } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
+import { LayoutSetter } from '../../helpers/layout-setter'
 import { catchThrown } from '../../helpers/outcomes'
 import { createFakeSyncStorage, setupSync } from './fixtures'
 
@@ -421,5 +422,82 @@ describe('a lazy initial value of a key the hook has left', () => {
     })
 
     expect(readEntry()).toEqual({ a: 2 })
+  })
+})
+
+type Item = { n: number }
+
+const LayoutSetterParent = ({
+  definition,
+  itemKey,
+  value,
+  onRender,
+  onError,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  value: Item
+  onRender: (shown: Item) => void
+  onError: (error: unknown) => void
+}) => {
+  const [shown, setValue] = usePersistedState<Item>(definition, itemKey, { n: 0 })
+
+  onRender(shown)
+
+  return <LayoutSetter itemKey={itemKey} atKey="b" setValue={setValue} value={value} onError={onError} />
+}
+
+describe('a value set in a layout effect of the commit that changes the key', () => {
+  const seed = { a: { n: 1 }, b: { n: 2 } }
+
+  function mountOnAThenChangeToB(
+    definition: PersistedStateDefinition,
+    value: Item,
+  ): { shown: () => Item | undefined; errors: unknown[] } {
+    let shown: Item | undefined
+    const errors: unknown[] = []
+    const parent = (itemKey: string) => (
+      <LayoutSetterParent
+        definition={definition}
+        itemKey={itemKey}
+        value={value}
+        onRender={rendered => {
+          shown = rendered
+        }}
+        onError={error => errors.push(error)}
+      />
+    )
+    const { rerender } = render(parent('a'))
+
+    rerender(parent('b'))
+
+    return { shown: () => shown, errors }
+  }
+
+  test('comes back as a copy decoded from storage, not as the object passed', () => {
+    const { readEntry, definition } = setupSync(seed)
+    const passed = { n: 102 }
+    const { shown, errors } = mountOnAThenChangeToB(definition, passed)
+
+    // The read made as the hook subscribes covers the set made before the subscription, and decodes the stored item.
+    expect(shown()).toEqual({ n: 102 })
+    expect(shown()).not.toBe(passed)
+    expect(errors).toEqual([])
+    expect(readEntry()).toEqual({ a: { n: 1 }, b: { n: 102 } })
+  })
+
+  test('shows what the key held before the set when the write throws', () => {
+    const { set, readEntry, definition } = setupSync(seed)
+    const failure = new Error('quota exceeded')
+
+    set.mockImplementationOnce(() => {
+      throw failure
+    })
+
+    const { shown, errors } = mountOnAThenChangeToB(definition, { n: 102 })
+
+    expect(errors).toEqual([failure])
+    expect(shown()).toEqual({ n: 2 })
+    expect(readEntry()).toEqual(seed)
   })
 })

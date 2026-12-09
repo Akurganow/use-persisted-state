@@ -4,7 +4,7 @@ import isPromise from '@plq/is/is-promise'
 import type { Storage } from '../@types/storage'
 
 import { toEntryKey, type VisitScope } from './definition'
-import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
+import type { KeyRecord, Rollback, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
@@ -12,6 +12,7 @@ import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
 interface SyncPersistence {
   persist: <T>(target: KeyRecord<T>, value: T) => void
   persistUncommitted: <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>) => void
+  afterFailedWrite: <T>(target: KeyRecord<T>, writeError: unknown, rollback: Rollback<T>) => never
 }
 
 /** What the hooks and `clear` need of a synchronous storage; built once, so its identity stays fixed. */
@@ -77,6 +78,7 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
       latestValue: persisted.value,
       valueSource: { current: persisted.source },
       takenCount: 0,
+      valueTakenAt: 0,
     }
   }
 
@@ -89,6 +91,13 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     persist(record, resolveStoredUpdate<T>(record.key, record.initialValue, newState, readEntry()))
   }
 
+  // No read: the record holds what storage held at the hook's last read or storage report.
+  const afterFailedWrite = <T>(_target: KeyRecord<T>, writeError: unknown, rollback: Rollback<T>): never => {
+    rollback.undo()
+
+    throw writeError
+  }
+
   return {
     kind: 'sync',
     entryKey,
@@ -97,7 +106,7 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     readEntry,
     parseEntry,
     createKeyRecord,
-    persistence: { persist, persistUncommitted },
+    persistence: { persist, persistUncommitted, afterFailedWrite },
     clear,
   }
 }
