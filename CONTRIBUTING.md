@@ -22,6 +22,16 @@ cd use-persisted-state
 npm ci
 ```
 
+The end-to-end tests need the browsers Playwright drives.
+
+Install them, and again after an upgrade of `@playwright/test`:
+
+```sh
+npx playwright install chromium firefox webkit
+```
+
+On Linux, add `--with-deps` to install their system libraries too.
+
 ## Project layout
 
 | Path | Purpose |
@@ -36,7 +46,7 @@ npm ci
 | `src/storages/` | Bundled storage adapters |
 | `src/utils/` | Internal helpers |
 | `src/@types/` | Public type definitions |
-| `__tests__/` | Vitest test suite |
+| `__tests__/` | Test suite: Vitest in `unit/`, `integration/` and `functional/`, Playwright in `e2e/` |
 | `demo/` | Vite example app (not published) |
 | `docs/` | Documentation, including the [storage API](docs/storage-api.md), [packaging](docs/packaging.md) and the [published claims](docs/claims.md) |
 | `.agents/rules/` | Agent rules — see [agent configuration](.agents/rules/agent-configuration.md) |
@@ -56,6 +66,7 @@ untouched.
 | --- | --- |
 | Run tests | `npm test` |
 | Run one kind of test | `npm run test:unit`, `npm run test:integration` or `npm run test:functional` |
+| Run the end-to-end tests | `npm run test:e2e` (needs the browsers from Setup) |
 | Run tests in watch mode | `npm run test:watch` |
 | Type-check the tests | `npm run typecheck` |
 | Lint (Biome) | `npm run lint` |
@@ -68,10 +79,11 @@ untouched.
 
 ## Testing
 
-Tests live in `__tests__/` and run on Vitest with React Testing Library, split by kind into
-`unit/`, `integration/` and `functional/`; [the testing rule](.agents/rules/testing.md#where-a-test-goes)
-says where a new test goes. In the unit and integration kinds, web storage is jsdom's own, and extension storage
-is the fake in `__tests__/helpers/webextension-storage-fake.ts`.
+Tests live in `__tests__/`. Vitest with React Testing Library runs the kinds in
+`unit/`, `integration/` and `functional/`. The Playwright tests in `e2e/` run the built package in real browsers.
+[The testing rule](.agents/rules/testing.md#where-a-test-goes) says where a new test goes.
+In the unit and integration kinds, web storage is jsdom's own, and extension storage is the fake in
+`__tests__/helpers/webextension-storage-fake.ts`.
 
 Guidelines:
 

@@ -125,6 +125,66 @@ jobs:
       - name: Verify package exports
         run: npm run check:package
 
+  # Playwright runs the built package in real browsers: what jsdom cannot show, such as storage events between
+  # tabs. One matrix entry per browser keeps each download small and each failure attributable.
+  e2e:
+    needs: [lint]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chromium
+            # Both Chromium projects use the full browser, so the headless shell is skipped.
+            install-flags: --no-shell
+          - browser: firefox
+          - browser: webkit
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: 'npm'
+          cache-dependency-path: 'package-lock.json'
+          check-latest: true
+          node-version-file: '.node-version'
+
+      - name: Cache dependencies
+        id: npm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
+          restore-keys: ${{ runner.os }}-npm-
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # Browser binaries are cached by Playwright version, as decided in #1036, although
+      # https://playwright.dev/docs/ci advises against it. System libraries cannot be cached, so both paths install them.
+      - name: Restore the ${{ matrix.browser }} browser cache
+        id: browser-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}-${{ matrix.browser }}
+
+      - name: Install ${{ matrix.browser }} and its system dependencies
+        if: steps.browser-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps ${{ matrix.install-flags }} ${{ matrix.browser }}
+
+      - name: Install the system dependencies of cached ${{ matrix.browser }}
+        if: steps.browser-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps ${{ matrix.browser }}
+
+      - name: Run the end-to-end tests
+        run: npm run test:e2e -- --project='${{ matrix.browser }}*'
+
   build:
     needs: [test]
     strategy:

@@ -60,3 +60,7 @@ tmp/
 
 # Artefacts left by browser automation used during development
 .playwright-mcp/
+
+# Output of the Playwright run
+test-results/
+playwright-report/
