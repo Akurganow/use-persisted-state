@@ -17,9 +17,8 @@ describe('a backend that fails the read', () => {
     const failure = new Error('storage unavailable')
     const failingStorage: AsyncStorage = {
       get: vi.fn(() => Promise.reject(failure)),
-      // Not `async`: `@plq/is` recognises no Vitest mock of an async function (#1044).
-      set: vi.fn(() => Promise.resolve(undefined)),
-      remove: vi.fn(() => Promise.resolve(undefined)),
+      set: vi.fn(async () => undefined),
+      remove: vi.fn(async () => undefined),
       onChanged: {
         addListener: () => undefined,
         removeListener: () => undefined,

@@ -1,5 +1,4 @@
 import isAsyncFunction from '@plq/is/is-async-function'
-import isFunction from '@plq/is/is-function'
 import isPromise from '@plq/is/is-promise'
 import type { AsyncStorage } from '../@types/storage'
 
@@ -8,9 +7,6 @@ type StorageCandidate = {
   set?: unknown
   remove?: unknown
 }
-
-// `@plq/is` classifies async functions as their own type, so `isFunction` alone rejects them.
-const isCallableMember = (member: unknown): boolean => isFunction(member) || isAsyncFunction(member)
 
 /**
  * Narrows a storage to {@link AsyncStorage}. Detection never calls `set` or `remove`. When all three members are
@@ -25,7 +21,7 @@ export default function isAsyncStorage(storage: unknown): storage is AsyncStorag
 
   const { get, set, remove } = candidate
 
-  if (!isCallableMember(set) || !isCallableMember(remove)) {
+  if (typeof set !== 'function' || typeof remove !== 'function') {
     return false
   }
 
@@ -34,7 +30,7 @@ export default function isAsyncStorage(storage: unknown): storage is AsyncStorag
     return true
   }
 
-  if (!isFunction(get)) {
+  if (typeof get !== 'function') {
     return false
   }
 
