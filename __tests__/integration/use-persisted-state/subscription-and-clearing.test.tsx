@@ -130,15 +130,12 @@ describe('a clear in another tab', () => {
   const definition = definePersistedState('cross_tab', storage)
 
   // The HTML Standard broadcasts `clear()` with a null key, oldValue and newValue.
-  // jsdom rejects the mock storage as a constructor argument, so the area is attached afterwards.
   function dispatchClearFromAnotherTab(): void {
     localStorage.clear()
 
-    const event = new StorageEvent('storage', { key: null, oldValue: null, newValue: null })
-
-    Object.defineProperty(event, 'storageArea', { value: localStorage })
-
-    globalThis.dispatchEvent(event)
+    globalThis.dispatchEvent(
+      new StorageEvent('storage', { key: null, oldValue: null, newValue: null, storageArea: localStorage }),
+    )
   }
 
   test('resets the hook to its initial value', () => {

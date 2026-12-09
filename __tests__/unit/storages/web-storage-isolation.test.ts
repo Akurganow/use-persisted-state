@@ -73,6 +73,37 @@ describe('web storage adapter isolation', () => {
       expect(sessionListener).toHaveBeenCalledWith({ cross_tab_probe: { oldValue: null, newValue: null } })
     })
 
+    test('an event still reaches a listener after another listener of the same adapter leaves', () => {
+      const leaving = vi.fn()
+      const staying = vi.fn()
+
+      localStorageAdapter.onChanged.addListener(leaving)
+      localStorageAdapter.onChanged.addListener(staying)
+      localStorageAdapter.onChanged.removeListener(leaving)
+
+      dispatchStorageEvent('cross_tab_probe', localStorage)
+
+      localStorageAdapter.onChanged.removeListener(staying)
+
+      expect(staying).toHaveBeenCalledTimes(1)
+    })
+
+    // The adapters share one DOM subscription, so only the last adapter to lose its listeners may release it.
+    test('an event still reaches an adapter after the last listener of another adapter leaves', () => {
+      const localListener = vi.fn()
+      const sessionListener = vi.fn()
+
+      localStorageAdapter.onChanged.addListener(localListener)
+      sessionStorageAdapter.onChanged.addListener(sessionListener)
+      localStorageAdapter.onChanged.removeListener(localListener)
+
+      dispatchStorageEvent('cross_tab_probe', sessionStorage)
+
+      sessionStorageAdapter.onChanged.removeListener(sessionListener)
+
+      expect(sessionListener).toHaveBeenCalledTimes(1)
+    })
+
     // Consumers synthesize this event to test cross-tab sync under jsdom, and to
     // notify the writing tab in production. Dropping it would break them silently.
     test('an event that names no area still reaches the adapter', () => {
