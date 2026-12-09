@@ -1,8 +1,9 @@
 // Check the maintained public and compatibility path matrix against the packed package.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInThisContext } from 'node:vm'
 
@@ -197,14 +198,11 @@ for (const { name } of adapters) {
 // exercise that convention, so each wrapper the `import` condition resolves to
 // is compiled by TypeScript and must still expose exactly what `require` does.
 function loadWrapperUnderEsModuleConvention(specifier) {
-  const ts = requireCjs(process.env.SMOKE_TYPESCRIPT)
   const wrapperPath = fileURLToPath(import.meta.resolve(specifier))
-  const { outputText } = ts.transpileModule(readFileSync(wrapperPath, 'utf8'), {
-    // No fileName: TypeScript keeps ESM syntax for a `.mjs` name whatever the module setting.
-    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-  })
+  const outputText = compileToCommonJs(wrapperPath)
   const module = { exports: {} }
 
+  // The emitted code keeps the wrapper's relative specifiers, which resolve beside the original wrapper.
   runInThisContext(`(function (exports, require, module) {${outputText}\n})`, { filename: wrapperPath })(
     module.exports,
     createRequire(wrapperPath),
@@ -212,6 +210,37 @@ function loadWrapperUnderEsModuleConvention(specifier) {
   )
 
   return module.exports
+}
+
+// TypeScript 7 ships no `transpileModule`, so this runs `tsc` on a copy of the wrapper
+// and returns the CommonJS it emits.
+function compileToCommonJs(wrapperPath) {
+  // Inside the consumer directory, so the cleanup in smoke.mjs removes it.
+  const compileDir = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), 'wrapper-'))
+  // The copy keeps the wrapper's base name, so a tsc error shows which wrapper failed. `.js`, not `.mjs`:
+  // TypeScript keeps ESM syntax for a `.mjs` name whatever the module setting.
+  const fileName = `${basename(wrapperPath, '.mjs')}.js`
+  const input = join(compileDir, fileName)
+  const outDir = join(compileDir, 'out')
+  // The copy sits alone, so tsc compiles the wrapper and none of the files it imports.
+  copyFileSync(wrapperPath, input)
+  // `--ignoreConfig` avoids TS5112: tsc refuses named files when a tsconfig.json
+  // sits in the working directory or above it.
+  const tscArgs = [
+    '--module',
+    'commonjs',
+    '--esModuleInterop',
+    '--allowJs',
+    '--ignoreConfig',
+    '--outDir',
+    outDir,
+    input,
+  ]
+
+  // `node` runs the script because Windows cannot execute a shebang file directly.
+  execFileSync(process.execPath, [process.env.SMOKE_TSC, ...tscArgs], { stdio: 'inherit' })
+
+  return readFileSync(join(outDir, fileName), 'utf8')
 }
 
 for (const specifier of [packageName, ...adapters.map(({ name }) => `${packageName}/storages/${name}`)]) {
