@@ -66,9 +66,8 @@ describe('a definition given to the hook of the other kind', () => {
     expect(() => renderHook(() => usePersistedState(asyncDefinition as never, 'count', 0))).toThrow(
       expect.objectContaining({
         name: 'TypeError',
-        message: expect.stringContaining(
-          'usePersistedState got a definition of an asynchronous storage. Use useAsyncPersistedState with it.',
-        ),
+        message:
+          'use-persisted-state: usePersistedState got a definition of an asynchronous storage. Use useAsyncPersistedState with it.',
       }),
     )
   })
@@ -77,9 +76,8 @@ describe('a definition given to the hook of the other kind', () => {
     expect(() => renderHook(() => useAsyncPersistedState(syncDefinition as never, 'count', 0))).toThrow(
       expect.objectContaining({
         name: 'TypeError',
-        message: expect.stringContaining(
-          'useAsyncPersistedState got a definition of a synchronous storage. Use usePersistedState with it.',
-        ),
+        message:
+          'use-persisted-state: useAsyncPersistedState got a definition of a synchronous storage. Use usePersistedState with it. If the storage is asynchronous, declare its get async, so definePersistedState detects it.',
       }),
     )
   })
@@ -88,17 +86,15 @@ describe('a definition given to the hook of the other kind', () => {
     expect(() => renderHook(() => usePersistedState(undefined as never, 'count', 0))).toThrow(
       expect.objectContaining({
         name: 'TypeError',
-        message: expect.stringContaining(
-          'usePersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
-        ),
+        message:
+          'use-persisted-state: usePersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
       }),
     )
     expect(() => renderHook(() => useAsyncPersistedState({} as never, 'count', 0))).toThrow(
       expect.objectContaining({
         name: 'TypeError',
-        message: expect.stringContaining(
-          'useAsyncPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
-        ),
+        message:
+          'use-persisted-state: useAsyncPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
       }),
     )
   })
@@ -114,10 +110,18 @@ describe('clearPersistedState', () => {
 
   test('throws a TypeError naming definePersistedState for a value that is not a definition', () => {
     expect(() => clearPersistedState(undefined as never)).toThrow(
-      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('definePersistedState') }),
+      expect.objectContaining({
+        name: 'TypeError',
+        message:
+          'use-persisted-state: clearPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
+      }),
     )
     expect(() => clearPersistedState((() => undefined) as never)).toThrow(
-      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('definePersistedState') }),
+      expect.objectContaining({
+        name: 'TypeError',
+        message:
+          'use-persisted-state: clearPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
+      }),
     )
   })
 

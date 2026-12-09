@@ -24,7 +24,7 @@ const AsyncCounter = ({ definition }: { definition: Package.AsyncPersistedStateD
 
 async function loadPackageWithoutStorage(): Promise<typeof Package> {
   // Node 26 defines a `sessionStorage` global of its own, and `localStorage` when started with
-  // `--localstorage-file`; the test removes both to check a runtime that has none.
+  // `--localstorage-file`; this helper removes both to check a runtime that has none.
   delete (globalThis as { localStorage?: unknown }).localStorage
   delete (globalThis as { sessionStorage?: unknown }).sessionStorage
 
@@ -38,9 +38,12 @@ describe('a hook rendered on the server', () => {
     usePersistedState = pkg.usePersistedState
     const { default: storage } = await vi.importActual<typeof LocalStorage>('../../src/storages/local-storage')
     const definition = pkg.definePersistedState('ssr', storage)
+    const addListener = vi.spyOn(storage.onChanged, 'addListener')
 
     expect(typeof globalThis.window).toBe('undefined')
     expect(renderToString(<Counter definition={definition} />)).toBe('<span>7</span>')
+    // A server render runs no effect, so a subscription made in render would leave a listener per request.
+    expect(addListener).not.toHaveBeenCalled()
     expect(consoleError).not.toHaveBeenCalled()
   })
 
