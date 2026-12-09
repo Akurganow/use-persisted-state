@@ -1,4 +1,4 @@
-import { isObject } from '@plq/is'
+import isObject from '@plq/is/is-object'
 
 /**
  * A parsed shared entry. Copy one only by spread or a computed key: `Object.assign`

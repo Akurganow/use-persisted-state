@@ -1,5 +1,5 @@
 import type React from 'react'
-import { isFunction } from '@plq/is'
+import isFunction from '@plq/is/is-function'
 
 import type { AsyncStorage } from '../@types/storage'
 

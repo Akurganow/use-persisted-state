@@ -1,4 +1,6 @@
-import { isAsyncFunction, isFunction, isPromise } from '@plq/is'
+import isAsyncFunction from '@plq/is/is-async-function'
+import isFunction from '@plq/is/is-function'
+import isPromise from '@plq/is/is-promise'
 import type { AsyncStorage } from '../@types/storage'
 
 type StorageCandidate = {
