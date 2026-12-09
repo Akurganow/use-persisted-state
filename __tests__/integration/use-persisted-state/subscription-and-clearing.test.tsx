@@ -4,11 +4,6 @@ import React, { useLayoutEffect } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
 
-// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
-beforeEach(() => {
-  localStorage.clear()
-})
-
 const LateReportHolder = ({ definition, itemKey }: { definition: PersistedStateDefinition; itemKey: string }) => {
   const [count] = usePersistedState(definition, itemKey, 0)
 
@@ -66,7 +61,7 @@ describe("a report from the previous key's subscription after the key changed", 
     rerender(<Tree definition={definition} entryKey={entryKey} itemKey="b" />)
 
     // The report is about `a`, a key this hook has left; `b` keeps what it holds.
-    expect(screen.getByTestId('value').textContent).toContain(shownForB)
+    expect(screen.getByTestId('value').textContent).toBe(shownForB)
   })
 })
 

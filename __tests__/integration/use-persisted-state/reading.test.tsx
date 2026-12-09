@@ -3,11 +3,6 @@ import storage from '../../../src/storages/local-storage'
 import { renderHook, act } from '@testing-library/react'
 import { setupSync } from './fixtures'
 
-// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
-beforeEach(() => {
-  localStorage.clear()
-})
-
 describe('reference initial values', () => {
   const definition = definePersistedState('loop', storage)
 

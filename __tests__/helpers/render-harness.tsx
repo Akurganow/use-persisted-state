@@ -7,8 +7,19 @@ export const STRICT_MODES = [
   ['under StrictMode', true],
 ] as const
 
-/** Runs queued promise callbacks and their renders inside `act`; a hook's read starts behind the write queue. */
-export const flushPendingWork = (): Promise<void> => act(async () => {})
+/**
+ * Runs queued promise callbacks and their renders inside `act`, then waits one macrotask more. That covers at
+ * least one backend round trip; round trips that each wait for the one before can need a flush each.
+ * `docs/storage-api.md` says only that `AsyncStorage` methods "return `Promise`s", so nothing promises that they
+ * settle within microtasks.
+ *
+ * Flush before asserting that something did not change, or after a known round trip. When the number of round
+ * trips is unknown, `waitFor` the exact value instead.
+ */
+export const flushPendingWork = async (): Promise<void> => {
+  await act(async () => {})
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)))
+}
 
 /**
  * A promise and whether it has settled. `Suspender` takes the gate as a prop and reads the flag during

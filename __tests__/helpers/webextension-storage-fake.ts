@@ -13,8 +13,12 @@ function pick(keys: Keys, store: Map<string, unknown>): Items {
   return { ...keys, ...pick(Object.keys(keys), store) }
 }
 
+const stores: Map<string, unknown>[] = []
+
 function createArea() {
   const store = new Map<string, unknown>()
+
+  stores.push(store)
 
   return {
     get: vi.fn((keys?: Keys) => Promise.resolve(pick(keys, store))),
@@ -61,3 +65,10 @@ const extension = {
 }
 
 Object.assign(globalThis, { chrome: extension, browser: extension })
+
+/**
+ * Empties every area through its backing map, so the reset adds no call to the `vi.fn` members that tests assert on.
+ */
+export function resetExtensionStorage(): void {
+  for (const store of stores) store.clear()
+}

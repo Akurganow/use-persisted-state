@@ -4,11 +4,6 @@ import { useEffect } from 'react'
 import { renderHook, act } from '@testing-library/react'
 import { STRICT_MODES } from '../../helpers/render-harness'
 
-// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
-beforeEach(() => {
-  localStorage.clear()
-})
-
 describe('storage round-trips', () => {
   const entryKey = 'persisted_state_hook:echo'
   const definition = definePersistedState('echo', storage)

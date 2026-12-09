@@ -46,10 +46,6 @@ const ClearButton = ({ testId }: { testId: string }) => (
 )
 
 describe('Integration Tests', () => {
-  beforeEach(() => {
-    localStorage.clear()
-  })
-
   test('should create async hook if provided async storage', async function () {
     const { result } = renderHook(() => useDeprecatedAsyncState('foo', 'bar'))
     const [, setValue] = result.current
@@ -76,11 +72,11 @@ describe('Integration Tests', () => {
     const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
 
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue + 1))
+    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue + 1))
   })
 
   test('Component should render with persisted state', () => {
@@ -94,7 +90,7 @@ describe('Integration Tests', () => {
 
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue + 1))
+    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue + 1))
   })
 
   test('Should clear persisted state', () => {
@@ -107,15 +103,15 @@ describe('Integration Tests', () => {
     const clearButton = render(<ClearButton testId={clearButtonId} />)
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
 
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue + 1))
+    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue + 1))
 
     act(() => fireEvent.click(clearButton.getByTestId(clearButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
   })
 
   test('Should change state when set initial value', () => {
@@ -130,15 +126,15 @@ describe('Integration Tests', () => {
     )
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
 
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue + 1))
+    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue + 1))
 
     act(() => fireEvent.click(testInitialButton.getByTestId(testInitialButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toContain(String(initialValue))
+    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
   })
 })
 

@@ -6,11 +6,6 @@ import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@
 import { catchThrown } from '../../helpers/outcomes'
 import { createFakeSyncStorage, setupSync } from './fixtures'
 
-// Cases on the shipped localStorage adapter share one store, so each starts from an empty one.
-beforeEach(() => {
-  localStorage.clear()
-})
-
 const ShownRecorder = ({ itemKey, value, shown }: { itemKey: string; value: number; shown: string[] }) => {
   useLayoutEffect(() => {
     shown.push(`${itemKey}=${value}`)
@@ -192,7 +187,7 @@ describe('the commits a key change costs', () => {
 
     rerender(tree('b'))
 
-    expect(screen.getByTestId('value').textContent).toContain('2')
+    expect(screen.getByTestId('value').textContent).toBe('2')
     expect(commits).toBe(2)
     expect(settersForB.size).toBe(1)
     expect(addListener.mock.calls.length - subscriptionsBeforeKeyChange).toBe(1)
@@ -248,14 +243,14 @@ describe('a key change made before the state caught up with the previous one', (
 
     rerender(<RedirectingParent definition={definition} requestedKey="b" onSetter={keepSetter} />)
 
-    expect(screen.getByTestId('value').textContent).toContain('c:3')
+    expect(screen.getByTestId('value').textContent).toBe('c:3')
 
     act(() => {
       setter(30)
     })
 
     expect(readEntry()).toEqual({ a: 1, b: 2, c: 30 })
-    expect(screen.getByTestId('value').textContent).toContain('c:30')
+    expect(screen.getByTestId('value').textContent).toBe('c:30')
   })
 })
 

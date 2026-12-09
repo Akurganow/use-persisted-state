@@ -51,6 +51,8 @@ describe('subscription lifecycle', () => {
         writeExternally({ [entryKey]: JSON.stringify({ first: 'one', second: 'two' }) })
       })
 
+      await flushPendingWork()
+
       expect(result.current[0]).toBe('two')
 
       unmount()
@@ -105,15 +107,13 @@ describe('a report still being checked when its visit ends', () => {
 
     await flushPendingWork()
 
-    await act(async () => {
-      releaseAllBut(checkBeforeHide)
-    })
+    releaseAllBut(checkBeforeHide)
+    await flushPendingWork()
 
     expect(screen.getByRole('status').textContent).toBe('3')
 
-    await act(async () => {
-      checkBeforeHide.release()
-    })
+    checkBeforeHide.release()
+    await flushPendingWork()
 
     expect(screen.getByRole('status').textContent).toBe('3')
   })
@@ -138,6 +138,8 @@ describe('a removal another writer makes', () => {
     await act(async () => {
       await remove(entryKey)
     })
+
+    await flushPendingWork()
 
     expect(result.current[0]).toBe('second')
   })

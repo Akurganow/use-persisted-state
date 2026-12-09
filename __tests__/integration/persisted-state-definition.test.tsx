@@ -16,11 +16,6 @@ const asyncDefinition = definePersistedState('async-definition', asyncStorage)
 const readAsyncEntry = async (): Promise<string | undefined> => (await asyncStorage.get(ASYNC_ENTRY))[ASYNC_ENTRY]
 
 describe('module-level hooks', () => {
-  beforeEach(async () => {
-    localStorage.clear()
-    await asyncStorage.remove(ASYNC_ENTRY)
-  })
-
   test('usePersistedState shows the stored value and its setter writes storage and returns undefined', () => {
     localStorage.setItem(SYNC_ENTRY, JSON.stringify({ count: 3 }))
 
@@ -90,11 +85,6 @@ describe('a definition given to the hook of the other kind', () => {
 })
 
 describe('clearPersistedState', () => {
-  beforeEach(async () => {
-    localStorage.clear()
-    await asyncStorage.remove(ASYNC_ENTRY)
-  })
-
   test('removes the entry of a synchronous definition and returns undefined', () => {
     localStorage.setItem(SYNC_ENTRY, JSON.stringify({ count: 3 }))
 

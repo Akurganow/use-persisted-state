@@ -52,20 +52,14 @@ describe('write failures', () => {
 
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'gamma', 'initial'))
-    let rejection: unknown
 
     await flushPendingWork()
     consoleError.mockClear()
 
     await act(async () => {
-      try {
-        await result.current[1]('requested')
-      } catch (error) {
-        rejection = error
-      }
+      await expect(result.current[1]('requested')).rejects.toBeInstanceOf(ErrorType)
     })
 
-    expect(rejection).toBeInstanceOf(ErrorType)
     expect(result.current[0]).toBe('requested')
     expect(stored[entryKey]).toBe(persistedEntry)
     expect(set).not.toHaveBeenCalled()
@@ -101,20 +95,14 @@ describe('write failures', () => {
     const { result } = renderHook(() => useAsyncPersistedState<object>(definition, 'gamma', {}))
     const circular: { self?: unknown } = {}
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    let rejection: unknown
 
     circular.self = circular
     await flushPendingWork()
 
     await act(async () => {
-      try {
-        await result.current[1](circular)
-      } catch (error) {
-        rejection = error
-      }
+      await expect(result.current[1](circular)).rejects.toBeInstanceOf(TypeError)
     })
 
-    expect(rejection).toBeInstanceOf(TypeError)
     expect(result.current[0]).toBe(circular)
     expect(stored[entryKey]).toBe(persistedEntry)
     expect(set).not.toHaveBeenCalled()

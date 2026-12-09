@@ -31,7 +31,7 @@ describe('a write while a key change is held back', () => {
 
     await flushPendingWork()
 
-    expect(screen.getByTestId('value').textContent).toContain('5')
+    expect(screen.getByTestId('value').textContent).toBe('5')
 
     const setterBeforeTransition = committedSetter
 
@@ -44,7 +44,7 @@ describe('a write while a key change is held back', () => {
     })
 
     expect(readEntry()).toEqual({ alpha: 6, beta: 50 })
-    expect(screen.getByTestId('value').textContent).toContain('6')
+    expect(screen.getByTestId('value').textContent).toBe('6')
     expect(committedSetter).toBe(setterBeforeTransition)
     expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
   })
@@ -83,7 +83,7 @@ describe('a setter that escaped a render React discarded', () => {
     })
 
     expect(readEntry()).toEqual({ alpha: 5, beta: 101 })
-    expect(screen.getByTestId('value').textContent).toContain('5')
+    expect(screen.getByTestId('value').textContent).toBe('5')
   })
 })
 
@@ -136,7 +136,7 @@ const TransitionHolder = ({
 /** React drops a render-phase update while a lower-priority transition update is still pending. */
 describe('a key change made while a transition update is still pending', () => {
   test('reads the new key once and keeps the setter, the subscription and the caller value', async () => {
-    const { asyncStorage, get, holdReads, releaseReads, definition } = setupAsync(
+    const { asyncStorage, get, holdReads, releaseAndSettle, definition } = setupAsync(
       { a: { n: 1 }, b: { n: 3 } },
       { ownChanges: 'unreported' },
     )
@@ -187,9 +187,7 @@ describe('a key change made while a transition update is still pending', () => {
     })
 
     await flushPendingWork()
-    await act(async () => {
-      releaseReads(1)
-    })
+    await releaseAndSettle(1)
 
     expect(get.mock.calls.length - readsBeforeKeyChange).toBe(1)
     expect(addListener.mock.calls.length - subscriptionsBeforeKeyChange).toBe(1)
@@ -276,7 +274,10 @@ const KeptSetterHolder = ({
 
 describe('a setter called from a layout effect in the commit that changes the key', () => {
   test('starts an updater for the new key from storage, shown once its write runs', async () => {
-    const { holdReads, releaseReads, readEntry, definition } = setupAsync({ a: 1, b: 10 }, { ownChanges: 'unreported' })
+    const { holdReads, releaseAndSettle, readEntry, definition } = setupAsync(
+      { a: 1, b: 10 },
+      { ownChanges: 'unreported' },
+    )
     const call = (setCount: UsePersistedState<number>[1]): void => {
       void setCount(previous => previous + 1)
     }
@@ -284,7 +285,7 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
     await flushPendingWork()
 
-    expect(screen.getByTestId('value').textContent).toContain('a:1')
+    expect(screen.getByTestId('value').textContent).toBe('a:1')
 
     holdReads()
 
@@ -292,15 +293,14 @@ describe('a setter called from a layout effect in the commit that changes the ke
       rerender(<LayoutCallHolder definition={definition} itemKey="b" call={call} />)
     })
 
-    expect(screen.getByTestId('value').textContent).toContain('b:0')
+    expect(screen.getByTestId('value').textContent).toBe('b:0')
     expect(readEntry()).toEqual({ a: 1, b: 10 })
 
-    await act(async () => {
-      releaseReads()
-    })
+    // The released read is one round trip and the write it starts is a second.
+    await releaseAndSettle()
     await flushPendingWork()
 
-    expect(screen.getByTestId('value').textContent).toContain('b:11')
+    expect(screen.getByTestId('value').textContent).toBe('b:11')
     expect(readEntry()).toEqual({ a: 1, b: 11 })
   })
 

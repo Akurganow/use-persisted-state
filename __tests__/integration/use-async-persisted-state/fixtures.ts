@@ -9,20 +9,42 @@ type HeldRead = { release: () => void }
 
 type OwnChanges = 'immediate' | 'queued' | 'unreported'
 
+/** When a call settles: after a macrotask, or within microtasks. */
+type Timing = 'macrotask' | 'microtask'
+
+interface FakeAsyncStorageOptions {
+  /** What the backend holds at the start. */
+  entries?: { [key: string]: string }
+  /**
+   * Holds back that many leading `get` calls until `releaseReads`, as a slow backend does; the setter's own
+   * later read stays fast, so its change event cannot mask a late load.
+   */
+  deferredReads?: number
+  /**
+   * How the fake reports its own `set` and `remove`: `'immediate'` inside the call, `'queued'` until
+   * `deliverChanges`, after the write settled, and `'unreported'` never. `docs/storage-api.md` requires no order
+   * between a write and its report, nor that a backend report its own writes at all.
+   */
+  ownChanges?: OwnChanges
+  /**
+   * When a call takes effect and settles. By default `get` settles a macrotask after it was called or released,
+   * with what it read at the call. `set` lands a macrotask after it was called, or after `releaseWrites` when
+   * `holdWrites` holds it, and `remove` lands a macrotask after it was called. `'microtask'` answers within
+   * microtasks.
+   */
+  timing?: Timing
+}
+
 /**
  * An `AsyncStorage` backed by a plain object, so the async hook can be driven without depending on how
  * the extension mock schedules its promises.
- * @param deferredReads Holds back that many leading `get` calls until `releaseReads`, as a slow backend
- * does; the setter's own later read stays fast, so its change event cannot mask a late load.
- * @param ownChanges How the fake reports its own `set` and `remove`: `'immediate'` inside the call,
- * `'queued'` until `deliverChanges` (as an extension backend may, after the write settled), `'unreported'`
- * never (as a backend that announces only other writers' changes).
  */
-export function createFakeAsyncStorage(
-  entries: { [key: string]: string } = {},
+export function createFakeAsyncStorage({
+  entries = {},
   deferredReads = 0,
-  ownChanges: OwnChanges = 'immediate',
-) {
+  ownChanges = 'immediate',
+  timing = 'macrotask',
+}: FakeAsyncStorageOptions = {}) {
   const stored: { [key: string]: string } = { ...entries }
   const listeners = new Set<StorageChangeListener>()
   const heldResolves: DeferredResolve[] = []
@@ -62,6 +84,9 @@ export function createFakeAsyncStorage(
 
     return changes
   }
+  const answerLater = async (): Promise<void> => {
+    if (timing === 'macrotask') await new Promise<void>(resolve => setTimeout(resolve, 0))
+  }
   const toKeyList = (keys: string | string[]): string[] => (Array.isArray(keys) ? keys : [keys])
   const get = vi.fn(async (keys: string | string[]) => {
     // The empty key is only the kind probe of isAsyncStorage, so it must not count as a read or take a deferred slot.
@@ -83,6 +108,8 @@ export function createFakeAsyncStorage(
       })
     }
 
+    await answerLater()
+
     return result
   })
   const set = vi.fn(async (items: { [key: string]: string }) => {
@@ -92,9 +119,12 @@ export function createFakeAsyncStorage(
       })
     }
 
+    await answerLater()
     fire(applyItems(items))
   })
   const remove = vi.fn(async (keys: string | string[]) => {
+    await answerLater()
+
     const changes: { [key: string]: StorageChange } = {}
 
     for (const key of toKeyList(keys)) {
@@ -146,12 +176,22 @@ export function createFakeAsyncStorage(
     remove,
     /** Settles the oldest `count` held reads; with no count, stops holding and settles them all. */
     releaseReads,
+    /** Releases reads as `releaseReads` does, then flushes one round trip. */
+    releaseAndSettle: async (count?: number): Promise<void> => {
+      releaseReads(count)
+      await flushPendingWork()
+    },
     /** The backing object itself, so a case can read what actually reached storage. */
     stored,
     /** Another tab writing the same backend; reported as `ownChanges` says for `'queued'`, else at once. */
     writeExternally,
     /** Hands out queued reports in the order they happened. */
     deliverChanges,
+    /** Hands out queued reports as `deliverChanges` does, then flushes the check each one starts. */
+    deliverAndSettle: async (count?: number): Promise<void> => {
+      deliverChanges(count)
+      await flushPendingWork()
+    },
     /** Holds back every later `get` until it is released. */
     holdReads: () => {
       isHoldingReads = true
@@ -205,12 +245,9 @@ export function createFakeAsyncStorage(
  * The options are passed to `createFakeAsyncStorage`. The calls are cleared after the definition is made, so `get`
  * counts exclude the kind probe.
  */
-export function setupAsync(
-  item?: object,
-  { deferredReads, ownChanges }: { deferredReads?: number; ownChanges?: OwnChanges } = {},
-) {
+export function setupAsync(item?: object, options: Omit<FakeAsyncStorageOptions, 'entries'> = {}) {
   const entryKey = 'persisted_state_hook:fixture'
-  const fake = createFakeAsyncStorage(item ? { [entryKey]: JSON.stringify(item) } : {}, deferredReads, ownChanges)
+  const fake = createFakeAsyncStorage({ ...options, entries: item ? { [entryKey]: JSON.stringify(item) } : {} })
   const definition = definePersistedState('fixture', fake.asyncStorage)
 
   fake.get.mockClear()

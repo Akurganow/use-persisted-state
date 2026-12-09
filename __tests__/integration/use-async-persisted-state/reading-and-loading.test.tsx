@@ -82,16 +82,21 @@ describe('mount order', () => {
 
 describe('pending loads', () => {
   test('does not overwrite a value set before the initial load resolved', async () => {
-    const { releaseReads, definition } = setupAsync({ foo: 'persisted' }, { deferredReads: 1 })
+    // Unreported, so no report check can restore the set value after a load replaced it; only the load's
+    // own guard stands.
+    const { releaseAndSettle, definition } = setupAsync(
+      { foo: 'persisted' },
+      { deferredReads: 1, ownChanges: 'unreported' },
+    )
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'foo', 'initial'))
 
     await act(async () => {
       result.current[1]('set by the user')
     })
+    // The set's write lands before the load settles, so a load that applied anyway would replace the set value.
+    await flushPendingWork()
 
-    await act(async () => {
-      releaseReads()
-    })
+    await releaseAndSettle()
 
     expect(result.current[0]).toBe('set by the user')
   })
@@ -135,15 +140,27 @@ const MountSetterParent = ({ definition }: { definition: AsyncPersistedStateDefi
 
 describe('a value set in the commit that starts the load', () => {
   test.each([
-    ['an adapter that reports its own writes', 'immediate', false],
-    ['an adapter that reports its own writes, under StrictMode', 'immediate', true],
-    ['an adapter that does not report its own writes', 'unreported', false],
-    ['an adapter that does not report its own writes, under StrictMode', 'unreported', true],
-  ] as const)('survives the load (%s)', async (_, ownChanges, reactStrictMode) => {
-    const { readEntry, definition } = setupAsync(undefined, { ownChanges })
+    ['an adapter that reports its own writes', 'immediate', false, 3],
+    ['an adapter that reports its own writes, under StrictMode', 'immediate', true, 6],
+    ['an adapter that does not report its own writes', 'unreported', false, 2],
+    ['an adapter that does not report its own writes, under StrictMode', 'unreported', true, 4],
+  ] as const)('survives the load (%s)', async (_, ownChanges, reactStrictMode, readsInAll) => {
+    const { get, readEntry, holdReads, heldReadCount, releaseAndSettle, definition } = setupAsync(undefined, {
+      ownChanges,
+    })
 
+    holdReads()
     render(<MountSetterParent definition={definition} />, { reactStrictMode })
+    await flushPendingWork()
 
+    // Only the write's own read is out; the load's read waits behind the write. A load that read at once would
+    // be held too, so the count would be 2.
+    expect(heldReadCount()).toBe(1)
+
+    // Each load reads only after the write ahead of it lands, and reports and StrictMode add reads. Wait for the
+    // exact total, then settle the last one.
+    await releaseAndSettle()
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(readsInAll), { interval: 1 })
     await flushPendingWork()
 
     expect(readEntry()).toEqual({ k: 42 })
@@ -190,7 +207,7 @@ describe('a hook hidden by Activity', () => {
 
 describe('a hook shown again while its earlier load is still in flight', () => {
   test('ignores the earlier load in favour of the one started when it was shown', async () => {
-    const { entryKey, get, releaseReads, writeExternally, definition } = setupAsync(
+    const { entryKey, get, releaseAndSettle, writeExternally, definition } = setupAsync(
       { k: 'before' },
       { deferredReads: 2 },
     )
@@ -216,9 +233,7 @@ describe('a hook shown again while its earlier load is still in flight', () => {
     // Both loads are held: the first read what storage held before it was hidden, and it settles first.
     expect(get).toHaveBeenCalledTimes(2)
 
-    await act(async () => {
-      releaseReads()
-    })
+    await releaseAndSettle()
 
     expect(screen.getByRole('status').textContent).toBe('while hidden')
   })
