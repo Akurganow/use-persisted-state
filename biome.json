@@ -97,6 +97,25 @@
       }
     },
     {
+      "includes": ["src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@plq/is": {
+                    "message": "Do not import from the root of @plq/is in src/. lib/ is CommonJS, so the root loads every check into a consumer's bundle. Import each check from its own subpath, such as `import isFunction from '@plq/is/is-function'`."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["demo/**"],
       "linter": {
         "rules": {

@@ -1,5 +1,5 @@
 import type React from 'react'
-import { isPromise } from '@plq/is'
+import isPromise from '@plq/is/is-promise'
 
 import type { Storage } from '../@types/storage'
 

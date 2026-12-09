@@ -168,6 +168,15 @@ subpath. `storages/*.js` and `storages/*.d.ts` are those files. Node never reach
 exports map answers first — so they are reachable only by file path, which is why the smoke matrix
 loads them that way.
 
+### A bundler must read `exports` to bundle the root entry point
+
+`lib/` requires each `@plq/is` check from its own subpath, such as `@plq/is/is-function`. `@plq/is`
+ships no file at those subpaths: only its `exports` map points at them. Bundlers that ignore
+`exports`, such as webpack 4 and Browserify, cannot resolve these requires, so they cannot bundle the
+package's root entry point. A consumer of the root needs a bundler that reads `exports`. The storage
+adapters require no `@plq/is`, so the `storages/*` stubs still serve them. Type resolution of the
+supported entry points is unaffected, because no published declaration imports `@plq/is`.
+
 ### `./src/*` is kept for compatibility, and is not a supported entry point
 
 `files` has always shipped `/src`, so `@plq/use-persisted-state/src/index.ts` resolved before this

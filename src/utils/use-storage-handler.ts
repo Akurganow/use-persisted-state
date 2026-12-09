@@ -1,7 +1,7 @@
 import type React from 'react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { AsyncStorage, Storage, StorageChange } from '../@types/storage'
-import { isFunction } from '@plq/is'
+import isFunction from '@plq/is/is-function'
 import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
 import { INITIAL_SOURCE, isSameStoredSource, storedSource, type ValueSource } from './get-persisted-value'
 
