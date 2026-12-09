@@ -16,6 +16,7 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
 ): [AsyncPersistedState, () => Promise<void>] {
   const definition = createAsyncDefinition(name, storage, KEY_ONLY_VISIT_SCOPE)
   const publicDefinition = toPublicAsyncDefinition(definition)
+  // biome-ignore lint/correctness/noComponentHookFactories: the deprecated API returns a hook; removed in 4.0.0 (#1018)
   const useBoundAsyncPersistedState: AsyncPersistedState = (key, initialValue) =>
     useAsyncPersistedState(publicDefinition, key, initialValue)
 
