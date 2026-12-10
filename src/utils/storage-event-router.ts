@@ -40,9 +40,15 @@ function routeStorageEvent(event: StorageEvent): void {
     routes,
     route => {
       // An event a consumer synthesized often cannot name an area, so those still reach every route.
-      if (storageArea == null || storageArea === route.storage) {
-        route.fire({ [key]: { newValue: event.newValue, oldValue: event.oldValue } })
-      }
+      if (storageArea != null && storageArea !== route.storage) return
+
+      // The event is a queued task, so a newer write may have landed since. Delivering the event would then take the
+      // hooks back to a value the area no longer holds. A write through the adapter reports itself at once, and a write
+      // from another document brings its own event. `fireClear` skips a key written again for the same reason. An
+      // absent `newValue` reports a removal, as a `null` one does.
+      if (route.storage.getItem(key) !== (event.newValue ?? null)) return
+
+      route.fire({ [key]: { newValue: event.newValue, oldValue: event.oldValue } })
     },
     ROUTING_FAILURE,
   )

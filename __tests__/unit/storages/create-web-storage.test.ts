@@ -445,6 +445,34 @@ describe('create-web-storage', function () {
       }
     })
 
+    // A queued event can arrive after a newer write, and that write reports itself. The area is not `localStorage`, so
+    // the test fails if the check reads any area but the adapter's own.
+    test('should deliver a keyed event only while the area holds its value', function () {
+      const area = createMemoryArea({ remote: 'newer' })
+      const remoteStorage = createWebStorage(area)
+      const listener = vi.fn()
+
+      remoteStorage.onChanged.addListener(listener)
+
+      try {
+        dispatchStorageEvent(area, { key: 'remote', oldValue: null, newValue: 'older' })
+        dispatchStorageEvent(area, { key: 'remote', oldValue: 'older', newValue: null })
+        dispatchStorageEvent(area, { key: 'remote', oldValue: null, newValue: 'newer' })
+        area.removeItem('remote')
+        dispatchStorageEvent(area, { key: 'remote', oldValue: 'newer', newValue: null })
+        // A plain Event with a key set by hand has no `newValue`, and an absent `newValue` also reports a removal.
+        globalThis.dispatchEvent(Object.assign(new Event('storage'), { key: 'remote', storageArea: area }))
+
+        expect(listener.mock.calls).toEqual([
+          [{ remote: { oldValue: null, newValue: 'newer' } }],
+          [{ remote: { oldValue: 'newer', newValue: null } }],
+          [{ remote: { oldValue: undefined, newValue: undefined } }],
+        ])
+      } finally {
+        remoteStorage.onChanged.removeListener(listener)
+      }
+    })
+
     // Only a clear has a null key. The empty string is a key like any other, and a
     // truthiness check on it drops a real change.
     test('should report a change to the empty-string key', function () {

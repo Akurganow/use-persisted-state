@@ -4,9 +4,18 @@ import createWebStorage from '../../../src/utils/create-web-storage'
 
 // Omitting `area` dispatches the unlabelled event a consumer gets when synthesizing one by hand.
 function dispatchStorageEvent(key: string | null, area?: globalThis.Storage): void {
-  const init = key === null ? { key } : { key, newValue: 'value', oldValue: null }
+  if (key === null) {
+    globalThis.dispatchEvent(new StorageEvent('storage', { key, storageArea: area }))
 
-  globalThis.dispatchEvent(new StorageEvent('storage', { ...init, storageArea: area }))
+    return
+  }
+
+  // The router drops an event whose value an adapter's area no longer holds. Both areas hold this one, so only the
+  // event's area decides which adapters it reaches.
+  localStorage.setItem(key, 'value')
+  sessionStorage.setItem(key, 'value')
+
+  globalThis.dispatchEvent(new StorageEvent('storage', { key, newValue: 'value', oldValue: null, storageArea: area }))
 }
 
 describe('web storage adapter isolation', () => {
