@@ -143,3 +143,48 @@ describe('a function held as the value', () => {
     expect(readEntry()).toEqual({ f: 'function' })
   })
 })
+
+describe('hooks that share one entry', () => {
+  test('parse the entry once, however many hooks read it', async () => {
+    const { definition, entryKey, stored } = setupAsync({ shared: 'before', sibling: 1 })
+    const before = stored[entryKey]
+    const parse = vi.spyOn(JSON, 'parse')
+    const parsesOf = (raw: string): number => parse.mock.calls.filter(([text]) => text === raw).length
+    const hooks = Array.from({ length: 5 }, () =>
+      renderHook(() => useAsyncPersistedState<string>(definition, 'shared', 'initial')),
+    )
+
+    await flushPendingWork()
+
+    expect(parsesOf(before)).toBe(1)
+
+    await act(async () => {
+      await hooks[0].result.current[1]('after')
+    })
+    await flushPendingWork()
+
+    const after = stored[entryKey]
+
+    // The write parses the entry it merges into afresh, so it never hands storage an object a hook holds.
+    expect(parsesOf(before)).toBe(2)
+    expect(parsesOf(after)).toBe(1)
+    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(5).fill('after'))
+  })
+
+  test('keep a value a hook mutates in place out of the entry a sibling writes', async () => {
+    const { definition, readEntry } = setupAsync({ a: { n: 1 }, b: 1 })
+    const a = renderHook(() => useAsyncPersistedState(definition, 'a', { n: 0 }))
+    const b = renderHook(() => useAsyncPersistedState(definition, 'b', 0))
+
+    await flushPendingWork()
+
+    a.result.current[0].n = 99
+
+    await act(async () => {
+      await b.result.current[1](2)
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: { n: 1 }, b: 2 })
+  })
+})

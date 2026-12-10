@@ -16,7 +16,8 @@ export default function usePersistedState<T>(
   key: string,
   initialValue: T | (() => T),
 ): UsePersistedState<T> {
-  const { entryKey, storage, visitScope, readEntry, createKeyRecord, persistence } = requireSyncDefinition(definition)
+  const { entryKey, storage, visitScope, readEntry, parseEntry, createKeyRecord, persistence } =
+    requireSyncDefinition(definition)
 
   const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
     key,
@@ -34,6 +35,7 @@ export default function usePersistedState<T>(
     initialValue,
     visitRecord.valueSource,
     readEntry,
+    parseEntry,
   )
 
   return [value, setValue]

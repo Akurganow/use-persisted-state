@@ -1,4 +1,4 @@
-import parsePersistedEntry, { hasOwnPersistedKey } from '../../../src/utils/parse-persisted-entry'
+import parsePersistedEntry, { createEntryParser, hasOwnPersistedKey } from '../../../src/utils/parse-persisted-entry'
 
 describe('parse-persisted-entry', () => {
   test('returns an empty entry when storage has no value', () => {
@@ -35,5 +35,16 @@ describe('parse-persisted-entry', () => {
 
   test('reports an absent __proto__ key rather than the prototype', () => {
     expect(hasOwnPersistedKey(parsePersistedEntry('{}'), '__proto__')).toBe(false)
+  })
+})
+
+describe('createEntryParser', () => {
+  test('a parse that throws caches nothing and keeps the entry already cached', () => {
+    const parseEntry = createEntryParser()
+    const cached = parseEntry('{"a":1}')
+
+    expect(() => parseEntry('{"b":')).toThrow(SyntaxError)
+    expect(parseEntry('{"a":1}')).toBe(cached)
+    expect(() => parseEntry('{"b":')).toThrow(SyntaxError)
   })
 })

@@ -7,6 +7,7 @@ import { toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { INITIAL_SOURCE, resolveStoredUpdate } from './get-persisted-value'
+import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
 
 export type VisitRun = { isActive: boolean }
 
@@ -21,9 +22,10 @@ export type VisitRun = { isActive: boolean }
  *   function, `readPersistedValue` in the load and `resolveStoredUpdate`, take it wrapped. `createKeyRecord` in
  *   `async-definition.ts` writes it. The load in `use-async-persisted-state.ts` and the uncommitted and waiting
  *   writes in `async-definition.ts` read it.
- * - `readEntry`: the read of the definition that made the record, so a definition made during render does not
- *   rerun the load. `createKeyRecord` in `async-definition.ts` writes it. The load and the report check in
- *   `use-async-persisted-state.ts` read it.
+ * - `readEntry`, `parseEntry`: the read and the parser of the definition that made the record, so a definition
+ *   made during render does not rerun the load or renew the subscription. `createKeyRecord` in
+ *   `async-definition.ts` writes them. The load and the report check in `use-async-persisted-state.ts` read
+ *   both, and the subscription reads `parseEntry`.
  * - `takenCount`: bumped by every value the record takes. `takeValue` in `use-key-record-state.ts` writes it.
  *   `hasTakenValue` in `async-definition.ts` and the load in `use-async-persisted-state.ts` read it, to tell
  *   that a newer value overtook what they were doing.
@@ -39,6 +41,7 @@ export type VisitRun = { isActive: boolean }
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
   readonly readEntry: () => Promise<string | undefined>
+  readonly parseEntry: ParseEntry
   writeCount: number
   waitingCount: number
   run: VisitRun | undefined
@@ -79,6 +82,10 @@ export function createAsyncDefinition(
 ): AsyncDefinition {
   const entryKey = toEntryKey(name)
   const visitScope = scopeOverride ?? { visitStorage: storage, visitEntry: entryKey }
+
+  // One parser per definition, so the hooks that share the entry parse it once. Records carry it, for the reason
+  // `AsyncKeyRecord` gives.
+  const parseEntry = createEntryParser()
 
   // Storing is read-merge-write on one shared entry, so overlapping writers would drop each other's keys.
   let entryWrites: Promise<unknown> = Promise.resolve()
@@ -122,6 +129,7 @@ export function createAsyncDefinition(
 
     return {
       readEntry,
+      parseEntry,
       initialValue: resolvedInitialValue,
       latestValue: resolvedInitialValue,
       valueSource: { current: INITIAL_SOURCE },

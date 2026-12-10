@@ -7,15 +7,20 @@ import { requireAsyncDefinition } from './utils/definition'
 import type { VisitRun } from './utils/async-definition'
 import useStorageHandler from './utils/use-storage-handler'
 import useKeyRecordState from './utils/use-key-record-state'
-import parsePersistedEntry, { hasOwnPersistedKey } from './utils/parse-persisted-entry'
+import { hasOwnPersistedKey, type ParseEntry } from './utils/parse-persisted-entry'
 import { isSameStoredSource, readPersistedValue, storedSource, type ValueSource } from './utils/get-persisted-value'
 
 /** Whether `entry` still holds what a storage report described for `key`. */
-function holdsReportedState(key: string, entry: string | undefined, reported: ValueSource): boolean {
-  let parsed: ReturnType<typeof parsePersistedEntry>
+function holdsReportedState(
+  key: string,
+  entry: string | undefined,
+  reported: ValueSource,
+  parseEntry: ParseEntry,
+): boolean {
+  let parsed: ReturnType<ParseEntry>
 
   try {
-    parsed = parsePersistedEntry(entry)
+    parsed = parseEntry(entry)
   } catch {
     // The write that left this entry has a report of its own, which logs it.
     return false
@@ -67,7 +72,7 @@ export default function useAsyncPersistedState<T>(
         entry => {
           if (!run?.isActive || visitRecord.writeCount !== writeCount) return
           // Storage has moved on, and the change that moved it brings its own report.
-          if (!holdsReportedState(visitRecord.key, entry, source)) return
+          if (!holdsReportedState(visitRecord.key, entry, source, visitRecord.parseEntry)) return
           // The handler's skip saw the source at arrival; another check may have applied the item since.
           if (isSameStoredSource(visitRecord.valueSource.current, source)) return
 
@@ -85,7 +90,16 @@ export default function useAsyncPersistedState<T>(
   // Subscribed before the load, or a write between the read and the subscription would be lost.
   // A removal resets to the `initialValue` passed now, not the record's.
   // shortcut: a skipped report takes no value, so an older load still applies; make it drop the load if asked.
-  useStorageHandler<T>(visitRecord.key, entryKey, applyReportedValue, storage, initialValue, visitRecord.valueSource)
+  useStorageHandler<T>(
+    visitRecord.key,
+    entryKey,
+    applyReportedValue,
+    storage,
+    initialValue,
+    visitRecord.valueSource,
+    undefined,
+    visitRecord.parseEntry,
+  )
 
   useEffect(() => {
     const run: VisitRun = { isActive: true }
@@ -101,7 +115,12 @@ export default function useAsyncPersistedState<T>(
         // shortcut: that value wins even if its write fails; the next change or load corrects it.
         if (!run.isActive || visitRecord.takenCount !== takenCount) return
 
-        const persisted = readPersistedValue<T>(visitRecord.key, () => visitRecord.initialValue, entry)
+        const persisted = readPersistedValue<T>(
+          visitRecord.key,
+          () => visitRecord.initialValue,
+          entry,
+          visitRecord.parseEntry,
+        )
 
         applyVisitValue(persisted.value, persisted.source)
       } catch (err) {

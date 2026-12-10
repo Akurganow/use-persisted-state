@@ -7,6 +7,7 @@ import { toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
+import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
 
 interface SyncPersistence {
   persist: <T>(target: KeyRecord<T>, value: T) => void
@@ -20,6 +21,7 @@ export interface SyncDefinition {
   readonly storage: Storage
   readonly visitScope: VisitScope
   readonly readEntry: () => string | undefined
+  readonly parseEntry: ParseEntry
   readonly createKeyRecord: <T>(key: string, initialValue: T | (() => T)) => UnscopedKeyRecord<KeyRecord<T>>
   readonly persistence: SyncPersistence
   readonly clear: () => void
@@ -47,6 +49,11 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     if (isPromise(removal)) throwAsynchronousStorage('remove', removal)
   }
 
+  // One parser per definition, so the hooks that share the entry parse it once. Hooks read it from the definition,
+  // beside `readEntry`. When a component makes its definition during render, `readEntry` renews the subscription
+  // already, so the parser costs no extra renewal.
+  const parseEntry = createEntryParser()
+
   // Per definition, so its identity stays fixed and the subscription that receives it is not renewed.
   const readEntry = (): string | undefined => {
     const items = storage.get(entryKey)
@@ -63,7 +70,7 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
 
   // `initialValue` is kept as given, so a write for an uncommitted key resolves it afresh.
   const createKeyRecord = <T>(key: string, initialValue: T | (() => T)): UnscopedKeyRecord<KeyRecord<T>> => {
-    const persisted = readPersistedValue<T>(key, initialValue, readEntry())
+    const persisted = readPersistedValue<T>(key, initialValue, readEntry(), parseEntry)
 
     return {
       initialValue,
@@ -88,6 +95,7 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     storage,
     visitScope,
     readEntry,
+    parseEntry,
     createKeyRecord,
     persistence: { persist, persistUncommitted },
     clear,

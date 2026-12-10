@@ -2,7 +2,7 @@ import type React from 'react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { AsyncStorage, Storage, StorageChange } from '../@types/storage'
 import isFunction from '@plq/is/is-function'
-import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
+import parsePersistedEntry, { hasOwnPersistedKey, type ParseEntry, type PersistedEntry } from './parse-persisted-entry'
 import { INITIAL_SOURCE, isSameStoredSource, storedSource, type ValueSource } from './get-persisted-value'
 
 // A stored `null` is a value, so absence needs a status of its own rather than a `null` value.
@@ -10,11 +10,11 @@ type StoredValue<T> = { status: 'stored'; value: T; source: ValueSource } | { st
 
 type ApplyValue<T> = (value: T, source: ValueSource) => void
 
-function readStoredValue<T>(key: string, entry: string): StoredValue<T> {
+function readStoredValue<T>(key: string, entry: string, parseEntry: ParseEntry): StoredValue<T> {
   let parsed: PersistedEntry
 
   try {
-    parsed = parsePersistedEntry(entry)
+    parsed = parseEntry(entry)
   } catch (err) {
     console.error("use-persisted-state: Can't parse value from storage", err)
 
@@ -40,8 +40,9 @@ function applyStoredEntry<T>(
   entry: string,
   applyValue: ApplyValue<T>,
   valueSource: React.RefObject<ValueSource> | undefined,
+  parseEntry: ParseEntry,
 ): void {
-  const stored = readStoredValue<T>(itemKey, entry)
+  const stored = readStoredValue<T>(itemKey, entry, parseEntry)
 
   if (stored.status !== 'stored') return
 
@@ -58,6 +59,7 @@ function createStorageHandler<T>(
   applyValue: ApplyValue<T>,
   latestInitialValue: React.RefObject<T | (() => T)>,
   valueSource: React.RefObject<ValueSource> | undefined,
+  parseEntry: ParseEntry,
 ) {
   return (changes: { [key: string]: StorageChange }): void => {
     for (const [key, change] of Object.entries(changes)) {
@@ -70,7 +72,7 @@ function createStorageHandler<T>(
         continue
       }
 
-      applyStoredEntry<T>(itemKey, change.newValue, applyValue, valueSource)
+      applyStoredEntry<T>(itemKey, change.newValue, applyValue, valueSource, parseEntry)
     }
   }
 }
@@ -85,9 +87,10 @@ function reconcileEntry<T>(
   applyValue: ApplyValue<T>,
   latestInitialValue: React.RefObject<T | (() => T)>,
   valueSource: React.RefObject<ValueSource>,
+  parseEntry: ParseEntry,
 ): void {
   if (entry !== undefined) {
-    applyStoredEntry<T>(itemKey, entry, applyValue, valueSource)
+    applyStoredEntry<T>(itemKey, entry, applyValue, valueSource, parseEntry)
 
     return
   }
@@ -102,7 +105,8 @@ function reconcileEntry<T>(
  * which an `applyValue` that checks a change first updates later than it is called; without it every
  * stored change is applied, as before values were tracked by source, which keeps five-argument callers
  * of the `lib/utils` path working. Pass `readEntry` when the hook read the entry during render: the
- * subscription starts later, so it reads again.
+ * subscription starts later, so it reads again. `parseEntry` is the definition's parser, so hooks that share an
+ * entry parse it once.
  */
 export default function useStorageHandler<T>(
   key: string,
@@ -112,6 +116,7 @@ export default function useStorageHandler<T>(
   initialValue: T | (() => T),
   valueSource?: React.RefObject<ValueSource>,
   readEntry?: () => string | undefined,
+  parseEntry: ParseEntry = parsePersistedEntry,
 ): void {
   const latestInitialValue = useRef(initialValue)
 
@@ -125,13 +130,20 @@ export default function useStorageHandler<T>(
     // before it returns its cleanup, so a listener added first would never be removed. Nothing can run
     // between this synchronous read and the subscription below.
     if (readEntry && valueSource) {
-      reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource)
+      reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource, parseEntry)
     }
 
-    const handleStorage = createStorageHandler<T>(key, entryKey, applyValue, latestInitialValue, valueSource)
+    const handleStorage = createStorageHandler<T>(
+      key,
+      entryKey,
+      applyValue,
+      latestInitialValue,
+      valueSource,
+      parseEntry,
+    )
 
     storage.onChanged.addListener(handleStorage)
 
     return () => storage.onChanged.removeListener(handleStorage)
-  }, [key, storage.onChanged, entryKey, applyValue, valueSource, readEntry])
+  }, [key, storage.onChanged, entryKey, applyValue, valueSource, readEntry, parseEntry])
 }
