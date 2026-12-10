@@ -4,9 +4,9 @@ import isFunction from '@plq/is/is-function'
 import type { AsyncStorage } from '../@types/storage'
 
 import { toEntryKey, type VisitScope } from './definition'
-import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
+import { holdsValueTakenSince, type KeyRecord, type Rollback, type UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
-import { INITIAL_SOURCE, resolveStoredUpdate } from './get-persisted-value'
+import { decodePersistedValue, INITIAL_SOURCE, resolveStoredUpdate, type PersistedValue } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
 
 export type VisitRun = { isActive: boolean }
@@ -19,16 +19,22 @@ export type VisitRun = { isActive: boolean }
  *   `use-key-record-state.ts` writes them and `isSameVisit` compares them. The writes in `async-definition.ts`
  *   read `key`.
  * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a
- *   function, `readPersistedValue` in the load and `resolveStoredUpdate`, take it wrapped. `createKeyRecord` in
- *   `async-definition.ts` writes it. The load in `use-async-persisted-state.ts` and the uncommitted and waiting
- *   writes in `async-definition.ts` read it.
+ *   function take it wrapped. Those are `readPersistedValue` in the load, `decodePersistedValue` in
+ *   `afterFailedWrite` and `resolveStoredUpdate`. `createKeyRecord` in `async-definition.ts` writes it. The
+ *   load, `afterFailedWrite` and the uncommitted and waiting writes in `async-definition.ts` read it.
  * - `readEntry`, `parseEntry`: the read and the parser of the definition that made the record, so a definition
  *   made during render does not rerun the load or renew the subscription. `createKeyRecord` in
- *   `async-definition.ts` writes them. The load and the report check in `use-async-persisted-state.ts` read
- *   both, and the subscription reads `parseEntry`.
- * - `takenCount`: bumped by every value the record takes. `takeValue` in `use-key-record-state.ts` writes it.
- *   `hasTakenValue` in `async-definition.ts` and the load in `use-async-persisted-state.ts` read it, to tell
- *   that a newer value overtook what they were doing.
+ *   `async-definition.ts` writes them. The load and the report check in `use-async-persisted-state.ts` and
+ *   `afterFailedWrite` in `async-definition.ts` read both, and the subscription reads `parseEntry`.
+ * - `latestValue`, `valueSource`: what the record holds. `createKeyRecord` writes the starting pair, and
+ *   `takeValue` and `undoTake` in `use-key-record-state.ts` change it. `setValue` there reads `latestValue` as
+ *   the base of a set that does not wait, and `takeSet` keeps both, so a failed set can put them back.
+ *   `showStored` compares the stored item that `afterFailedWrite` reads with that kept `valueSource`, and the
+ *   report check in `use-async-persisted-state.ts` reads `valueSource` too.
+ * - `takenCount`, `valueTakenAt`: tell which values the record took, and when. `createKeyRecord` writes both as
+ *   0. `takeValue` in `use-key-record-state.ts` writes both, and `undoTake` writes only `valueTakenAt`. `takeSet`
+ *   there reads both, and the rollback guard reads `takenCount`. The load in `use-async-persisted-state.ts` and
+ *   `hasTakenValue` ask through `markOf` and `holdsValueTakenSince`.
  * - `writeCount`: bumped by each set that takes a value. `persist` and `persistWaiting` in
  *   `async-definition.ts` write it. The report check in `use-async-persisted-state.ts` reads it, to drop a
  *   report a set overtook.
@@ -36,7 +42,9 @@ export type VisitRun = { isActive: boolean }
  *   lowers it when the write ends. `shouldWait` in the same file reads it, so later sets queue behind them.
  * - `run`: opened by the load effect in `use-async-persisted-state.ts`, which also ends it on cleanup. Work a
  *   run began applies nothing once it has ended (hidden or unmounted). The report check and the load in
- *   `use-async-persisted-state.ts` and `persistWaiting` in `async-definition.ts` read it.
+ *   `use-async-persisted-state.ts` and `persistWaiting` in `async-definition.ts` read it. The rollback of a
+ *   failed write does not: the next updater starts from what the record holds, so the hook shows that value
+ *   even while hidden.
  */
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
@@ -48,8 +56,12 @@ export interface AsyncKeyRecord<T> extends KeyRecord<T> {
 }
 
 function hasTakenValue(record: AsyncKeyRecord<unknown>): boolean {
-  return record.takenCount > 0
+  // 0 is the mark of a fresh record, which has taken nothing yet.
+  return holdsValueTakenSince(record, 0)
 }
+
+/** The setter rejects with this when the read that rolls back its failed write fails too. */
+const ROLLBACK_FAILURE = 'A storage write and the read that rolls it back both failed'
 
 interface AsyncPersistence {
   persist: <T>(target: AsyncKeyRecord<T>, value: T) => Promise<void>
@@ -62,6 +74,7 @@ interface AsyncPersistence {
       onResolved: (value: T, shouldShow: boolean) => void,
     ) => Promise<void>
   }
+  afterFailedWrite: <T>(target: AsyncKeyRecord<T>, writeError: unknown, rollback: Rollback<T>) => Promise<never>
 }
 
 /** What the hooks and `clear` need of an asynchronous storage; built once, so its identity and write chain stay fixed. */
@@ -134,6 +147,7 @@ export function createAsyncDefinition(
       latestValue: resolvedInitialValue,
       valueSource: { current: INITIAL_SOURCE },
       takenCount: 0,
+      valueTakenAt: 0,
       writeCount: 0,
       waitingCount: 0,
       run: undefined,
@@ -179,6 +193,41 @@ export function createAsyncDefinition(
     })
   }
 
+  // Shows what storage holds behind the queued writes, so a handled rejection finds the screen rolled back.
+  const afterFailedWrite = async <T>(
+    target: AsyncKeyRecord<T>,
+    writeError: unknown,
+    rollback: Rollback<T>,
+  ): Promise<never> => {
+    let entry: string | undefined
+
+    try {
+      entry = await target.readEntry()
+    } catch (readError) {
+      // The entry is unknown, so the screen goes back to the value the hook held before the set.
+      rollback.undo()
+
+      throw new AggregateError([writeError, readError], ROLLBACK_FAILURE)
+    }
+
+    let stored: PersistedValue<T>
+
+    try {
+      stored = decodePersistedValue<T>(target.key, () => target.initialValue, entry, target.parseEntry)
+    } catch {
+      // A failed write logs nothing. An entry that does not parse cannot say what storage holds, so the hook
+      // goes back to the value it held. The setter rejects with the write error. The next load or storage
+      // report logs a corrupt entry. Only the parse can throw here: the record's `initialValue` is resolved.
+      rollback.undo()
+
+      throw writeError
+    }
+
+    rollback.showStored(stored)
+
+    throw writeError
+  }
+
   return {
     kind: 'async',
     entryKey,
@@ -193,6 +242,7 @@ export function createAsyncDefinition(
           record.waitingCount > 0 || (!hasTakenValue(record) && isFunction(newState)),
         persistWaiting,
       },
+      afterFailedWrite,
     },
     clear,
   }

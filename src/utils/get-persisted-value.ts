@@ -28,9 +28,36 @@ export interface PersistedValue<T> {
   source: ValueSource
 }
 
+// Resolves `initialValue` even when the entry holds the key: the README says the hook calls an `initialValue`
+// function whenever it starts on a key.
+function pickPersistedValue<T>(key: string, initialValue: T | (() => T), persisted: PersistedEntry): PersistedValue<T> {
+  const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
+
+  if (hasOwnPersistedKey(persisted, key)) {
+    const value = persisted[key]
+
+    return { value: value as T, source: storedSource(value) }
+  }
+
+  return { value: resolvedInitialValue, source: INITIAL_SOURCE }
+}
+
 /**
- * Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. The default
- * parser serves callers of the `lib/utils` path.
+ * Decodes a hook's value by key presence, so a persisted `null` is not mistaken for an absence.
+ * An entry that does not parse, or parses to something other than an object, throws.
+ */
+export function decodePersistedValue<T>(
+  key: string,
+  initialValue: T | (() => T),
+  persist: string | undefined,
+  parseEntry: ParseEntry,
+): PersistedValue<T> {
+  return pickPersistedValue<T>(key, initialValue, parseEntry(persist))
+}
+
+/**
+ * Resolves a hook's starting value as `decodePersistedValue` does. A broken entry gives `initialValue`, and
+ * the entry is logged on `console.error`. The default parser serves callers of the `lib/utils` path.
  */
 export function readPersistedValue<T>(
   key: string,
@@ -38,26 +65,19 @@ export function readPersistedValue<T>(
   persist?: string,
   parseEntry: ParseEntry = parsePersistedEntry,
 ): PersistedValue<T> {
-  let initialPersist: PersistedEntry
+  let persisted: PersistedEntry
 
+  // Only the parse is caught: an `initialValue` function that throws is the caller's error, not a broken entry.
   try {
-    initialPersist = parseEntry(persist)
+    persisted = parseEntry(persist)
   } catch (err) {
     // A shared backend can hold a foreign or truncated entry, so a parse failure must not stop the mount.
     console.error("use-persisted-state: Can't parse value from storage", err)
 
-    initialPersist = {}
+    persisted = {}
   }
 
-  const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
-
-  if (hasOwnPersistedKey(initialPersist, key)) {
-    const value = initialPersist[key]
-
-    return { value: value as T, source: storedSource(value) }
-  }
-
-  return { value: resolvedInitialValue, source: INITIAL_SOURCE }
+  return pickPersistedValue<T>(key, initialValue, persisted)
 }
 
 /** The value alone, for callers of the `lib/utils/get-persisted-value` path, which stays resolvable. */

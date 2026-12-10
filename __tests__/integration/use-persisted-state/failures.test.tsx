@@ -1,4 +1,5 @@
 import { clearPersistedState, definePersistedState, usePersistedState } from '../../../src'
+import localStorageAdapter from '../../../src/storages/local-storage'
 import React, { Component, type ReactNode } from 'react'
 import { renderHook, render, act } from '@testing-library/react'
 import type { Storage as StorageAdapter, StorageChangeListener } from '../../../src/@types/storage'
@@ -83,33 +84,38 @@ describe('a read that fails as the hook subscribes', () => {
 })
 
 describe('write failures', () => {
+  const rollbackEntryKey = 'persisted_state_hook:rollback'
+
   test.each([
     ['an empty shared entry', '', SyntaxError],
     ['an unreadable entry', '{"alpha":"one"', SyntaxError],
     ['a non-object entry', 'null', TypeError],
-  ])('throws for %s without replacing its bytes', (_name, persistedEntry, ErrorType) => {
-    const { entryKey, set, stored, definition } = setupSync()
+  ])(
+    'throws for %s, without replacing its bytes, and shows the value held before the set',
+    (_name, persistedEntry, ErrorType) => {
+      const { entryKey, set, stored, definition } = setupSync()
 
-    stored[entryKey] = persistedEntry
+      stored[entryKey] = persistedEntry
 
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
-    let thrownBySetter: unknown
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
+      let thrownBySetter: unknown
 
-    consoleError.mockClear()
+      consoleError.mockClear()
 
-    act(() => {
-      thrownBySetter = catchThrown(() => result.current[1]('requested'))
-    })
+      act(() => {
+        thrownBySetter = catchThrown(() => result.current[1]('requested'))
+      })
 
-    expect(thrownBySetter).toBeInstanceOf(ErrorType)
-    expect(result.current[0]).toBe('requested')
-    expect(stored[entryKey]).toBe(persistedEntry)
-    expect(set).not.toHaveBeenCalled()
-    expect(consoleError).not.toHaveBeenCalled()
-  })
+      expect(thrownBySetter).toBeInstanceOf(ErrorType)
+      expect(result.current[0]).toBe('initial')
+      expect(stored[entryKey]).toBe(persistedEntry)
+      expect(set).not.toHaveBeenCalled()
+      expect(consoleError).not.toHaveBeenCalled()
+    },
+  )
 
-  test('throws on serialization failure without replacing the entry', () => {
+  test('throws on serialization failure without replacing the entry, and shows the value held before the set', () => {
     const persistedEntry = '{"alpha":"one"}'
     const { entryKey, set, stored, definition } = setupSync({ alpha: 'one' })
     const { result } = renderHook(() => usePersistedState<object>(definition, 'gamma', {}))
@@ -124,13 +130,13 @@ describe('write failures', () => {
     })
 
     expect(thrownBySetter).toBeInstanceOf(TypeError)
-    expect(result.current[0]).toBe(circular)
+    expect(result.current[0]).toEqual({})
     expect(stored[entryKey]).toBe(persistedEntry)
     expect(set).not.toHaveBeenCalled()
     expect(consoleError).not.toHaveBeenCalled()
   })
 
-  test('propagates a write-time backend get failure unchanged', () => {
+  test('propagates a write-time backend get failure unchanged, and shows the value held before the set', () => {
     const failure = new Error('get failed')
     const { get, set, definition } = setupSync()
     const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
@@ -145,11 +151,11 @@ describe('write failures', () => {
     })
 
     expect(thrownBySetter).toBe(failure)
-    expect(result.current[0]).toBe('requested')
+    expect(result.current[0]).toBe('initial')
     expect(set).not.toHaveBeenCalled()
   })
 
-  test('propagates a backend set failure unchanged', () => {
+  test('propagates a backend set failure unchanged, and shows the value held before the set', () => {
     const failure = new Error('set failed')
     const { set, definition } = setupSync()
     const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
@@ -164,7 +170,90 @@ describe('write failures', () => {
     })
 
     expect(thrownBySetter).toBe(failure)
-    expect(result.current[0]).toBe('requested')
+    expect(result.current[0]).toBe('initial')
+  })
+
+  test('rolls back to the value held before the set, and keeps that object when another hook writes', () => {
+    const definition = definePersistedState('rollback', localStorageAdapter)
+
+    localStorage.setItem(rollbackEntryKey, JSON.stringify({ a: { n: 5 } }))
+
+    const hookA = renderHook(() => usePersistedState<{ n: number }>(definition, 'a', { n: 0 }))
+    const hookB = renderHook(() => usePersistedState<{ n: number }>(definition, 'b', { n: 0 }))
+    const decodedAtRender = hookA.result.current[0]
+    let thrownBySetter: unknown
+
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('quota exceeded')
+    })
+
+    act(() => {
+      thrownBySetter = catchThrown(() => hookA.result.current[1]({ n: 7 }))
+    })
+
+    expect(thrownBySetter).toEqual(new Error('quota exceeded'))
+    expect(hookA.result.current[0]).toBe(decodedAtRender)
+
+    // The adapter reports this write to every hook of the entry.
+    // The hook still holds the item it decoded, so a report of an unchanged item must not give it a new object.
+    // It would, if the rollback left the hook holding a value of the caller.
+    act(() => {
+      hookB.result.current[1]({ n: 60 })
+    })
+
+    expect(hookA.result.current[0]).toBe(decodedAtRender)
+    expect(localStorage.getItem(rollbackEntryKey)).toBe('{"a":{"n":5},"b":{"n":60}}')
+  })
+
+  test('starts the next updater from the rolled-back value', () => {
+    const { set, readEntry, definition } = setupSync({ a: 10 })
+    const { result } = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+
+    set.mockImplementationOnce(() => {
+      throw new Error('quota exceeded')
+    })
+
+    act(() => {
+      expect(() => result.current[1](previous => previous + 1)).toThrow('quota exceeded')
+    })
+
+    expect(result.current[0]).toBe(10)
+    expect(readEntry()).toEqual({ a: 10 })
+
+    act(() => {
+      result.current[1](previous => previous + 1)
+    })
+
+    expect(result.current[0]).toBe(11)
+    expect(readEntry()).toEqual({ a: 11 })
+  })
+
+  test('keeps a value a landed write left, when a change listener throws', () => {
+    const definition = definePersistedState('rollback', localStorageAdapter)
+
+    localStorage.setItem(rollbackEntryKey, JSON.stringify({ a: 5 }))
+
+    const { result } = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+    const listenerError = new Error('listener failed')
+    let thrownBySetter: unknown
+
+    // A listener on the adapter, as another component's hook would be, that fails once the write has landed.
+    // The adapter reports the hook's own write, and the hook takes that report.
+    // The rollback then sees a newer value than the set took, so it does nothing.
+    const failingListener = (): void => {
+      throw listenerError
+    }
+
+    localStorageAdapter.onChanged.addListener(failingListener)
+    onTestFinished(() => localStorageAdapter.onChanged.removeListener(failingListener))
+
+    act(() => {
+      thrownBySetter = catchThrown(() => result.current[1](7))
+    })
+
+    expect(thrownBySetter).toBe(listenerError)
+    expect(result.current[0]).toBe(7)
+    expect(localStorage.getItem(rollbackEntryKey)).toBe('{"a":7}')
   })
 
   test('propagates a backend remove failure unchanged', () => {

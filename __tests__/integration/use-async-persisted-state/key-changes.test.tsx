@@ -2,6 +2,7 @@ import { useAsyncPersistedState } from '../../../src'
 import React, { Suspense, startTransition, useLayoutEffect } from 'react'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
+import { LayoutSetter } from '../../helpers/layout-setter'
 import { STRICT_MODES, type SuspenseGate, createSuspenseGate, flushPendingWork } from '../../helpers/render-harness'
 import { type DeferredResolve, setupAsync, visit } from './fixtures'
 
@@ -395,5 +396,62 @@ describe('a setter kept while the key changes and changes back', () => {
     })
 
     expect(readEntry()).toEqual({ a: 11, b: 40 })
+  })
+})
+
+type Item = { n: number }
+
+const LayoutSetterParent = ({
+  definition,
+  itemKey,
+  value,
+  onRender,
+  onError,
+}: {
+  definition: AsyncPersistedStateDefinition
+  itemKey: string
+  value: Item
+  onRender: (shown: Item) => void
+  onError: (error: unknown) => void
+}) => {
+  const [shown, setValue] = useAsyncPersistedState<Item>(definition, itemKey, { n: 0 })
+
+  onRender(shown)
+
+  return <LayoutSetter itemKey={itemKey} atKey="b" setValue={setValue} value={value} onError={onError} />
+}
+
+describe('a value set in a layout effect of the commit that changes the key', () => {
+  test('comes back from the load as a copy decoded from storage, not as the object passed', async () => {
+    // Silent, so no report of the write reaches the hook and the load alone brings the stored copy.
+    const { readEntry, definition } = setupAsync({ a: { n: 1 }, b: { n: 2 } }, { ownChanges: 'unreported' })
+    const passed = { n: 102 }
+    let shown: Item | undefined
+    const errors: unknown[] = []
+    const parent = (itemKey: string) => (
+      <LayoutSetterParent
+        definition={definition}
+        itemKey={itemKey}
+        value={passed}
+        onRender={rendered => {
+          shown = rendered
+        }}
+        onError={error => errors.push(error)}
+      />
+    )
+    const { rerender } = render(parent('a'))
+
+    await flushPendingWork()
+    rerender(parent('b'))
+
+    // Until the load of `b` reads behind the write, the object passed is on screen.
+    expect(shown).toBe(passed)
+
+    await waitFor(() => {
+      expect(shown).toEqual({ n: 102 })
+      expect(shown).not.toBe(passed)
+    })
+    expect(errors).toEqual([])
+    expect(readEntry()).toEqual({ a: { n: 1 }, b: { n: 102 } })
   })
 })
