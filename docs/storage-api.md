@@ -127,10 +127,12 @@ more, after every write and removal the definition has queued. It applies the ch
 it: the same item, or for a removal no item for the hook's key. It then replays its pending sets on the change. The
 check's `get` takes a turn in the definition's write queue, so a write queued after the check waits until the check
 has applied. A load waits for a check only when a write was queued after that check. A report the entry has moved
-past is dropped. A report of the item the hook already holds changes nothing and starts no check, with one exception.
-A write or removal of the definition may change that item, and it is under way from the start of its backend call
-until the call returns. Its landing reaches the hook without a check, so a report of the held item in that window may
-come from another writer that stored the item again after the write. The hook checks that report like any other.
+past is dropped. A report of an entry that lacks the hook's key, or that will not parse, changes nothing and starts
+no check: only a removal resets the hook. A report of the item the hook already holds changes nothing and starts no
+check either, with one exception. The exception is a write or removal of the definition that changes that item, while
+it is under way: from the start of its backend call until the call returns or settles. That write's landing reaches
+the hook without a check. A report of the held item in that window may come from another writer that stored the item
+again after the write, so the hook checks that report like any other.
 
 This needs no particular order between a write's promise and its report. It does rely on every change by anyone else
 that remains in storage being reported eventually. A `get` that rejects during this check is reported on
@@ -148,7 +150,8 @@ A definition delivers the writes and removals it makes to its own hooks:
   of the same value reached the hooks during the call.
 - It drops the backend's next report of the entry when that report carries the value it delivered. It
   keeps only the last value it delivered, which is the value the hooks show, and forgets it when its next
-  write or removal starts.
+  write or removal starts. A late report of that value that arrives during the next write therefore reaches
+  the hooks. An asynchronous hook whose item that write changes checks it with one `get`, and drops it.
 - A `clearPersistedState` reads the entry before the removal, unless the last change the definition
   passed to its hooks was a value. It reads when the definition has passed nothing since its hooks
   subscribed. It also reads after a removal, because a hook may hold a value the definition never

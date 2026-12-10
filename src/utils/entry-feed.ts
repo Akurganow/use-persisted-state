@@ -42,7 +42,7 @@ export interface EntryFeed {
   isOwnWrite: (change: StorageChange) => boolean
   /**
    * The entries that the definition's writes and removals under way leave, `undefined` for a removal. A write is under
-   * way from the start of its backend call until the call returns.
+   * way from the start of its backend call until the call returns or settles.
    */
   writesUnderWay: () => (string | undefined)[]
 }
@@ -75,9 +75,6 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   // next own write each clear it. Boxed, because `undefined` is a removal.
   // A report of that value is taken for the backend's echo of the write and dropped. Should another writer have stored
   // the same value, dropping the report is harmless: while the slot is set, it holds the value the hooks show.
-  // The start of the next own write ends that: the write changes the entry, and its landing reaches the hooks without a
-  // check, so another writer's report of that value during the write must reach them. A late echo of the earlier write
-  // then passes too, and an asynchronous hook's check drops it.
   // One slot, not a list of every write awaiting its echo. An older entry of a list is not what the hooks show. On a
   // backend that never reports its own writes, a list could drop a later outside change to that value, and the hooks
   // would stay stale for good. The cost of one slot: when two own writes land before the first echo, a synchronous hook
@@ -146,6 +143,10 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   const begin = (written: string | undefined): PendingWrite => {
     const pending: PendingWrite = { written, isReported: false }
 
+    // The write changes the entry, and its landing reaches the hooks without a check. So another writer's store of the
+    // value the hooks show must reach them during the write, not be dropped as the earlier write's echo. The cost: a
+    // late echo that arrives during the write reaches the hooks too. Each asynchronous hook whose item the write
+    // changes checks it with one read, and drops it.
     awaitingEcho = undefined
 
     pendingWrites.add(pending)

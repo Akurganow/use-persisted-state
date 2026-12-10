@@ -7,7 +7,7 @@ import { requireAsyncDefinition } from './utils/definition'
 import { type AsyncKeyRecord, confirmValue, type SkipCounts, type VisitRun } from './utils/async-definition'
 import useStorageHandler, { type SkipReason } from './utils/use-storage-handler'
 import useKeyRecordState from './utils/use-key-record-state'
-import type { ParseEntry } from './utils/parse-persisted-entry'
+import { createEntryParser, type ParseEntry } from './utils/parse-persisted-entry'
 import {
   isSameStoredSource,
   type PersistedValue,
@@ -43,7 +43,8 @@ function holdsReportedState(
 /**
  * Whether a report the subscription skipped shows that storage moved past `source`, what a report check reported or
  * a load read. `before` holds the counts taken when that check or read started. The read may predate the skipped
- * report, and that report starts no check of its own, with one exception at `isHeldItemChanging`.
+ * report. A skipped report starts no check of its own, except the one `handleSkippedReport` starts while
+ * `isHeldItemChanging` holds. That report is still counted here.
  */
 function isOvertakenBySkip(before: SkipCounts, now: SkipCounts, source: ValueSource): boolean {
   // An 'unchanged' skip found the item the hook holds. A pending check reported another item, and a load may have read
@@ -73,15 +74,19 @@ function passesCheck<T>(
   return !isSameStoredSource(record.valueSource.current, source)
 }
 
+// Parses the entries that writes under way leave. Apart from each definition's parser, so the hooks keep their cached
+// entry, and the hooks that test one write parse its entry once. It holds the last such entry alive.
+const parseWrittenEntry = createEntryParser()
+
 /**
  * Whether a write or removal of the definition under way changes the item the record holds. The landing of that write
  * reaches the hook without a check. So a report of the held item that arrives meanwhile may be another writer that
- * stored the item again after the write, and the hook checks it.
+ * stored the item again after the write, and the hook checks it. An entry a write leaves always parses.
  */
 function isHeldItemChanging<T>(record: AsyncKeyRecord<T>): boolean {
   const held = record.valueSource.current
 
-  return record.feed.writesUnderWay().some(written => !holdsReportedState(record.key, written, held, record.parseEntry))
+  return record.feed.writesUnderWay().some(written => !holdsReportedState(record.key, written, held, parseWrittenEntry))
 }
 
 /**
@@ -153,9 +158,9 @@ export default function useAsyncPersistedState<T>(
 
       const { confirmed } = visitRecord
 
-      // An unchanged report carries the item the hook holds, which is the confirmed value's item. So it is checked as a
-      // report of the confirmed value with that item's source. The check reads after the write has landed and moved
-      // what the hook holds. It applies when storage still holds the reported item.
+      // An unchanged report carries the item of the confirmed value. So the hook checks it as a report of the confirmed
+      // value, with that item's source. The check reads once the write under way has landed, and by then the hook shows
+      // what that write left. If storage still holds the reported item, the check applies it.
       if (reason === 'unchanged' && confirmed && isHeldItemChanging(visitRecord)) {
         applyReportedValue(confirmed.value, visitRecord.valueSource.current)
       }

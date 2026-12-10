@@ -48,7 +48,7 @@ interface LogEntry<T> {
  *   scope, so the hook keeps the record and its subscription. Each render still brings a new definition with its own
  *   feed. A write for the record therefore goes through the record's feed, not the feed of the definition that
  *   writes. `createKeyRecord` in `async-definition.ts` writes it. The subscription in `use-async-persisted-state.ts`
- *   listens to its `changes`, and `handleSkippedReport` there reads its `writesUnderWay`. The writes in
+ *   listens to its `changes`, and `isHeldItemChanging` there reads its `writesUnderWay`. The writes in
  *   `async-definition.ts` deliver through it.
  * - `confirmed`: the last value the hook knows storage to hold, or `undefined` before it knows one. In
  *   `use-async-persisted-state.ts`, the load, a report that passed its check and a write of the definition that the

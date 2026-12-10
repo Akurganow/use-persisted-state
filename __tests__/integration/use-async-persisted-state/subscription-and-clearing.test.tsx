@@ -337,7 +337,7 @@ describe('a write or removal through the definition, on an adapter that reports 
   // The fake settles in microtasks. With this fake, a report at depth 2 lands between the write settling and its
   // delivery. Depths 1 and 3 border it, so a shift by one microtask still leaves a depth in that window.
   test.each([1, 2, 3])(
-    'takes a removal without a check when the adapter reports it %i microtasks after the call',
+    'takes a removal without a check, then shows a set, when the adapter reports each %i microtasks after the call',
     async depth => {
       const { get, definition } = setupAsync({ a: 5 }, { ownChanges: depth, timing: 'microtask' })
       const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
@@ -383,7 +383,7 @@ describe('a write or removal through the definition, on an adapter that reports 
     expect(result.current[0]).toBe(shownBefore)
   })
 
-  test('takes a removal without a check when the adapter reports it after the call settles', async () => {
+  test('shows a set, then takes a removal without a check, when the adapter reports each after the call settles', async () => {
     const { get, deliverChanges, definition } = setupAsync({ a: 5 }, { ownChanges: 'queued' })
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
@@ -703,8 +703,8 @@ describe.each([
     ] as const)(
       "takes the other writer's value once %s settles, on an adapter that does not report its own writes",
       async (_, startHeldCall) => {
-        // Fails if the other writer's report is skipped as unchanged, or dropped as the echo of the write of 9, and the hook
-        // then confirms its own call: it shows 6 or 0.
+        // Fails if the hook confirms its own call over the other writer's 9: it shows 6 or 0. The report of 9 is skipped
+        // as unchanged when nothing checks it. After the own write of 9, it can also be dropped as that write's echo.
         const fixture = setupAsync(item, { ownChanges: 'unreported' })
         const { stored, entryKey, writeExternally, definition } = fixture
         const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
@@ -770,6 +770,44 @@ describe('another writer that removes the item the hook holds while an own write
     await flushPendingWork()
 
     expect(get.mock.calls.length - readsBefore).toBe(1)
+  })
+})
+
+describe("another writer's report while an own write of another key is under way", () => {
+  test('starts no check for a hook whose item the write leaves as it was', async () => {
+    // Fails if every hook checks a report of its item while any write of the definition is under way.
+    const { stored, entryKey, set, get, writeExternally, definition } = setupAsync(
+      { a: 1, b: 2 },
+      { ownChanges: 'unreported' },
+    )
+    renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const hookB = renderHook(() => useAsyncPersistedState<number>(definition, 'b', 0))
+    let settle: () => void = () => undefined
+    const held = new Promise<void>(resolve => {
+      settle = resolve
+    })
+
+    set.mockImplementationOnce(async items => {
+      Object.assign(stored, items)
+      await held
+    })
+    await flushPendingWork()
+
+    const readsBefore = get.mock.calls.length
+    const write = startWrite(() => hookB.result.current[1](3))
+
+    await flushPendingWork()
+    // Leaves `a` as the hook of `a` holds it.
+    writeExternally({ [entryKey]: JSON.stringify({ a: 1, b: 3, c: 4 }) })
+
+    await act(async () => {
+      settle()
+      await write
+    })
+    await flushPendingWork()
+
+    // The write's own read, then the check of the hook of `b`, which held 2 when the report brought 3.
+    expect(get.mock.calls.length - readsBefore).toBe(2)
   })
 })
 
