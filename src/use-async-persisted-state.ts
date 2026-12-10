@@ -56,6 +56,24 @@ function isOvertakenBySkip(before: SkipCounts, now: SkipCounts, source: ValueSou
 }
 
 /**
+ * Whether a report check may apply what a report described as `source`, given the `entry` its read found.
+ * `skipsBefore` holds the skip counts taken when that read started.
+ */
+function passesCheck<T>(
+  record: AsyncKeyRecord<T>,
+  skipsBefore: SkipCounts,
+  entry: string | undefined,
+  source: ValueSource,
+): boolean {
+  if (isOvertakenBySkip(skipsBefore, record.skippedReportCounts, source)) return false
+  // Storage has moved on, and the change that moved it brings its own report.
+  if (!holdsReportedState(record.key, entry, source, record.parseEntry)) return false
+
+  // The handler's skip saw the source at arrival; another check may have applied the item since.
+  return !isSameStoredSource(record.valueSource.current, source)
+}
+
+/**
  * Keeps one key of an asynchronous storage in React state. The setter resolves once the write has landed, and rejects
  * with the write error when the write fails. An updater can run more than once per set, so it must be pure.
  *
@@ -100,22 +118,16 @@ export default function useAsyncPersistedState<T>(
       const { run } = visitRecord
 
       visitRecord
-        .readEntryInTurn(() => {
-          // Counted when the read starts. A report skipped before then is no evidence against this one, because the
-          // read sees the change behind it, such as an own write that landed while the check waited for its turn.
-          const skipsBefore = { ...visitRecord.skippedReportCounts }
-
-          return entry => {
-            if (!run?.isActive) return
-            if (isOvertakenBySkip(skipsBefore, visitRecord.skippedReportCounts, source)) return
-            // Storage has moved on, and the change that moved it brings its own report.
-            if (!holdsReportedState(visitRecord.key, entry, source, visitRecord.parseEntry)) return
-            // The handler's skip saw the source at arrival; another check may have applied the item since.
-            if (isSameStoredSource(visitRecord.valueSource.current, source)) return
+        .readEntryInTurn(
+          // Counted when the read starts. A report skipped earlier is no evidence against this one, because the read
+          // finds the change that report was about, such as an own write that landed while the check waited.
+          () => ({ ...visitRecord.skippedReportCounts }),
+          (entry, skipsBefore) => {
+            if (!run?.isActive || !passesCheck(visitRecord, skipsBefore, entry, source)) return
 
             applyVisitValue(confirmValue(visitRecord, reportedValue), source)
-          }
-        })
+          },
+        )
         .catch((err: unknown) => {
           // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
           console.error("use-persisted-state: Can't read value from storage", err)

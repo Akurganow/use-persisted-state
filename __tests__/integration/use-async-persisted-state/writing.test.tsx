@@ -181,7 +181,7 @@ describe('a function held as the value', () => {
 })
 
 describe('a definition made on every render', () => {
-  test('applies an updater after the earlier set still pending, though its write takes another queue', async () => {
+  test('applies an updater after the earlier set that is still pending, though its write takes another queue', async () => {
     const fake = createFakeAsyncStorage({ entries: { 'persisted_state_hook:fresh': '{"a":1}' }, timing: 'microtask' })
     const { result, rerender } = renderHook(() =>
       useAsyncPersistedState<number>(definePersistedState('fresh', fake.asyncStorage), 'a', 0),

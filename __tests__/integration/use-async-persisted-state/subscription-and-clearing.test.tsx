@@ -637,7 +637,7 @@ describe('another writer that changes the entry while an own write lands', () =>
   })
 })
 
-describe('another writer that changes the entry before an own write settles, on an adapter that does not report it', () => {
+describe('another writer that changes the entry before an own write settles, on an adapter that does not report its own writes', () => {
   test("takes the other writer's value, though the hook skips the delivery of its own write meanwhile", async () => {
     const fake = createFakeAsyncStorage({
       entries: { 'persisted_state_hook:landing': JSON.stringify({ a: 0 }) },

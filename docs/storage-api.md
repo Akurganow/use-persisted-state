@@ -168,7 +168,8 @@ Two own writes that land before the backend reports the first one make the hooks
 again, then the second. This happens on a synchronous backend that reports after `set` returns. It also
 happens on the bundled web storage adapters when a listener calls a setter twice during one delivery,
 because those adapters hold back the reports of both writes until the delivery ends. React then renders
-the hooks once, with the second value.
+the hooks once, with the second value. On an `AsyncStorage`, the hook's check drops the late report of the first
+write instead, because the entry it reads holds the second.
 
 A synchronous `Storage` is read once more as the library subscribes, immediately before
 `addListener`, because the first read happens during render and anything changed before the

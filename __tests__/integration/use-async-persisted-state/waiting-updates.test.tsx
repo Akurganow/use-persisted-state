@@ -259,7 +259,7 @@ describe('an update whose queued write runs before its visit has run its effects
 })
 
 describe('a plain value set before the load', () => {
-  test("gives a later updater a value to show on, until the plain value's write fails", async () => {
+  test("lets a later updater show on the plain value until that value's write fails", async () => {
     const { holdWrites, rejectNextSet, releaseWrites, releaseAndSettle, definition } = setupAsync(
       { a: 1 },
       { deferredReads: 1 },

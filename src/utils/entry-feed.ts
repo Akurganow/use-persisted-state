@@ -72,8 +72,8 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   // the same value, dropping the report is harmless: while the slot is set, it holds the value the hooks show.
   // One slot, not a list of every write awaiting its echo. An older entry of a list is not what the hooks show. On a
   // backend that never reports its own writes, a list could drop a later outside change to that value, and the hooks
-  // would stay stale for good. The cost of one slot: when two own writes land before the first echo, the hooks show the
-  // first value again, then the second.
+  // would stay stale for good. The cost of one slot: when two own writes land before the first echo, a synchronous hook
+  // shows the first value again, then the second. An asynchronous hook's check drops the late report of the first.
   let awaitingEcho: { readonly written: string | undefined } | undefined
   // The changes `isOwnWrite` names. Weak, so a delivered change goes once no listener holds it.
   const ownWrites = new WeakSet<StorageChange>()
@@ -210,8 +210,8 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
     },
     clearSync(readEntry, remove) {
       // After a removal the clear still reads, because a hook may hold a value the feed never passed. An async hook
-      // can confirm another writer's report after the removal, once its check reads behind the clear. A hook that mounted later may have read a
-      // write the backend did not report.
+      // can confirm another writer's report after the removal, once its check reads behind the clear. A hook that
+      // mounted later may have read a write the backend did not report.
       const hasReadValue = !hasPassedValue && readEntry() !== undefined
 
       runSync(undefined, remove, pending => {

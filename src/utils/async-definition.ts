@@ -55,7 +55,8 @@ interface LogEntry<T> {
  * - `pending`: the sets made through this record whose writes have not landed, in call order. `enqueue` adds a set
  *   and removes it once its write lands or fails. The replay and the writes read it.
  * - `latestValue`, `valueSource`: what the record shows, which is the confirmed value with `pending` replayed on it,
- *   and the confirmed value's source. `useKeyRecordState` in `use-key-record-state.ts` writes them when the
+ *   and the confirmed value's source. A set that gives a value replaces what came before it in the replay. An updater
+ *   with no value to start from is skipped, never shown on a guess. `useKeyRecordState` in `use-key-record-state.ts` writes them when the
  *   record takes a value. The subscription reads `valueSource`, so it skips a report of the confirmed item, and the
  *   report check reads it too.
  * - `confirmedCount`: bumped by each confirmed value. `confirmValue` writes it. A load in
@@ -75,7 +76,7 @@ interface LogEntry<T> {
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
   readonly readEntry: () => Promise<string | undefined>
-  readonly readEntryInTurn: (start: () => (entry: string | undefined) => void) => Promise<void>
+  readonly readEntryInTurn: <S>(start: () => S, apply: (entry: string | undefined, started: S) => void) => Promise<void>
   readonly parseEntry: ParseEntry
   readonly feed: EntryFeed
   confirmed: { readonly value: T } | undefined
@@ -85,42 +86,40 @@ export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   run: VisitRun | undefined
 }
 
-interface Replayed<T> {
-  value: T
-  hasValue: boolean
+/**
+ * The value a set gives the record without a value to start from: a plain value, or the value its write computed. An
+ * updater whose write has not computed gives none.
+ */
+function givenValue<T>({ newState, computed }: LogEntry<T>): { readonly value: T } | undefined {
+  if (computed) return computed
+
+  return isFunction(newState) ? undefined : { value: newState }
 }
 
-/** Whether the set gives the record a value without a value to start from: a plain value, or one its write computed. */
-function givesValue<T>({ newState, computed }: LogEntry<T>): boolean {
-  return computed !== undefined || !isFunction(newState)
+/** Whether the record has a value for an updater to start from: a confirmed value, or a pending set that gives one. */
+function canStartUpdater<T>(record: AsyncKeyRecord<T>): boolean {
+  return record.confirmed !== undefined || record.pending.some(entry => givenValue(entry) !== undefined)
 }
 
 /**
- * Whether the record has a value for an updater to start from: a confirmed value, or a pending set that gives one. The
- * same rule as `replay`'s, without running an updater.
+ * Applies `entries` to `start` in order, and returns the value the record shows. A set that gives a value replaces
+ * what came before it, so the result is the last such value with the updaters after it applied. An updater with no
+ * value to start from is skipped, never shown on a guess. `hasStart` says whether `start` is such a value. The setter
+ * and the write's turn run an updater outside the replay, so its error reaches the setter there.
  */
-function hasValue<T>(record: AsyncKeyRecord<T>): boolean {
-  return record.confirmed !== undefined || record.pending.some(givesValue)
-}
+function replay<T>(start: T, hasStart: boolean, entries: readonly LogEntry<T>[]): T {
+  let value = start
+  let canApply = hasStart
 
-/**
- * Applies `entries` to `start` in order, for what the record shows. It skips an updater while there is no value for it
- * to start from, and a later plain value gives one. The setter and the write's turn run an updater outside the replay,
- * so its error reaches the setter there.
- */
-function replay<T>(start: Replayed<T>, entries: readonly LogEntry<T>[]): Replayed<T> {
-  let { value, hasValue } = start
+  for (const entry of entries) {
+    const given = givenValue(entry)
 
-  for (const { newState, computed } of entries) {
-    if (computed) {
-      value = computed.value
-      hasValue = true
-    } else if (!isFunction(newState)) {
-      value = newState
-      hasValue = true
-    } else if (hasValue) {
+    if (given) {
+      value = given.value
+      canApply = true
+    } else if (canApply && isFunction(entry.newState)) {
       try {
-        value = newState(value)
+        value = entry.newState(value)
       } catch {
         // The updater runs again at its write's turn, and its setter rejects with the error then. Until that turn the
         // replay goes on without it.
@@ -128,15 +127,14 @@ function replay<T>(start: Replayed<T>, entries: readonly LogEntry<T>[]): Replaye
     }
   }
 
-  return { value, hasValue }
+  return value
 }
 
 /** Replays the pending sets on the confirmed value, and returns the value the record shows. */
 function replayPending<T>(record: AsyncKeyRecord<T>): T {
   const { confirmed } = record
-  const start = confirmed ? { value: confirmed.value, hasValue: true } : { value: record.initialValue, hasValue: false }
 
-  return replay(start, record.pending).value
+  return confirmed ? replay(confirmed.value, true, record.pending) : replay(record.initialValue, false, record.pending)
 }
 
 /**
@@ -237,14 +235,17 @@ export function createAsyncDefinition(
     return readStoredEntry()
   }
 
-  // Reads as `readEntry` does, within a turn of the chain. `start` runs just before the read and returns what to run on
-  // the entry. So a write queued after the read computes its item only once that has run. Checks do not wait for each
-  // other.
-  const readEntryInTurn = (start: () => (entry: string | undefined) => void): Promise<void> => {
-    const check = entryWrites.then(() => {
-      const apply = start()
+  // Reads as `readEntry` does, within a turn of the chain. `start` runs just before the read, and `apply` runs on the
+  // entry with what `start` returned. So a write queued after the read computes its item only once `apply` has run.
+  // Checks do not wait for each other.
+  const readEntryInTurn = <S>(
+    start: () => S,
+    apply: (entry: string | undefined, started: S) => void,
+  ): Promise<void> => {
+    const check = entryWrites.then(async () => {
+      const started = start()
 
-      return readStoredEntry().then(apply)
+      apply(await readStoredEntry(), started)
     })
 
     turns = Promise.all([turns, check.catch(() => undefined)])
@@ -306,12 +307,12 @@ export function createAsyncDefinition(
     const ahead = record.pending.slice(0, record.pending.indexOf(entry))
 
     // Outside the replay, so an updater that throws here rejects its setter.
-    return getNewValue(entry.newState, replay({ value: start, hasValue: true }, ahead).value)
+    return getNewValue(entry.newState, replay(start, true, ahead))
   }
 
   /**
-   * Logs a set and queues its write. The set shows at once, unless it is an updater with no base yet: that one shows
-   * once the record has a value. When the write lands, the set leaves the log and the stored item becomes the
+   * Logs a set and queues its write. The set shows at once, unless it is an updater with no value to start from yet:
+   * that one shows once the record has a value. When the write lands, the set leaves the log and the stored item becomes the
    * confirmed value. When it fails, the set leaves the log and the rest replays on the confirmed value, with no read.
    * The replay runs an updater again on each value confirmed while it is pending, so an updater must be pure.
    */
@@ -323,7 +324,7 @@ export function createAsyncDefinition(
     // An updater that throws here rejects before it joins the log.
     if (!isFunction(newState)) {
       show(newState, target.valueSource.current)
-    } else if (hasValue(target)) {
+    } else if (canStartUpdater(target)) {
       show(newState(target.latestValue), target.valueSource.current)
     }
 
@@ -347,11 +348,11 @@ export function createAsyncDefinition(
         item => {
           leaveLog()
 
-          // The record confirms its own landed write here, even when the feed already handed it a report of the write,
-          // because a record whose hook does not listen, such as a hidden one, gets no such report. The landed item is
-          // decoded as a report of this write would carry it, so the subscription skips that report as unchanged, and
-          // the hook shows what JSON kept of the value. When JSON drops the item, as it drops
-          // `undefined`, the hook keeps the value the caller set.
+          // The record confirms its own landed write here, even when the feed already handed it a report of the write. A
+          // record whose hook does not listen, such as a hidden one, gets no such report. The landed item is decoded as
+          // a report of this write would carry it, so the subscription skips that report as unchanged, and the hook
+          // shows what JSON kept of the value. When JSON drops the item, as it drops `undefined`, the hook keeps the
+          // value the caller set.
           const landed = readStoredItem(target.parseEntry(item), target.key)
 
           show(confirmValue(target, landed ? (landed.value as T) : written), landed?.source ?? INITIAL_SOURCE)

@@ -79,8 +79,8 @@ function createStorageHandler<T>(
 ) {
   // Invariant the entry feed relies on: a change with a `newValue` never throws here. The parse runs inside a catch.
   // The sync hook's `applyValue` only records state. The async hook's either starts a read and catches its rejection,
-  // or confirms an own write and replays the pending sets. The replay catches what an updater throws. Its `onSkippedReport`
-  // only counts. Nothing here writes, so a feed's delivery never reaches the notifier's limit of 100
+  // or confirms an own write and replays the pending sets. The replay catches what an updater throws. The async hook's
+  // `onSkippedReport` only counts. Nothing here writes, so a feed's delivery never reaches the notifier's limit of 100
   // changes. Only a removal calls user code: a functional initial value, which may throw.
   return (changes: { [key: string]: StorageChange }): void => {
     for (const [key, change] of Object.entries(changes)) {
