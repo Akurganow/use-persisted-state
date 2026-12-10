@@ -294,8 +294,9 @@ describe('a write or removal through the definition, on an adapter that reports 
     })
     await flushPendingWork()
 
-    // A clear reads the entry before it removes it, and the hook checks the removal once.
-    expect(get.mock.calls.length - readsBefore).toBe(4)
+    // The hook last received a value, so the clear removes the entry without reading it. The hook checks the removal
+    // once.
+    expect(get.mock.calls.length - readsBefore).toBe(3)
     expect(result.current[0]).toBe(0)
   })
 
@@ -384,8 +385,9 @@ describe('a write or removal through the definition, on an adapter that reports 
     })
     await flushPendingWork()
 
-    // A clear reads the entry before it removes it, and the hook checks the removal once.
-    expect(get.mock.calls.length - readsBefore).toBe(4)
+    // The hook last received a value, so the clear removes the entry without reading it. The hook checks the removal
+    // once.
+    expect(get.mock.calls.length - readsBefore).toBe(3)
     expect(result.current[0]).toBe(0)
   })
 })

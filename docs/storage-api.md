@@ -142,12 +142,16 @@ A definition delivers the writes and removals it makes to its own hooks:
   hook's check read fails, it lets the next report through, so the backend's report of a delivered
   write can still reach that hook. If the report came before the read failed, the hook waits for the
   next change.
-- A `clearPersistedState` that finds the entry empty delivers no removal, because a backend that reports
-  its own writes reports none. It still issues the removal. On an `AsyncStorage`, another writer can
-  fill the entry between that read and the removal. The removal then deletes that other write, and a
-  backend that does not report its own writes leaves the hooks showing the deleted value.
+- A `clearPersistedState` delivers the removal when the last change the definition passed to its hooks
+  was a value. It judges this when the removal lands. When that change was a removal, the clear delivers
+  nothing. A backend that reports its own writes reports no removal of an absent entry either. The clear
+  still issues the removal.
+- When the definition has passed its hooks no change since they subscribed, the clear reads the entry
+  before the removal and judges by that read. This is the only case in which a clear reads.
+- The clear judges only by changes the definition passed on. A hook that mounts after the hooks
+  received a removal, and reads a value from a write the backend did not report, is not reset.
 - On a storage that keeps nothing, such as an inert bundled web storage adapter, a set still reaches the
-  hooks, but a clear resets none of them, because the storage reads back nothing.
+  hooks, and a later clear resets them.
 - A hook's listener that throws while the removal is delivered makes `clearPersistedState` throw, or
   reject for an asynchronous definition, after the removal has landed. A clear made while the hooks
   receive a change throws none of their errors: the call that started that delivery throws them.

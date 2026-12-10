@@ -1,5 +1,6 @@
 import { clearPersistedState, definePersistedState, usePersistedState } from '../../../src'
 import storage from '../../../src/storages/local-storage'
+import createWebStorage from '../../../src/utils/create-web-storage'
 import React, { useLayoutEffect } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
@@ -284,6 +285,124 @@ describe('a write or removal through the definition, on an adapter that does not
     expect(thrown).toBe(resetError)
     expect(stored[entryKey]).toBeUndefined()
     expect(result.current.second[0]).toBe(-1)
+  })
+
+  test('removes the entry without reading it once a set has reached the hooks', () => {
+    const { get, entryKey, stored, definition } = setupSync()
+    const { result } = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+
+    act(() => {
+      result.current[1](7)
+    })
+
+    get.mockClear()
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
+    expect(get).not.toHaveBeenCalled()
+    expect(stored[entryKey]).toBeUndefined()
+    expect(result.current[0]).toBe(0)
+  })
+
+  test('leaves the hook alone on a second clear, after the first one reset it', () => {
+    const { definition } = setupSync({ a: 5 })
+    const initialValue = vi.fn(() => 0)
+    const { result } = renderHook(() => usePersistedState(definition, 'a', initialValue))
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
+    expect(result.current[0]).toBe(0)
+
+    const callsBefore = initialValue.mock.calls.length
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
+    expect(initialValue).toHaveBeenCalledTimes(callsBefore)
+  })
+
+  test('leaves the hook alone on a second clear, after the first one threw while resetting it', () => {
+    const resetError = new Error('reset failed')
+    let shouldThrow = false
+    const initialValue = vi.fn((): number => {
+      if (shouldThrow) throw resetError
+
+      return 0
+    })
+    const { definition } = setupSync()
+    const { result } = renderHook(() => usePersistedState(definition, 'a', initialValue))
+
+    act(() => {
+      result.current[1](7)
+    })
+
+    shouldThrow = true
+
+    let thrown: unknown
+
+    act(() => {
+      thrown = catchThrown(() => clearPersistedState(definition))
+    })
+
+    expect(thrown).toBe(resetError)
+
+    const callsBefore = initialValue.mock.calls.length
+
+    act(() => {
+      thrown = catchThrown(() => clearPersistedState(definition))
+    })
+
+    expect(thrown).toBeUndefined()
+    expect(initialValue).toHaveBeenCalledTimes(callsBefore)
+  })
+
+  // While no hook listened, the definition heard nothing, so it no longer knows what a new hook shows.
+  test('resets a hook that mounted after every earlier hook left, once those hooks had received a removal', () => {
+    const { entryKey, stored, definition } = setupSync({ a: 5 })
+    const first = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
+    first.unmount()
+    stored[entryKey] = JSON.stringify({ a: 9 })
+
+    const { result } = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+
+    expect(result.current[0]).toBe(9)
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
+    expect(result.current[0]).toBe(0)
+  })
+
+  test('resets the hooks that a set reached, on a storage that keeps nothing', () => {
+    const definition = definePersistedState('inert', createWebStorage(undefined))
+    const { result } = renderHook(() => ({
+      writer: usePersistedState<number>(definition, 'a', 0),
+      sibling: usePersistedState<number>(definition, 'a', 0),
+    }))
+
+    act(() => {
+      result.current.writer[1](7)
+    })
+
+    expect(result.current.sibling[0]).toBe(7)
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
+    expect(result.current.writer[0]).toBe(0)
+    expect(result.current.sibling[0]).toBe(0)
   })
 })
 

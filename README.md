@@ -149,7 +149,7 @@ clearPersistedState(definition) // void
 await clearPersistedState(asyncDefinition) // Promise<void>
 ```
 
-Removes the definition's whole storage entry. Hooks that use the definition fall back to their initial values, even on a storage that does not report its own removals. An entry that was not there is not reported as removed, so nothing resets, as on an [inert](#storage-adapters) adapter. The call reads the entry before it removes it, so a read that fails removes nothing.
+Removes the definition's whole storage entry. Hooks that use the definition fall back to their initial values, even on a storage that does not report its own removals. On an [inert](#storage-adapters) adapter, the hooks that a set reached reset too. Nothing resets when the last change the definition passed to its hooks was a removal. A storage that reports its own removals reports none for an absent entry either. The call reads the entry before it removes it only when the definition has passed its hooks no change since they subscribed. When the call reads the entry, nothing resets if the entry was not there, and a read that fails removes nothing.
 
 It returns `void` for a synchronous definition. It throws a `TypeError` when the storage's `get` returns a promise, before removing anything, and when its `remove` returns a promise, after issuing the removal. It returns `Promise<void>` for an asynchronous definition, whose removal waits behind the writes queued before it. That promise rejects when the read or the removal fails.
 
@@ -349,8 +349,8 @@ they read back nothing and discard every write. That happens without a `window`,
 [HTML Standard](https://html.spec.whatwg.org/multipage/webstorage.html#dom-localstorage) has the storage
 getter throw a `SecurityError` for an opaque origin, such as a sandboxed iframe's. It also lets the browser
 throw one where its policy forbids storage. On an inert adapter, a set still reaches the other hooks of its
-definition, because the definition delivers its own writes. A `clearPersistedState` call resets no hook,
-because the storage reads back nothing.
+definition, because the definition delivers its own writes. A later `clearPersistedState` call resets
+those hooks.
 
 A bundled web storage adapter's `set` and `remove`, called directly with several keys, notify listeners of
 the keys that landed even when a later key fails, then rethrow the failure. If that notification throws too,

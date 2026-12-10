@@ -3,8 +3,10 @@ import type { AsyncPersistedStateDefinition, PersistedStateDefinition } from './
 import { requireDefinition } from './utils/definition'
 
 /**
- * Removes the entry that holds every key of a synchronous definition. Hooks that use the definition reset to their
- * initial values. An entry that holds nothing is removed without resetting any hook.
+ * Removes the entry that holds every key of a synchronous definition, whether or not the entry holds something. Hooks
+ * that use the definition reset to their initial values, unless the last change the definition passed to them was a
+ * removal. When it has passed them no change since they subscribed, the call reads the entry first. The hooks then
+ * reset only if the entry held something.
  *
  * @param definition What `definePersistedState` returned for a synchronous storage.
  * @throws {TypeError} When `definition` is not from `definePersistedState`.
@@ -21,7 +23,8 @@ import { requireDefinition } from './utils/definition'
 export default function clearPersistedState(definition: PersistedStateDefinition): void
 /**
  * Removes the entry that holds every key of an asynchronous definition. The removal joins the queue of
- * writes, so a write queued before it cannot restore what it removed. Hooks reset as for a synchronous definition.
+ * writes, so a write queued before it cannot restore what it removed. Hooks reset as for a synchronous definition, and
+ * the call reads the entry first in the same case.
  *
  * @param definition What `definePersistedState` returned for an asynchronous storage.
  * @returns A promise that resolves once the removal has landed. It rejects when the read before the removal fails,
