@@ -112,7 +112,7 @@ Both work like `useState`: they return the current state and a setter that accep
   - If that read fails, or finds an entry that does not parse, the hook shows the value it held before the set. A load still in flight then applies. With an earlier set still in flight, that value is the earlier set's value, which storage may never have held. The hook then shows it until the next set, load or storage report.
   - A failed read makes the setter reject with an `AggregateError` that holds the write error first and the read error second. An entry that does not parse makes the setter reject with the write error alone.
   - No rollback happens when a newer value has reached the hook since the set. The report of a write that landed before a change listener threw is such a value.
-  - An updater given after a failed set starts from the value the hook then shows.
+  - An updater given after a failed set starts from the value the hook then shows. If the asynchronous hook has no value for its key after the rollback, the updater waits for storage.
 - A setter acts for the key it was returned for: it writes that key, and while the hook shows another key, the set does not show its value.
 - A set made during a render React discards, such as one a suspended transition holds back, writes storage but may not show ([#992](https://github.com/Akurganow/use-persisted-state/issues/992)).
 
@@ -133,10 +133,10 @@ Both work like `useState`: they return the current state and a setter that accep
 - When `key` changes, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.
 - A hook given a definition of another storage or another name behaves as on a key change. It shows `initialValue` until the new entry's value has loaded.
 - An updater given to a setter kept for a key the hook does not show waits until the definition's earlier writes have landed. It then starts from what storage holds, or from the `initialValue` given with that key.
-- An updater given before the hook has a value for its key waits for storage. The hook has no value for its key at mount, after a key change, or after it gets a definition of another storage or name. The updater starts from what storage holds, or from `initialValue` when storage holds nothing.
+- An updater given before the hook has a value for its key waits for storage. The hook has no value for its key at mount, after a key change, or after it gets a definition of another storage or name. A failed set made before the hook had a value leaves it without one when the rollback puts back the value held before the set. The updater starts from what storage holds, or from `initialValue` when storage holds nothing.
 - A set that waits is the exception to the optimistic update: it is shown when its queued write runs.
 - Sets made while such an update waits apply in call order.
-- A set that waits is not shown if reading storage fails, and its promise rejects. One whose queued write runs before the hook's effects have run, or while `<Activity>` hides the hook, resolves but shows only once a later load reads it.
+- A set that waits is not shown if reading storage fails, and its promise rejects. One whose queued write runs before the hook's effects have run, or while `<Activity>` hides the hook, resolves but shows only once a later load reads it. A later failed set whose rollback puts that value back shows it too.
 
 ### `clearPersistedState(definition)`
 

@@ -593,6 +593,48 @@ describe('write failures', () => {
     expect(readEntry()).toEqual({ a: 11 })
   })
 
+  test('shows the value held before a failed set when <Activity> hid the hook during two waiting sets', async () => {
+    const { set, rejectNextSet, holdReads, releaseReads, readEntry, definition } = setupAsync(
+      { a: 10 },
+      { deferredReads: 1, ownChanges: 'unreported' },
+    )
+    const { held, hide, show } = renderInActivity(definition)
+    const writeAsUsual = set.getMockImplementation()
+
+    if (!writeAsUsual) throw new Error('the fake has no set implementation')
+
+    // The load is held, so both updaters wait. The first write lands 11. The second write fails, and so does its read.
+    await flushPendingWork()
+    hide()
+    set.mockImplementationOnce(writeAsUsual)
+    rejectNextSet(new Error('set failed'), new Error('read failed'))
+
+    const first = startWrite(() => held.setter(previous => previous + 1))
+    const second = startWrite(() => held.setter(previous => previous + 1))
+
+    await act(async () => {
+      await first
+      await expect(second).rejects.toBeInstanceOf(AggregateError)
+    })
+
+    // Showing the hook starts a load. That load stays held, so only the rollback can show the first set's value.
+    holdReads()
+    show()
+
+    expect(held.shown).toBe(11)
+
+    const write = startWrite(() => held.setter(previous => previous + 1))
+
+    expect(held.shown).toBe(12)
+
+    await act(async () => {
+      releaseReads()
+      await write
+    })
+
+    expect(readEntry()).toEqual({ a: 12 })
+  })
+
   test('shows what storage holds when the hook is shown again after <Activity> hid it during a failed set', async () => {
     const failure = new Error('set failed')
     const { entryKey, set, stored, holdReads, releaseAndSettle, releaseReads, definition } = setupAsync(

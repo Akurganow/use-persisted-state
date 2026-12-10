@@ -44,7 +44,6 @@ interface FailedSet<V> {
   previous: PriorValue<V>
   /** Read right after the set took its value, so a later take shows that a newer value overtook the set. */
   takenCountAfterSet: number
-  isShown: boolean
 }
 
 /** The two ways a failed set settles. Both do nothing once a newer value has reached the record. */
@@ -182,7 +181,7 @@ function takeSet<R extends KeyRecord<unknown>>(
   if (isShown) applyValue(target, newValue, CALLER_SOURCE)
   else takeValue(target, newValue, CALLER_SOURCE)
 
-  return { previous, takenCountAfterSet: target.takenCount, isShown }
+  return { previous, takenCountAfterSet: target.takenCount }
 }
 
 function createRollback<R extends KeyRecord<unknown>>(
@@ -194,8 +193,10 @@ function createRollback<R extends KeyRecord<unknown>>(
   // A newer value that reached the record after the set took its own is the one to keep.
   const isOvertaken = (): boolean => target.takenCount !== failed.takenCountAfterSet
 
-  // A hidden hook keeps its committed record, so a rollback still reaches it. A revisit of the key commits a new
-  // record with the same visit identity, which the reducer cannot tell apart; a late rollback must not reach it.
+  // The rollback shows its value even for a set the hook took while hidden, because the next updater starts from what
+  // the record holds. A hidden hook keeps its committed record, so a rollback still reaches it. A revisit of the key
+  // commits a new record with the same visit identity, which the reducer cannot tell apart. A late rollback must not
+  // reach that record.
   // A record that a render has not committed yet shows its rolled-back value when that render commits.
   const show = (value: ValueOf<R>): void => {
     if (committedRecord.current === target) dispatch({ kind: 'value', record: target, value })
@@ -208,9 +209,7 @@ function createRollback<R extends KeyRecord<unknown>>(
     if (isOvertaken()) return
 
     undoTake(target, failed.previous)
-
-    // A set the hook took while hidden never reached the screen.
-    if (failed.isShown) show(failed.previous.value)
+    show(failed.previous.value)
   }
 
   return {
@@ -226,9 +225,6 @@ function createRollback<R extends KeyRecord<unknown>>(
       if (isOvertaken()) return
 
       takeValue(target, value, source)
-
-      // Shown even for a set the hook took while hidden: the next updater starts from this value, so the screen
-      // shows it too.
       show(value)
     },
   }
