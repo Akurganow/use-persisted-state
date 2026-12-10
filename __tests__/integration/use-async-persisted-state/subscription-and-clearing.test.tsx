@@ -236,6 +236,41 @@ describe('a write or removal through the definition, on an adapter that does not
   })
 })
 
+describe('an outside report of the entry an own write leaves, while that write is under way', () => {
+  // `null` and `NaN` serialize to the same entry, so the outside report matches both the first write's echo slot and
+  // the pending second write.
+  test("still delivers the write when the report was dropped as an earlier write's echo", async () => {
+    const { entryKey, holdWrites, releaseWrites, writeExternally, definition } = setupAsync(
+      { a: 5 },
+      { ownChanges: 'unreported' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState<number | null>(definition, 'a', 0))
+
+    await flushPendingWork()
+    await act(async () => {
+      await result.current[1](null)
+    })
+    await flushPendingWork()
+
+    holdWrites()
+
+    const secondWrite = startWrite(() => result.current[1](Number.NaN))
+
+    await flushPendingWork()
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: null }) })
+    })
+    await act(async () => {
+      releaseWrites()
+      await secondWrite
+    })
+    await flushPendingWork()
+
+    // The writer holds the value decoded from storage, not the `NaN` it was given.
+    expect(result.current[0]).toBeNull()
+  })
+})
+
 // The hook reads the entry once to check each change it receives, so its reads count the deliveries.
 describe('a write or removal through the definition, on an adapter that reports its own writes', () => {
   test('reaches the hook once when the adapter reports it inside the call', async () => {
@@ -281,6 +316,47 @@ describe('a write or removal through the definition, on an adapter that reports 
 
     expect(initialValue).toHaveBeenCalledTimes(callsBefore)
     expect(result.current[0]).toBe(shownBefore)
+  })
+
+  test("lets the adapter's later report through to a hook whose check of the delivered write failed", async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    const { get, deliverChanges, definition } = setupAsync({ a: 1 }, { ownChanges: 'queued' })
+    const writer = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const sibling = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    expect(sibling.result.current[0]).toBe(1)
+
+    // From here, the first read is the write's own, and it passes. The next two are the checks of the delivered write,
+    // and they fail.
+    const read = get.getMockImplementation()
+    let readCount = 0
+
+    get.mockImplementation(async keys => {
+      readCount += 1
+
+      if (readCount === 2 || readCount === 3) throw new Error('read failed')
+      if (!read) throw new Error('no get implementation')
+
+      return read(keys)
+    })
+
+    await act(async () => {
+      await writer.result.current[1](2)
+    })
+    await flushPendingWork()
+
+    expect(consoleError).toHaveBeenCalledTimes(2)
+    expect(sibling.result.current[0]).toBe(1)
+
+    await act(async () => {
+      deliverChanges()
+    })
+    await flushPendingWork()
+
+    expect(sibling.result.current[0]).toBe(2)
   })
 
   test('reaches the hook once when the adapter reports it after the call settles', async () => {

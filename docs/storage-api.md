@@ -135,10 +135,13 @@ definition included, still reach a hook only through a report.
 A definition delivers the writes and removals it makes to its own hooks:
 
 - It delivers each one after the backend call returns or resolves.
-- It delivers nothing when the call throws or rejects, when no hook listens, or when the backend
-  reported the same value during the call.
+- It delivers nothing when the call throws or rejects, when no hook listens, or when a backend report
+  of the same value reached the hooks during the call.
 - It drops the backend's next report of the entry when that report carries the value it delivered. It
-  keeps only the last value it delivered, which is the value the hooks show.
+  keeps only the last value it delivered, which is the value the hooks show. After an asynchronous
+  hook's check read fails, it lets the next report through, so the backend's report of a delivered
+  write can still reach that hook. If the report came before the read failed, the hook waits for the
+  next change.
 - A `clearPersistedState` that finds the entry empty delivers no removal, because a backend that reports
   its own writes reports none. It still issues the removal. On an `AsyncStorage`, another writer can
   fill the entry between that read and the removal. The removal then deletes that other write, and a
