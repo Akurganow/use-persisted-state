@@ -257,7 +257,8 @@ describe('hooks that share one entry', () => {
 
     await flushPendingWork()
 
-    // The second hook checks the delivered 20 when this updater is called, and the updater's write waits for that check.
+    // The definition hands the 20 to the second hook as its own write, so that hook has confirmed it when this updater
+    // is called.
     await act(async () => {
       await result.current.first[1](20)
       await result.current.second[1](previous => previous + 1)

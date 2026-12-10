@@ -530,6 +530,37 @@ describe('a removal another writer makes', () => {
   })
 })
 
+describe('another writer that changes the entry while an own write lands', () => {
+  test('takes the change it stores after the own write and reports before that write settles', async () => {
+    const { entryKey, asyncStorage, writeExternally, readEntry, definition } = setupAsync(
+      { a: 1 },
+      { ownChanges: 'immediate', timing: 'microtask' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    let hasWritten = false
+
+    await flushPendingWork()
+
+    // Runs when the backend reports the own 7, before the `set` call settles.
+    asyncStorage.onChanged.addListener(changes => {
+      const entry = changes[entryKey]?.newValue
+
+      if (hasWritten || typeof entry !== 'string' || JSON.parse(entry).a !== 7) return
+
+      hasWritten = true
+      writeExternally({ [entryKey]: JSON.stringify({ a: 5 }) })
+    })
+
+    await act(async () => {
+      await result.current[1](7)
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: 5 })
+    expect(result.current[0]).toBe(5)
+  })
+})
+
 describe('an updater called from a storage listener when the entry changes', () => {
   const entryKey = 'persisted_state_hook:count'
   const countOf = (entry: string | undefined): unknown => (entry === undefined ? undefined : JSON.parse(entry).count)

@@ -484,7 +484,7 @@ describe('a failed write made while rendering the mount', () => {
     setRejection = undefined
   })
 
-  test('shows at the commit what a write that failed before the commit left, when React commits in a later time slice', async () => {
+  test('shows at the commit what a write that failed between two time slices left', async () => {
     // Outside `act`, so React slices the transition across tasks as it does in a browser. React yields about every
     // 5 ms, so each slow sibling ends a slice.
     const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }

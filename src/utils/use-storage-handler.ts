@@ -78,8 +78,9 @@ function createStorageHandler<T>(
   isOwnWrite: ((change: StorageChange) => boolean) | undefined,
 ) {
   // Invariant the entry feed relies on: a change with a `newValue` never throws here. The parse runs inside a catch.
-  // The sync hook's `applyValue` only records state. The async hook's starts a read whose rejection it catches, and its
-  // `onSkippedReport` only counts. Nothing here writes, so a feed's delivery never reaches the notifier's limit of 100
+  // The sync hook's `applyValue` only records state. The async hook's either starts a read whose rejection it catches,
+  // or confirms an own write and replays the pending sets, which catches what an updater throws. Its `onSkippedReport`
+  // only counts. Nothing here writes, so a feed's delivery never reaches the notifier's limit of 100
   // changes. Only a removal calls user code: a functional initial value, which may throw.
   return (changes: { [key: string]: StorageChange }): void => {
     for (const [key, change] of Object.entries(changes)) {

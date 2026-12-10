@@ -12,7 +12,10 @@ import { CALLER_SOURCE, type PersistedValue, type ValueSource } from './get-pers
 export interface KeyRecord<T> extends VisitScope {
   readonly key: string
   readonly initialValue: T | (() => T)
-  /** What updaters start from: it runs ahead of the screen while a transition holds a set back. */
+  /**
+   * What the hook shows and what a set shows on: it runs ahead of the screen while a transition holds a set back. An
+   * asynchronous write starts from its record's confirmed value instead, as `AsyncKeyRecord` explains.
+   */
   readonly latestValue: T
   /** Bumped by every value the record takes, so work in flight can tell that a newer value overtook it. */
   readonly takenCount: number
@@ -32,7 +35,7 @@ function isSameVisit(a: VisitIdentity, b: VisitIdentity): boolean {
   return a.key === b.key && a.visitStorage === b.visitStorage && a.visitEntry === b.visitEntry
 }
 
-/** How a hook writes what its setters set. It must keep its identity, because the setter's depends on it. */
+/** How a hook writes what its setters set. It must keep its identity, because the setter's identity depends on it. */
 export type SetterPersistence<R extends KeyRecord<unknown>> = DirectPersistence<R> | LoggedPersistence<R>
 
 /**
@@ -148,11 +151,11 @@ function noteRendering(record: KeyRecord<unknown>): void {
 // so it never dispatches.
 const unshownValues = new WeakSet<KeyRecord<unknown>>()
 
-// Used for a value the record takes after the set that caused it: a rolled-back write, or a logged set's value. It
-// shows even while a hidden hook keeps its committed record, because the next updater starts from what the record
-// holds. A revisit of the key commits a new record with the same visit identity, which the reducer cannot tell apart,
-// so a late value must not reach that record. A mount in its render's run acts as committed, because its reducer took
-// the set.
+// Shows a value the record takes after the set that caused it, such as a rolled-back write or a logged set's value. The
+// value shows while a hidden hook keeps its committed record, because the next updater starts from what the record
+// holds. A revisit of the key commits a new record with the same visit identity, and the reducer cannot tell the two
+// apart. So a late value reaches only the record that is acting. A mount in its render's run acts as committed,
+// because its reducer took the set.
 function showWhereActing<R extends KeyRecord<unknown>>(
   target: R,
   value: ValueOf<R>,

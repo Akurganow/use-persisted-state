@@ -24,7 +24,8 @@ export interface EntryFeed {
   /**
    * Whether `change` is one the feed delivered for a write or removal of its own definition, or the backend's report of
    * such a write that arrived while the write was under way. Either reaches the hooks during that write's turn in the
-   * definition's queue, so no newer write of the definition has landed yet.
+   * definition's queue, so no newer write of the definition has landed yet. It tells them apart by the identity of
+   * the change object, which the notifier passes to every listener as it is.
    */
   isOwnWrite: (change: StorageChange) => boolean
 }
@@ -65,6 +66,11 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   // The changes `isOwnWrite` names. Weak, so a delivered change goes once no listener holds it.
   const ownWrites = new WeakSet<StorageChange>()
 
+  /**
+   * Passes the backend's reports of the entry to the hooks. A report that matches an own write still under way stands
+   * in for that write's delivery. The hooks confirm it without a check, as they confirm the feed's own delivery of a
+   * write, because both reach them during the write's turn in the definition's queue.
+   */
   const onStorageChanged: StorageChangeListener = changes => {
     if (!Object.hasOwn(changes, entryKey)) return
 

@@ -319,6 +319,73 @@ describe('write failures', () => {
     expect(readEntry()).toEqual({ a: 6 })
   })
 
+  test('keeps showing a later plain value when the write of an earlier waiting updater fails', async () => {
+    const failure = new Error('set failed')
+    const { set, holdWrites, releaseWrites, readEntry, releaseAndSettle, definition } = setupAsync(
+      { a: 10 },
+      { deferredReads: 1, ownChanges: 'unreported' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    // The first write fails. The later ones are held, so the screen right after the failure stays in view.
+    set.mockRejectedValueOnce(failure)
+    holdWrites()
+
+    // The load is held, so the updaters wait for a value, and the plain 5 shows at once.
+    const failedWrite = startWrite(() => result.current[1](previous => previous + 1)).catch((error: unknown) => error)
+    const laterWrites = [
+      startWrite(() => result.current[1](previous => previous + 10)),
+      startWrite(() => result.current[1](5)),
+    ]
+
+    expect(result.current[0]).toBe(5)
+
+    await act(async () => {
+      expect(await failedWrite).toBe(failure)
+    })
+
+    // The 5 is still pending, so the hook does not go back to its initial value.
+    expect(result.current[0]).toBe(5)
+
+    await act(async () => {
+      releaseWrites()
+      await Promise.all(laterWrites)
+    })
+    await releaseAndSettle()
+
+    expect(result.current[0]).toBe(5)
+    expect(readEntry()).toEqual({ a: 5 })
+  })
+
+  test('lets an earlier write land when a pending updater throws on the value that write confirms', async () => {
+    const { readEntry, definition } = setupAsync({ a: 1 }, { ownChanges: 'unreported' })
+    const { result } = renderHook(() => useAsyncPersistedState<number | null>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    // JSON stores `NaN` as `null`. The updater accepts the `NaN` it is shown on, and throws on the `null` that the
+    // landed write confirms, so the replay at that landing meets the error before the updater's own turn.
+    const failure = new Error('updater failed')
+    const updater = (previous: number | null): number => {
+      if (previous === null) throw failure
+
+      return 2
+    }
+
+    await act(async () => {
+      const earlierWrite = result.current[1](Number.NaN)
+      const updaterWrite = result.current[1](updater)
+
+      await expect(earlierWrite).resolves.toBeUndefined()
+      await expect(updaterWrite).rejects.toBe(failure)
+    })
+
+    expect(result.current[0]).toBeNull()
+    expect(readEntry()).toEqual({ a: null })
+  })
+
   test('rejects with the write error and shows its confirmed value when the failed write left a corrupt entry', async () => {
     const failure = new Error('set failed')
     const { entryKey, stored, set, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
@@ -455,7 +522,7 @@ describe('write failures', () => {
     expect(readEntry()).toEqual({ a: 7 })
   })
 
-  test('keeps the next updater waiting for a value on reveal when <Activity> hid the hook during a failed waiting set', async () => {
+  test('keeps the next updater waiting on reveal after a failed waiting set under <Activity>', async () => {
     const failure = new Error('set failed')
     const { set, holdReads, releaseReads, readEntry, definition } = setupAsync(
       { a: 10 },

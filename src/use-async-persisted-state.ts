@@ -56,7 +56,8 @@ function isOvertakenBySkip(before: SkipCounts, now: SkipCounts, source: ValueSou
 }
 
 /**
- * Keeps one key of an asynchronous storage in React state. The setter resolves once the write has landed.
+ * Keeps one key of an asynchronous storage in React state. The setter resolves once the write has landed, and rejects
+ * with the write error when the write fails. An updater can run more than once per set, so it must be pure.
  *
  * @param definition What `definePersistedState` returned for an asynchronous storage.
  * @throws {TypeError} When `definition` is not from `definePersistedState`, or is one of a synchronous
@@ -96,12 +97,12 @@ export default function useAsyncPersistedState<T>(
         return
       }
 
-      const { run, landedCount } = visitRecord
+      const { run } = visitRecord
       const skipsBefore = { ...visitRecord.skippedReportCounts }
 
-      visitRecord.readEntryInTurn().then(
-        entry => {
-          if (!run?.isActive || visitRecord.landedCount !== landedCount) return
+      visitRecord
+        .readEntryInTurn(entry => {
+          if (!run?.isActive) return
           if (isOvertakenBySkip(skipsBefore, visitRecord.skippedReportCounts, source)) return
           // Storage has moved on, and the change that moved it brings its own report.
           if (!holdsReportedState(visitRecord.key, entry, source, visitRecord.parseEntry)) return
@@ -109,12 +110,11 @@ export default function useAsyncPersistedState<T>(
           if (isSameStoredSource(visitRecord.valueSource.current, source)) return
 
           applyVisitValue(confirmValue(visitRecord, reportedValue), source)
-        },
-        (err: unknown) => {
+        })
+        .catch((err: unknown) => {
           // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
           console.error("use-persisted-state: Can't read value from storage", err)
-        },
-      )
+        })
     },
     [visitRecord, applyVisitValue],
   )

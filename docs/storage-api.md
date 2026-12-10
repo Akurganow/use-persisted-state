@@ -119,20 +119,21 @@ The extension adapters fire their listeners only from the browser's own `onChang
 their own `set` or `remove`, so a write inside their listeners does not nest a delivery.
 
 On an `AsyncStorage`, a write or removal the definition makes itself reaches its hooks without a check. The
-definition delivers it, or passes on the backend's report of it that arrives while it is under way, during that
-write's turn in its queue. No newer write of the definition can have landed by then. Every other change that would
-reach a hook is checked before it is applied: the hook calls
-`get` for the entry once more, after every write and removal the definition has queued, and applies the
-change only if the entry still holds it — the same item, or for a removal no item for the hook's key —
-and no write of that hook has landed meanwhile. Sets the hook made meanwhile replay on the change. The
-check's `get` takes a turn in the definition's write queue, so a write queued after the check waits until
-the check has applied. A load does not wait for it. A report the entry has moved past is dropped. This
-needs no particular order between a write's promise and its report, but it does rely on every change
-by anyone else that remains in storage being reported eventually. A `get` that rejects during this
-check is reported on `console.error`, and the change is not applied: the hook keeps its value until a
-later change is reported, because applying a change it could not check might step back past a newer
-write. An entry that will not parse when read back confirms no change; its own report is the one that
-logs it.
+definition delivers it during that write's turn in its queue. A backend report of it that arrives while the write is
+under way counts the same. No newer write of the definition can have landed by then.
+
+Every other change that would reach a hook is checked before it is applied. The hook calls `get` for the entry once
+more, after every write and removal the definition has queued. It applies the change only if the entry still holds
+it: the same item, or for a removal no item for the hook's key. It then replays its pending sets on the change. The
+check's `get` takes a turn in the definition's write queue, so a write queued after the check waits until the check
+has applied. A load waits for a check only when a write was queued after that check. A report the entry has moved
+past is dropped.
+
+This needs no particular order between a write's promise and its report, but it does rely on every change by anyone
+else that remains in storage being reported eventually. A `get` that rejects during this check is reported on
+`console.error`, and the change is not applied. The hook keeps its value until a later change is reported, because
+applying a change it could not check might step back past a newer write. An entry that will not parse when read back
+confirms no change; its own report is the one that logs it.
 
 A backend need not report its own writes, on either kind of storage. Changes from anyone else, another
 definition included, still reach a hook only through a report.
