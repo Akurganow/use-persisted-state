@@ -4,6 +4,7 @@ import type { AsyncStorage, Storage, StorageChange } from '../@types/storage'
 import isFunction from '@plq/is/is-function'
 import parsePersistedEntry, { type ParseEntry, type PersistedEntry } from './parse-persisted-entry'
 import { INITIAL_SOURCE, isSameStoredSource, readStoredItem, type ValueSource } from './get-persisted-value'
+import { markHookListener } from './change-notifier'
 
 /**
  * Why the subscription skipped a reported change: `'unchanged'` when the item matches the held value, `'absent'` when
@@ -168,6 +169,9 @@ export default function useStorageHandler<T>(
       onSkippedReport,
     )
 
+    // A bundled adapter's notifier delivers to a marked listener before its other listeners. A custom adapter
+    // ignores the mark.
+    markHookListener(handleStorage)
     storage.onChanged.addListener(handleStorage)
 
     return () => storage.onChanged.removeListener(handleStorage)

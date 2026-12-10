@@ -100,6 +100,13 @@ These adapters report every `set`, even one that leaves the value as it was. Wit
 that writes on every change would never let a delivery end. Once listeners have written more than 100
 changes during one delivery, these adapters drop the rest and throw an error that names the cause.
 
+The bundled adapters deliver each change to the library's own hook listeners first, then to the other
+listeners, each group in subscription order. A `usePersistedState` updater passed from another listener
+starts from the change being delivered. The library marks its own hook listeners. Only the bundled
+notifier reads that mark, and the mark is not public. A custom adapter delivers in an order it chooses.
+An updater passed from a listener that runs before the hook's listener starts from the value before the
+change.
+
 The extension adapters fire their listeners only from the browser's own `onChanged` event, never inside
 their own `set` or `remove`, so a write inside their listeners does not nest a delivery.
 
