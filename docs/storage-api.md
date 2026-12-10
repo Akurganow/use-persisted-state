@@ -156,6 +156,9 @@ A definition delivers the writes and removals it makes to its own hooks:
 - A hook's listener that throws while the removal is delivered makes `clearPersistedState` throw, or
   reject for an asynchronous definition, after the removal has landed. A clear made while the hooks
   receive a change throws none of their errors: the call that started that delivery throws them.
+- A hook whose reset threw keeps the value it showed. The definition has already passed the removal, so
+  a later clear reads the absent entry and delivers nothing. The next value that reaches the hook
+  replaces it.
 
 Two own writes that land before the backend reports the first one make the hooks show the first value
 again, then the second. This happens on a synchronous backend that reports after `set` returns. It also

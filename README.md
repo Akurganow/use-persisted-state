@@ -153,7 +153,7 @@ Removes the definition's whole storage entry. Hooks that use the definition fall
 
 It returns `void` for a synchronous definition. It throws a `TypeError` when the storage's `get` returns a promise, before removing anything, and when its `remove` returns a promise, after issuing the removal. It returns `Promise<void>` for an asynchronous definition, whose removal waits behind the writes queued before it. That promise rejects when the read or the removal fails.
 
-A hook whose functional `initialValue` throws while it resets makes the call throw, or its promise reject, after the removal has landed. That happens when the definition delivers the removal itself, and when the storage rethrows its listeners' errors, as the bundled web storage adapters do. The hooks of one definition count as one listener. Several hook errors form one `AggregateError`, which sits inside the outer one when other listeners threw too.
+A hook whose functional `initialValue` throws while it resets makes the call throw, or its promise reject, after the removal has landed. That happens when the definition delivers the removal itself, and when the storage rethrows its listeners' errors, as the bundled web storage adapters do. The hooks of one definition count as one listener. Several hook errors form one `AggregateError`, which sits inside the outer one when other listeners threw too. Such a hook keeps the value it showed. A later `clearPersistedState` call does not reset it while the entry is absent, because the definition has already passed the removal to its hooks. The next value that reaches the hook replaces it.
 
 ### Keeping definitions and storages stable
 
@@ -350,7 +350,7 @@ they read back nothing and discard every write. That happens without a `window`,
 getter throw a `SecurityError` for an opaque origin, such as a sandboxed iframe's. It also lets the browser
 throw one where its policy forbids storage. On an inert adapter, a set still reaches the other hooks of its
 definition, because the definition delivers its own writes. A later `clearPersistedState` call resets
-those hooks.
+those hooks, except a hook whose reset threw (see [`clearPersistedState`](#clearpersistedstatedefinition)).
 
 A bundled web storage adapter's `set` and `remove`, called directly with several keys, notify listeners of
 the keys that landed even when a later key fails, then rethrow the failure. If that notification throws too,
