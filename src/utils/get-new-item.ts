@@ -11,5 +11,12 @@ export default function getNewItem<T>(key: string, persistedItem: string | undef
 
   // Spread and a computed key define own properties; assigning instead would lose
   // a sibling hook's `__proto__` key. See PersistedEntry.
-  return JSON.stringify({ ...persist, [key]: newValue })
+  const entry: Record<string, unknown> = { ...persist, [key]: newValue }
+
+  // `JSON.stringify` would serialize what a `toJSON` function returns in place of the whole entry, and every sibling
+  // key would be lost. JSON omits a function under any other key, so this one is omitted too. `typeof` is the test
+  // `JSON.stringify` applies, so async and generator functions are caught as well.
+  if (typeof entry.toJSON === 'function') delete entry.toJSON
+
+  return JSON.stringify(entry)
 }
