@@ -293,7 +293,6 @@ describe('a report dropped as the echo of one own write, while another own write
 
     // The feed drops this report as the echo of the landed write.
     fake.writeExternally({ [entryKey]: '{"a":2}' })
-    await flushPendingWork()
     // The sibling's check of this report reads behind the queue of `first`, so it applies 3.
     fake.writeExternally({ [entryKey]: '{"a":3}' })
     await flushPendingWork()
