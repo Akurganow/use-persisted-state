@@ -509,7 +509,6 @@ describe('a write or removal through the definition, on an adapter that does not
   })
 })
 
-// Each definition's feed listens to the whole storage, so it must pass over another entry's change.
 describe("a clear's late report after a set that failed without writing", () => {
   test('is dropped as the echo of the removal, so the hook keeps its reset value', () => {
     // Fails if a synchronous write clears the awaited echo when it starts: the late report resets the hook again, and
@@ -568,6 +567,7 @@ describe("a clear's late report after a set that failed without writing", () => 
   })
 })
 
+// Each definition's feed listens to the whole storage, so it must pass over another entry's change.
 describe('a change to another entry of the same storage', () => {
   test("leaves the hook alone and does not fail the other definition's write", () => {
     const first = definePersistedState('feed_first', storage)
