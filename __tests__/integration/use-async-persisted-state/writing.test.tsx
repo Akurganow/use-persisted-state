@@ -4,7 +4,8 @@ import { useEffect } from 'react'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import type { AsyncStorage } from '../../../src/@types/storage'
 import { flushPendingWork } from '../../helpers/render-harness'
-import { setupAsync, visit } from './fixtures'
+import { startWrite } from '../../helpers/outcomes'
+import { createFakeAsyncStorage, setupAsync, visit } from './fixtures'
 import { countItemSerializations } from '../../helpers/count-item-serializations'
 
 describe('hook defined correctly', () => {
@@ -176,6 +177,36 @@ describe('a function held as the value', () => {
     })
 
     expect(readEntry()).toEqual({ f: 'function' })
+  })
+})
+
+describe('a definition made on every render', () => {
+  test('applies an updater after the earlier set still pending, though its write takes another queue', async () => {
+    const fake = createFakeAsyncStorage({ entries: { 'persisted_state_hook:fresh': '{"a":1}' }, timing: 'microtask' })
+    const { result, rerender } = renderHook(() =>
+      useAsyncPersistedState<number>(definePersistedState('fresh', fake.asyncStorage), 'a', 0),
+    )
+
+    await flushPendingWork()
+    fake.holdWrites()
+
+    // Each render's definition has a write queue of its own. The updater's write therefore takes its turn while the
+    // earlier write, from the first definition, is still held.
+    const earlierWrite = startWrite(() => result.current[1](7))
+
+    await flushPendingWork()
+    rerender()
+
+    const laterWrite = startWrite(() => result.current[1](previous => previous + 1))
+
+    await flushPendingWork()
+    await act(async () => {
+      fake.releaseWrites()
+      await earlierWrite
+      await laterWrite
+    })
+
+    expect(JSON.parse(fake.stored['persisted_state_hook:fresh'])).toEqual({ a: 8 })
   })
 })
 

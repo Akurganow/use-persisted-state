@@ -5,7 +5,8 @@ import { createChangeNotifier, markHookListener } from './change-notifier'
  * The changes of one definition's entry, for that definition's hooks. A backend may skip reports of its own writes
  * (`docs/storage-api.md`), so the feed delivers each write and removal the definition makes itself. When the backend
  * reports that write as well, the feed passes the change to the hooks once. The exception: when two own writes land
- * before the backend reports the first, the hooks show the first value again, then the second.
+ * before the backend reports the first, a synchronous hook shows the first value again, then the second. An
+ * asynchronous hook checks the late report of the first write and drops it.
  */
 export interface EntryFeed {
   /** What the definition's hooks subscribe to. It passes on only the changes of the definition's entry. */
@@ -33,10 +34,10 @@ export interface EntryFeed {
   /** As `clearSync`, for backend calls that settle later: the feed delivers after `remove` resolves. */
   clearAsync: (readEntry: () => Promise<string | undefined>, remove: () => Promise<void>) => Promise<void>
   /**
-   * Whether `change` is one the feed delivered for a write or removal of its own definition, or the backend's report of
-   * such a write that arrived while the write was under way. Either reaches the hooks during that write's turn in the
-   * definition's queue, so no newer write of the definition has landed yet. It tells them apart by the identity of
-   * the change object, which the notifier passes to every listener as it is.
+   * Whether `change` is one the feed delivered for a write or removal of its own definition. A backend report of such a
+   * write that arrived while the write was under way counts too. Either reaches the hooks during that write's turn in
+   * the definition's queue, so no newer write of the definition has landed yet. The feed recognises such a change by
+   * the identity of the change object, which the notifier passes to every listener as it is.
    */
   isOwnWrite: (change: StorageChange) => boolean
 }

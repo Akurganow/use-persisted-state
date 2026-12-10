@@ -329,7 +329,8 @@ describe('write failures', () => {
 
     await flushPendingWork()
 
-    // The first write fails. The later ones are held, so the screen right after the failure stays in view.
+    // The first write fails. The later writes are held, so nothing changes the screen between the failure and the
+    // assertion after it.
     set.mockRejectedValueOnce(failure)
     holdWrites()
 

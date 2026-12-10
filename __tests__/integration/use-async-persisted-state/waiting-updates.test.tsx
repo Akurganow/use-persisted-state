@@ -258,6 +258,40 @@ describe('an update whose queued write runs before its visit has run its effects
   })
 })
 
+describe('a plain value set before the load', () => {
+  test("gives a later updater a value to show on, until the plain value's write fails", async () => {
+    const { holdWrites, rejectNextSet, releaseWrites, releaseAndSettle, definition } = setupAsync(
+      { a: 1 },
+      { deferredReads: 1 },
+    )
+    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const failure = new Error('set failed')
+
+    await flushPendingWork()
+    holdWrites()
+    rejectNextSet(failure)
+
+    // The load is held. The plain 7 gives the hook a value, so the updater shows on it at once.
+    const failedWrite = startWrite(() => hook.result.current[1](7)).catch((error: unknown) => error)
+    const laterWrite = startWrite(() => hook.result.current[1](previous => previous + 1))
+
+    expect(hook.result.current[0]).toBe(8)
+
+    await act(async () => {
+      expect(await failedWrite).toBe(failure)
+    })
+
+    // Without the 7 the hook has no value again, so the updater waits for one, and the hook shows its initial value.
+    expect(hook.result.current[0]).toBe(0)
+
+    await act(async () => {
+      releaseWrites()
+      await laterWrite
+    })
+    await releaseAndSettle()
+  })
+})
+
 describe('a plain value set while an updater waits for storage', () => {
   test('is shown and stored, as the value set last', async () => {
     // Fails if the waiting update applies at its turn while later sets apply at once: 11 shown, 7 stored.
@@ -412,8 +446,8 @@ describe('a report checked while an updater waits for storage', () => {
 
     await flushPendingWork()
 
-    // Held: the load and the report check. The check's read is a turn in the write queue, so the updater's write has
-    // not read yet.
+    // Two reads are held: the load and the report check. The check's read is a turn in the write queue, so the
+    // updater's write has not read yet.
     expect(heldReadCount()).toBe(2)
 
     const load = heldRead(0)

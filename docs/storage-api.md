@@ -129,11 +129,11 @@ check's `get` takes a turn in the definition's write queue, so a write queued af
 has applied. A load waits for a check only when a write was queued after that check. A report the entry has moved
 past is dropped.
 
-This needs no particular order between a write's promise and its report, but it does rely on every change by anyone
-else that remains in storage being reported eventually. A `get` that rejects during this check is reported on
+This needs no particular order between a write's promise and its report. It does rely on every change by anyone else
+that remains in storage being reported eventually. A `get` that rejects during this check is reported on
 `console.error`, and the change is not applied. The hook keeps its value until a later change is reported, because
 applying a change it could not check might step back past a newer write. An entry that will not parse when read back
-confirms no change; its own report is the one that logs it.
+confirms no change. Its own report is the one that logs it.
 
 A backend need not report its own writes, on either kind of storage. Changes from anyone else, another
 definition included, still reach a hook only through a report.

@@ -220,7 +220,8 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>>(
 
   // Not dispatched during render: React drops a render-phase update while lower-priority work is pending.
   useLayoutEffect(() => {
-    // A value found no committed record for this one, so it shows at this commit. A visit dispatch already carries it.
+    // The record took a value while no committed record could show it, so it shows at this commit. A visit dispatch
+    // already carries it.
     const hasUnshownValue = unshownValues.delete(visitRecord)
 
     if (isStateBehindVisit) dispatch({ kind: 'visit', record: visitRecord, value: visitRecord.latestValue })

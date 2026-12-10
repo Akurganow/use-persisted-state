@@ -606,7 +606,7 @@ describe('a removal another writer makes', () => {
 })
 
 describe('another writer that changes the entry while an own write lands', () => {
-  test('takes the change it stores after the own write and reports before that write settles', async () => {
+  test("takes another writer's value stored after the own write and reported before that write settles", async () => {
     const { entryKey, asyncStorage, writeExternally, readEntry, definition } = setupAsync(
       { a: 1 },
       { ownChanges: 'immediate', timing: 'microtask' },
