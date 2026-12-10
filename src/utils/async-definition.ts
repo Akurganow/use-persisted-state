@@ -20,8 +20,9 @@ export type SkipCounts = { [reason in SkipReason]: number }
 interface LogEntry<T> {
   readonly newState: React.SetStateAction<T>
   /**
-   * The value its write stores, once the write has computed it at its turn. From then on the replay shows this value.
-   * A report of the write can arrive before the write lands, and an updater must not run on its own result.
+   * The value its write stores, once the write has computed it at its turn. From then on the replay uses this value in
+   * place of the updater. A report of the write can arrive before the write lands, and an updater must not run on its
+   * own result.
    */
   computed: { readonly value: T } | undefined
 }
@@ -55,10 +56,10 @@ interface LogEntry<T> {
  * - `pending`: the sets made through this record whose writes have not landed, in call order. `enqueue` adds a set
  *   and removes it once its write lands or fails. The replay and the writes read it.
  * - `latestValue`, `valueSource`: what the record shows, which is the confirmed value with `pending` replayed on it,
- *   and the confirmed value's source. A set that gives a value replaces what came before it in the replay. An updater
- *   with no value to start from is skipped, never shown on a guess. `useKeyRecordState` in `use-key-record-state.ts` writes them when the
- *   record takes a value. The subscription reads `valueSource`, so it skips a report of the confirmed item, and the
- *   report check reads it too.
+ *   and the confirmed value's source. A plain value replaces what came before it in the replay. An updater with no
+ *   value to start from is skipped, never shown on a guess. `useKeyRecordState` in `use-key-record-state.ts` writes
+ *   them when the record takes a value. The subscription reads `valueSource` to skip a report of the confirmed item.
+ *   The report check reads it too.
  * - `confirmedCount`: bumped by each confirmed value. `confirmValue` writes it. A load in
  *   `use-async-persisted-state.ts` that began before a confirmation applies nothing. A report check needs no such
  *   count: its read takes a turn in the definition's write queue, so it sees every write of the definition that
@@ -86,48 +87,42 @@ export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   run: VisitRun | undefined
 }
 
-/**
- * The value a set gives the record without a value to start from: a plain value, or the value its write computed. An
- * updater whose write has not computed gives none.
- */
-function givenValue<T>({ newState, computed }: LogEntry<T>): { readonly value: T } | undefined {
-  if (computed) return computed
-
-  return isFunction(newState) ? undefined : { value: newState }
-}
-
-/** Whether the record has a value for an updater to start from: a confirmed value, or a pending set that gives one. */
+/** Whether the record has a value for an updater to start from: a confirmed value, or a pending plain value. */
 function canStartUpdater<T>(record: AsyncKeyRecord<T>): boolean {
-  return record.confirmed !== undefined || record.pending.some(entry => givenValue(entry) !== undefined)
+  return record.confirmed !== undefined || record.pending.some(entry => !isFunction(entry.newState))
 }
 
 /**
- * Applies `entries` to `start` in order, and returns the value the record shows. A set that gives a value replaces
- * what came before it, so the result is the last such value with the updaters after it applied. An updater with no
- * value to start from is skipped, never shown on a guess. `hasStart` says whether `start` is such a value. The setter
- * and the write's turn run an updater outside the replay, so its error reaches the setter there.
+ * Applies `entries` to `start` in order, and returns the value the record shows. A plain value replaces what came
+ * before it, so the result is the last plain value with the updaters after it applied. An updater with no value to
+ * start from is skipped, never shown on a guess. `hasStart` says whether `start` is such a value. The setter and the
+ * write's turn run an updater outside the replay, so its error reaches the setter there.
  */
 function replay<T>(start: T, hasStart: boolean, entries: readonly LogEntry<T>[]): T {
   let value = start
   let canApply = hasStart
 
-  for (const entry of entries) {
-    const given = givenValue(entry)
-
-    if (given) {
-      value = given.value
+  for (const { newState, computed } of entries) {
+    if (!isFunction(newState)) {
+      value = newState
       canApply = true
-    } else if (canApply && isFunction(entry.newState)) {
-      try {
-        value = entry.newState(value)
-      } catch {
-        // The updater runs again at its write's turn, and its setter rejects with the error then. Until that turn the
-        // replay goes on without it.
-      }
+    } else if (canApply) {
+      value = computed ? computed.value : applyUpdater(newState, value)
     }
   }
 
   return value
+}
+
+/** Runs an updater in the replay, which goes on without one that throws. */
+function applyUpdater<T>(updater: (prevState: T) => T, value: T): T {
+  try {
+    return updater(value)
+  } catch {
+    // The updater runs again at its write's turn, and its setter rejects with the error then. Until that turn the
+    // replay goes on without it.
+    return value
+  }
 }
 
 /** Replays the pending sets on the confirmed value, and returns the value the record shows. */
@@ -312,8 +307,8 @@ export function createAsyncDefinition(
 
   /**
    * Logs a set and queues its write. The set shows at once, unless it is an updater with no value to start from yet:
-   * that one shows once the record has a value. When the write lands, the set leaves the log and the stored item becomes the
-   * confirmed value. When it fails, the set leaves the log and the rest replays on the confirmed value, with no read.
+   * that one shows once the record has a value. When the write lands, the set leaves the log and the stored item becomes
+   * the confirmed value. When it fails, the set leaves the log and the rest replays on the confirmed value, with no read.
    * The replay runs an updater again on each value confirmed while it is pending, so an updater must be pure.
    */
   const enqueue = async <T>(
@@ -348,11 +343,11 @@ export function createAsyncDefinition(
         item => {
           leaveLog()
 
-          // The record confirms its own landed write here, even when the feed already handed it a report of the write. A
-          // record whose hook does not listen, such as a hidden one, gets no such report. The landed item is decoded as
-          // a report of this write would carry it, so the subscription skips that report as unchanged, and the hook
-          // shows what JSON kept of the value. When JSON drops the item, as it drops `undefined`, the hook keeps the
-          // value the caller set.
+          // The record confirms its own landed write here, even when the feed already handed it a report of the
+          // write. A record whose hook does not listen, such as a hidden one, gets no such report. The landed item is
+          // decoded as a report of this write would carry it, so the subscription skips that report as unchanged, and
+          // the hook shows what JSON kept of the value. When JSON drops the item, as it drops `undefined`, the hook
+          // keeps the value the caller set.
           const landed = readStoredItem(target.parseEntry(item), target.key)
 
           show(confirmValue(target, landed ? (landed.value as T) : written), landed?.source ?? INITIAL_SOURCE)

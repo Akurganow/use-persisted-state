@@ -2,6 +2,7 @@ import type React from 'react'
 import { useCallback, useEffect } from 'react'
 
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@types/hook'
+import type { StorageChange } from './@types/storage'
 
 import { requireAsyncDefinition } from './utils/definition'
 import { type AsyncKeyRecord, confirmValue, type SkipCounts, type VisitRun } from './utils/async-definition'
@@ -43,7 +44,7 @@ function holdsReportedState(
 /**
  * Whether a report the subscription skipped shows that storage moved past `source`, what a report check reported or
  * a load read. `before` holds the counts taken when that check or read started. A skipped report starts no check of
- * its own, and the read may predate it.
+ * its own, unless a write of the definition is under way, and the read may predate it.
  */
 function isOvertakenBySkip(before: SkipCounts, now: SkipCounts, source: ValueSource): boolean {
   // An 'unchanged' skip found the item the hook holds. A pending check reported another item, and a load may have read
@@ -137,10 +138,20 @@ export default function useAsyncPersistedState<T>(
   )
 
   const countSkippedReport = useCallback(
-    (reason: SkipReason): void => {
+    (reason: SkipReason, change: StorageChange): void => {
       visitRecord.skippedReportCounts[reason] += 1
+
+      const { confirmed, feed } = visitRecord
+
+      // A write or removal of the definition under way replaces the confirmed item, and its landing is confirmed
+      // without a check. A report of the confirmed item during that write may come from another writer that stored it
+      // after the write, so it is checked like any report, behind the write, instead of skipped. A report of the write
+      // itself needs no check.
+      if (reason === 'unchanged' && confirmed && feed.hasWriteUnderWay() && !feed.isOwnWrite(change)) {
+        applyReportedValue(confirmed.value, visitRecord.valueSource.current)
+      }
     },
-    [visitRecord],
+    [visitRecord, applyReportedValue],
   )
 
   // Subscribed before the load, or a write between the read and the subscription would be lost.

@@ -292,6 +292,37 @@ describe('a plain value set before the load', () => {
   })
 })
 
+describe("an updater called while an earlier updater's write is under way, before the load", () => {
+  test('waits for a value, and is not shown on the initial value', async () => {
+    const { holdWrites, releaseWrites, releaseAndSettle, readEntry, definition } = setupAsync(
+      { a: 5 },
+      { deferredReads: 1 },
+    )
+    const hook = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+    holdWrites()
+
+    // The load is held. The first write's turn reads 5 and computes 6, and its `set` is held.
+    const writes = [startWrite(() => hook.result.current[1](previous => previous + 1))]
+
+    await flushPendingWork()
+    writes.push(startWrite(() => hook.result.current[1](previous => previous + 1)))
+    await flushPendingWork()
+
+    expect(hook.result.current[0]).toBe(0)
+
+    await act(async () => {
+      releaseWrites()
+      await Promise.all(writes)
+    })
+    await releaseAndSettle()
+
+    expect(readEntry()).toEqual({ a: 7 })
+    expect(hook.result.current[0]).toBe(7)
+  })
+})
+
 describe('a plain value set while an updater waits for storage', () => {
   test('is shown and stored, as the value set last', async () => {
     // Fails if the waiting update applies at its turn while later sets apply at once: 11 shown, 7 stored.

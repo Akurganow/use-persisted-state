@@ -663,6 +663,53 @@ describe('another writer that changes the entry before an own write settles, on 
   })
 })
 
+describe('another writer that stores the item the hook holds while an own write or removal is under way', () => {
+  test.each([
+    ['a set', (_definition: AsyncPersistedStateDefinition, set: (value: number) => Promise<void>) => set(6)],
+    ['a clear', (definition: AsyncPersistedStateDefinition) => clearPersistedState(definition)],
+  ] as const)(
+    "takes the other writer's value once %s settles, on an adapter that does not report its own writes",
+    async (_, change) => {
+      const { stored, entryKey, set, remove, writeExternally, definition } = setupAsync(
+        { a: 9 },
+        { ownChanges: 'unreported' },
+      )
+      const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+      let settle: () => void = () => undefined
+      const held = new Promise<void>(resolve => {
+        settle = resolve
+      })
+
+      // The own call takes effect at once and settles only when the case says so.
+      set.mockImplementationOnce(async items => {
+        Object.assign(stored, items)
+        await held
+      })
+      remove.mockImplementationOnce(async () => {
+        delete stored[entryKey]
+        await held
+      })
+
+      await flushPendingWork()
+
+      const ownChange = startWrite(() => change(definition, result.current[1]))
+
+      await flushPendingWork()
+      // Stores the 9 the hook confirmed, after the own call took effect.
+      writeExternally({ [entryKey]: JSON.stringify({ a: 9 }) })
+
+      await act(async () => {
+        settle()
+        await ownChange
+      })
+      await flushPendingWork()
+
+      expect(stored[entryKey]).toBe(JSON.stringify({ a: 9 }))
+      expect(result.current[0]).toBe(9)
+    },
+  )
+})
+
 describe('an updater called from a storage listener when the entry changes', () => {
   const entryKey = 'persisted_state_hook:count'
   const countOf = (entry: string | undefined): unknown => (entry === undefined ? undefined : JSON.parse(entry).count)
