@@ -1,7 +1,8 @@
 // Exercise the packed tarball in a throwaway consumer, not the worktree.
 // Script-owned paths keep the Windows-compatible shell commands safe.
+import assert from 'node:assert/strict'
 import { execSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -24,14 +25,34 @@ try {
 
   const consumerDir = join(workDir, 'consumer')
   mkdirSync(consumerDir)
-  writeFileSync(
-    join(consumerDir, 'package.json'),
-    `${JSON.stringify({ name: 'smoke-consumer', private: true }, null, 2)}\n`,
+  // The committed lockfile pins @plq/is and the React peers that the tarball needs.
+  for (const file of ['package.json', 'package-lock.json']) {
+    cpSync(join(packageRoot, 'scripts', 'smoke-consumer', file), join(consumerDir, file))
+  }
+  execSync('npm ci --no-audit --no-fund --ignore-scripts', { cwd: consumerDir, stdio: 'inherit' })
+  execSync(`npm install --no-save --no-audit --no-fund --ignore-scripts "${tarball}"`, {
+    cwd: consumerDir,
+    stdio: 'inherit',
+  })
+
+  // npm may resolve packages the lockfile does not pin when it installs the tarball, because it
+  // reads registry metadata for the tarball's dependency and peers. The assertion below fails if it
+  // did. With --no-save, npm records the installed packages in the hidden lockfile under
+  // node_modules, not in the consumer's package-lock.json.
+  const listPackages = lockfile =>
+    Object.entries(JSON.parse(readFileSync(join(consumerDir, lockfile), 'utf8')).packages)
+      .filter(([path]) => path !== '')
+      .map(([path, { version }]) => `${path}@${version}`)
+      .sort()
+  const tarballPackage = `node_modules/${packReport[0].name}@${packReport[0].version}`
+  assert.deepEqual(
+    listPackages('node_modules/.package-lock.json'),
+    [...listPackages('package-lock.json'), tarballPackage].sort(),
+    'The tarball install changed the packages pinned by scripts/smoke-consumer/package-lock.json. Either a range of this package no longer admits a pinned version, or the lockfile lacks a package the tarball needs. Set the pins in scripts/smoke-consumer/package.json to versions the ranges admit. Then run `npm install --package-lock-only` in that directory and commit both files.',
   )
-  execSync(`npm install --no-audit --no-fund --ignore-scripts "${tarball}"`, { cwd: consumerDir, stdio: 'inherit' })
 
   cpSync(join(packageRoot, 'scripts', 'smoke-consumer.mjs'), join(consumerDir, 'smoke-consumer.mjs'))
-  // The consumer installs only the tarball, so the interop check borrows this repository's TypeScript.
+  // The consumer has no TypeScript, so the interop check borrows this repository's TypeScript.
   const typescriptPath = createRequire(join(packageRoot, 'package.json')).resolve('typescript')
   execSync('node smoke-consumer.mjs', {
     cwd: consumerDir,

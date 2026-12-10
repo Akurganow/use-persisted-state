@@ -53,7 +53,7 @@ contract_version: 4
 - The tree expects the Node version named in .node-version.
 - The tree expects npm, as package-lock.json shows. Install with `npm ci --ignore-scripts`, as the workflow does.
 - `npm run check:package` needs `npm run build` first. It packs a tarball, installs it into a throwaway consumer and runs publint and attw from `devDependencies`.
-- Never run `npm run release`. A release publishes to npm.
+- Never run `release-it` or `scripts/publish-release.mjs`. They tag, push and publish to npm. Releases run only in the Release workflow.
 
 ## Executor loads
 

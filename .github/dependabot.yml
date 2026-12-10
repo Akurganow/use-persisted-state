@@ -2,7 +2,12 @@ version: 2
 
 updates:
   - package-ecosystem: npm
-    directory: /
+    # scripts/smoke-consumer pins what the smoke check installs. When the root's
+    # @plq/is or React peer range and those pins stop matching, check:smoke fails
+    # until both match again.
+    directories:
+      - /
+      - /scripts/smoke-consumer
     schedule:
       interval: weekly
     # A package published less than two weeks ago is not offered. Compromised
@@ -42,7 +47,6 @@ updates:
         patterns:
           - release-it
           - '@release-it/*'
-          - dotenv-cli
     ignore:
       # ts-jest@29.4.12 declares `"typescript": ">=4.3 <7"`, so the tool the whole
       # test suite runs on rules the 7 line out itself: taking it would need

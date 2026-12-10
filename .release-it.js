@@ -38,7 +38,7 @@ function whatBump(commits) {
 
 module.exports = {
   hooks: {
-    'before:init': ['npm run lint', 'npm run typecheck', 'npm test', 'npm run build', 'npm run check:package'],
+    // Hooks run with the publish rights, so no check runs here. The checks job of release.yml runs them.
 
     // Publish only after the release commit and tag reach origin/main; the script makes retries safe.
     // This hook runs only while github.release remains enabled.
