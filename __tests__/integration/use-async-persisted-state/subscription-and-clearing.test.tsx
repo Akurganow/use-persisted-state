@@ -249,38 +249,65 @@ describe('a write or removal through the definition, on an adapter that does not
   })
 })
 
-describe('an outside report of the entry an own write leaves, while that write is under way', () => {
-  // `null` and `NaN` serialize to the same entry, so the outside report matches both the first write's echo slot and
-  // the pending second write.
-  test("still delivers the write when the report was dropped as an earlier write's echo", async () => {
-    const { entryKey, holdWrites, releaseWrites, writeExternally, definition } = setupAsync(
-      { a: 5 },
-      { ownChanges: 'unreported' },
-    )
-    const { result } = renderHook(() => useAsyncPersistedState<number | null>(definition, 'a', 0))
+describe('a report dropped as the echo of one own write, while another own write of the same entry is under way', () => {
+  test('still delivers the other write, which two definitions made during render queue apart', async () => {
+    // Fails if a report the feed drops as an echo marks a pending write as reported: the sibling never receives the
+    // held write and keeps the outside 3, while storage holds 2.
+    const entryKey = 'persisted_state_hook:echo'
+    const fake = createFakeAsyncStorage({ entries: { [entryKey]: '{"a":1}' }, ownChanges: 'unreported' })
+    const first = definePersistedState('echo', fake.asyncStorage)
+    const second = definePersistedState('echo', fake.asyncStorage)
+    // The writer keeps the record, and so the feed, of `first` after it renders with `second`. The sibling listens to
+    // that feed too.
+    const writer = renderHook(({ definition }) => useAsyncPersistedState<number>(definition, 'a', 0), {
+      initialProps: { definition: first },
+    })
+    const sibling = renderHook(() => useAsyncPersistedState<number>(first, 'a', 0))
+    let releaseHeld: () => void = () => undefined
+    const held = new Promise<void>(resolve => {
+      releaseHeld = resolve
+    })
 
     await flushPendingWork()
+
+    const setThroughFirst = writer.result.current[1]
+
+    writer.rerender({ definition: second })
+    // The held write goes through the queue of `second`. Its `set` starts and stores nothing until released.
+    fake.set.mockImplementationOnce(async items => {
+      await held
+      Object.assign(fake.stored, items)
+    })
+
+    const heldWrite = startWrite(() => writer.result.current[1](2))
+
+    await flushPendingWork()
+
+    // The same entry, written through the queue of `first`, lands and is delivered while the held write is under way.
     await act(async () => {
-      await result.current[1](null)
+      await setThroughFirst(2)
     })
     await flushPendingWork()
 
-    holdWrites()
+    expect(sibling.result.current[0]).toBe(2)
 
-    const secondWrite = startWrite(() => result.current[1](Number.NaN))
-
+    // The feed drops this report as the echo of the landed write.
+    fake.writeExternally({ [entryKey]: '{"a":2}' })
     await flushPendingWork()
-    act(() => {
-      writeExternally({ [entryKey]: JSON.stringify({ a: null }) })
-    })
+    // The sibling's check of this report reads behind the queue of `first`, so it applies 3.
+    fake.writeExternally({ [entryKey]: '{"a":3}' })
+    await flushPendingWork()
+
+    expect(sibling.result.current[0]).toBe(3)
+
     await act(async () => {
-      releaseWrites()
-      await secondWrite
+      releaseHeld()
+      await heldWrite
     })
     await flushPendingWork()
 
-    // The writer holds the value decoded from storage, not the `NaN` it was given.
-    expect(result.current[0]).toBeNull()
+    expect(fake.stored[entryKey]).toBe('{"a":2}')
+    expect(sibling.result.current[0]).toBe(2)
   })
 })
 
