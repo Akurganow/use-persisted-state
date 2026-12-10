@@ -1,4 +1,5 @@
 import type React from 'react'
+import isFunction from '@plq/is/is-function'
 import isPromise from '@plq/is/is-promise'
 
 import type { Storage } from '../@types/storage'
@@ -12,6 +13,7 @@ import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
 interface SyncPersistence {
   persist: <T>(target: KeyRecord<T>, value: T) => void
   persistUncommitted: <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>) => void
+  resolveFromStorage: <T>(target: KeyRecord<T>, newState: React.SetStateAction<T>) => T
   afterFailedWrite: <T>(target: KeyRecord<T>, writeError: unknown, rollback: Rollback<T>) => never
 }
 
@@ -87,8 +89,12 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     storage.set({ [entryKey]: getNewItem<T>(target.key, readEntry(), value) })
   }
 
+  // Only an updater needs what storage holds.
+  const resolveFromStorage = <T>(target: KeyRecord<T>, newState: React.SetStateAction<T>): T =>
+    isFunction(newState) ? resolveStoredUpdate<T>(target.key, target.initialValue, newState, readEntry()) : newState
+
   const persistUncommitted = <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>): void => {
-    persist(record, resolveStoredUpdate<T>(record.key, record.initialValue, newState, readEntry()))
+    persist(record, resolveFromStorage(record, newState))
   }
 
   // No read: the record holds what storage held at the hook's last read or storage report.
@@ -106,7 +112,7 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     readEntry,
     parseEntry,
     createKeyRecord,
-    persistence: { persist, persistUncommitted, afterFailedWrite },
+    persistence: { persist, persistUncommitted, resolveFromStorage, afterFailedWrite },
     clear,
   }
 }

@@ -6,7 +6,9 @@ import {
   type SuspenseGate,
   Suspender,
   createSuspenseGate,
+  notMountedWarnings,
   renderWithHeldBackKeyChange,
+  renderWithHeldBackMount,
 } from '../../helpers/render-harness'
 import { setupSync } from './fixtures'
 
@@ -665,6 +667,31 @@ const CountedPager = ({
   return <span data-testid="value">{page}</span>
 }
 
+type Dated = { when: Date | string } | undefined
+
+const DatedEditor = ({
+  definition,
+  itemKey,
+  seenTypes,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  seenTypes: string[]
+}) => {
+  const [value, setValue] = usePersistedState<Dated>(definition, itemKey, undefined)
+
+  if (itemKey === 'b' && value === undefined) {
+    setValue(() => ({ when: new Date(0) }))
+    setValue(previous => {
+      seenTypes.push(typeof previous?.when)
+
+      return previous
+    })
+  }
+
+  return null
+}
+
 const ClampedPageChild = ({ page, committed }: { page: number; committed: number[] }) => {
   useEffect(() => {
     committed.push(page)
@@ -798,6 +825,17 @@ describe('a setter called while rendering the key change', () => {
     expect(committed).toEqual(['b='])
   })
 
+  test('starts a second updater from the value the first set, not from a copy read back from storage', () => {
+    const { definition } = setupSync({})
+    const seenTypes: string[] = []
+    const { rerender } = render(<DatedEditor definition={definition} itemKey="a" seenTypes={seenTypes} />)
+
+    rerender(<DatedEditor definition={definition} itemKey="b" seenTypes={seenTypes} />)
+
+    // A copy decoded from storage would carry the date as a string.
+    expect(seenTypes).toEqual(['object'])
+  })
+
   test('keeps the clamped value of a key change a transition holds back out of urgent renders', async () => {
     // The record shown while a key change is pending belongs to the render that carries the change, so an
     // urgent render, which shows the committed key, never shows what a setter set on it.
@@ -842,11 +880,27 @@ describe('a setter called while rendering the key change', () => {
   })
 })
 
+let setterFromHeldBackRender: UsePersistedState<number>[1] | undefined
+
+const OtherMountCaller = ({ definition }: { definition: PersistedStateDefinition }) => {
+  usePersistedState(definition, 'gamma', 0)
+
+  useLayoutEffect(() => {
+    setterFromHeldBackRender?.(previous => previous + 1)
+  }, [])
+
+  return null
+}
+
 describe('a setter that escaped a render React discarded', () => {
+  beforeEach(() => {
+    setterFromHeldBackRender = undefined
+  })
+
   test('writes its own key but does not change what the committed key shows', async () => {
     // A consumer that keeps the setter of a held-back `beta` render can call it while `alpha` is shown. It
-    // is taken for a pending visit (#992), so its value reaches the reducer, which drops it for any key but
-    // the one it holds; without that, `alpha` would show 99.
+    // is taken for a pending visit, so its value reaches the reducer, which drops it for any key but the one it
+    // holds; without that, `alpha` would show 99.
     const { readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
     let escapedSetter: UsePersistedState<number>[1] | undefined
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
@@ -867,5 +921,301 @@ describe('a setter that escaped a render React discarded', () => {
 
     expect(readEntry()).toEqual({ alpha: 5, beta: 99 })
     expect(screen.getByTestId('value').textContent).toBe('5')
+  })
+
+  test("starts an updater from storage when a layout effect of another root's mount calls the kept setter", async () => {
+    const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
+      const [count, setCount] = usePersistedState(definition, itemKey, 0)
+
+      if (itemKey === 'beta') setterFromHeldBackRender = setCount
+
+      return <span data-testid="value">{count}</span>
+    })
+
+    await holdBackKeyChange()
+
+    // Written past the fake's reports, so only a read of storage finds 80.
+    stored[entryKey] = JSON.stringify({ alpha: 5, beta: 80 })
+
+    // Another root's mount marks its own record in this run, which must not make the kept setter count as rendering.
+    act(() => {
+      render(<OtherMountCaller definition={definition} />)
+    })
+
+    expect(readEntry()).toEqual({ alpha: 5, beta: 81 })
+    expect(screen.getByTestId('value').textContent).toBe('5')
+  })
+
+  test('starts an updater from storage although the test runner fakes queueMicrotask', async () => {
+    vi.useFakeTimers({ toFake: ['queueMicrotask'] })
+
+    try {
+      const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
+      let escapedSetter: UsePersistedState<number>[1] | undefined
+      const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
+        const [count, setCount] = usePersistedState(definition, itemKey, 0)
+
+        if (itemKey === 'beta') escapedSetter = setCount
+
+        return <span data-testid="value">{count}</span>
+      })
+
+      await holdBackKeyChange()
+
+      stored[entryKey] = JSON.stringify({ alpha: 5, beta: 80 })
+
+      act(() => {
+        escapedSetter?.(previous => previous + 1)
+      })
+
+      expect(readEntry()).toEqual({ alpha: 5, beta: 81 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('starts an updater from what storage holds, not from the read of the render React discarded', async () => {
+    const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
+    let escapedSetter: UsePersistedState<number>[1] | undefined
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
+      const [count, setCount] = usePersistedState(definition, itemKey, 0)
+
+      if (itemKey === 'beta') escapedSetter = setCount
+
+      return <span data-testid="value">{count}</span>
+    })
+
+    await holdBackKeyChange()
+
+    // Written past the fake's reports, so nothing tells the discarded render, which read 50, that `beta` moved.
+    stored[entryKey] = JSON.stringify({ alpha: 5, beta: 80 })
+
+    act(() => {
+      escapedSetter?.(previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ alpha: 5, beta: 81 })
+    expect(screen.getByTestId('value').textContent).toBe('5')
+  })
+})
+
+let setterFromDiscardedMount: UsePersistedState<number>[1] | undefined
+
+// React logs the warning once per component name, so no two tests share a component: a test that ran first would use up
+// the warning, and a test asserting its absence would pass on faulty code.
+const ConsumerSetAfterMount = ({ definition }: { definition: PersistedStateDefinition }) => {
+  const [count, setCount] = usePersistedState(definition, 'beta', 0)
+
+  setterFromDiscardedMount ??= setCount
+
+  return <span data-testid="value">{count}</span>
+}
+
+const ConsumerSetBeforeMount = ({ definition }: { definition: PersistedStateDefinition }) => {
+  const [count, setCount] = usePersistedState(definition, 'beta', 0)
+
+  setterFromDiscardedMount ??= setCount
+
+  return <span data-testid="value">{count}</span>
+}
+
+// Calls the kept setter from the layout effect of the mount that commits, during that mount's run.
+const ConsumerSetInMountEffect = ({ definition }: { definition: PersistedStateDefinition }) => {
+  const [count, setCount] = usePersistedState(definition, 'beta', 0)
+  const keptSetter = setterFromDiscardedMount
+
+  setterFromDiscardedMount ??= setCount
+
+  useLayoutEffect(() => {
+    keptSetter?.(previous => previous + 1)
+  }, [])
+
+  return <span data-testid="value">{count}</span>
+}
+
+const ConsumerUpdatedAfterMount = ({ definition }: { definition: PersistedStateDefinition }) => {
+  const [count, setCount] = usePersistedState(definition, 'beta', 0)
+
+  setterFromDiscardedMount ??= setCount
+
+  return <span data-testid="value">{count}</span>
+}
+
+describe('a setter kept from a mount React discarded', () => {
+  beforeEach(() => {
+    setterFromDiscardedMount = undefined
+  })
+
+  test('writes without a warning that the component has not mounted, once the mount has committed', async () => {
+    const consoleError = vi.spyOn(console, 'error')
+    const { readEntry, definition } = setupSync({ beta: 50 })
+    const { holdBackMount, commitMount } = renderWithHeldBackMount(<ConsumerSetAfterMount definition={definition} />)
+
+    await holdBackMount()
+    await commitMount()
+
+    act(() => {
+      setterFromDiscardedMount?.(77)
+    })
+
+    expect(readEntry()).toEqual({ beta: 77 })
+    expect(notMountedWarnings(consoleError)).toEqual([])
+  })
+
+  test('writes without a warning that the component has not mounted, before the mount commits', async () => {
+    const consoleError = vi.spyOn(console, 'error')
+    const { readEntry, definition } = setupSync({ beta: 50 })
+    const { holdBackMount, commitMount } = renderWithHeldBackMount(<ConsumerSetBeforeMount definition={definition} />)
+
+    await holdBackMount()
+
+    act(() => {
+      setterFromDiscardedMount?.(77)
+    })
+
+    await commitMount()
+
+    expect(readEntry()).toEqual({ beta: 77 })
+    expect(notMountedWarnings(consoleError)).toEqual([])
+  })
+
+  test('starts an updater from storage when a layout effect of the committing mount calls the kept setter', async () => {
+    const consoleError = vi.spyOn(console, 'error')
+    const { entryKey, stored, readEntry, definition } = setupSync({ beta: 50 })
+    const { holdBackMount, commitMount } = renderWithHeldBackMount(<ConsumerSetInMountEffect definition={definition} />)
+
+    await holdBackMount()
+
+    // Written past the fake's reports, so only a read of storage finds 80.
+    stored[entryKey] = JSON.stringify({ beta: 80 })
+
+    await commitMount()
+
+    expect(readEntry()).toEqual({ beta: 81 })
+    expect(notMountedWarnings(consoleError)).toEqual([])
+  })
+
+  test('starts an updater from what storage holds, not from the read of the discarded mount', async () => {
+    const { entryKey, stored, readEntry, definition } = setupSync({ beta: 50 })
+    const { holdBackMount, commitMount } = renderWithHeldBackMount(
+      <ConsumerUpdatedAfterMount definition={definition} />,
+    )
+
+    await holdBackMount()
+    await commitMount()
+
+    // Written past the fake's reports, so only a read of storage finds 80.
+    stored[entryKey] = JSON.stringify({ beta: 80 })
+
+    act(() => {
+      setterFromDiscardedMount?.(previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ beta: 81 })
+  })
+})
+
+const MountClampingPager = ({
+  definition,
+  committed,
+}: {
+  definition: PersistedStateDefinition
+  committed: number[]
+}) => {
+  const [page, setPage] = usePersistedState(definition, 'page', 1)
+
+  if (page > 3) setPage(3)
+
+  useLayoutEffect(() => {
+    committed.push(page)
+  })
+
+  return null
+}
+
+const TwiceSettingPager = ({
+  definition,
+  committed,
+}: {
+  definition: PersistedStateDefinition
+  committed: number[]
+}) => {
+  const [page, setPage] = usePersistedState(definition, 'page', 1)
+  const [hasSet, setHasSet] = useState(false)
+
+  if (!hasSet) {
+    setHasSet(true)
+    setPage(3)
+    setPage(previous => previous + 1)
+  }
+
+  useLayoutEffect(() => {
+    committed.push(page)
+  })
+
+  return null
+}
+
+const FailingClampPager = ({
+  definition,
+  committed,
+}: {
+  definition: PersistedStateDefinition
+  committed: number[]
+}) => {
+  const [page, setPage] = usePersistedState(definition, 'page', 1)
+  const [hasTried, setHasTried] = useState(false)
+
+  if (!hasTried && page > 3) {
+    setHasTried(true)
+
+    try {
+      setPage(3)
+    } catch {
+      // The write fails on purpose; what matters is what the mount commits.
+    }
+  }
+
+  useLayoutEffect(() => {
+    committed.push(page)
+  })
+
+  return null
+}
+
+describe('a setter called while rendering the mount', () => {
+  test('commits only the clamped value, not the read it replaced', () => {
+    const { readEntry, definition } = setupSync({ page: 9, other: 1 })
+    const committed: number[] = []
+
+    render(<MountClampingPager definition={definition} committed={committed} />)
+
+    expect(committed).toEqual([3])
+    expect(readEntry()).toEqual({ page: 3, other: 1 })
+  })
+
+  test('commits only the last of two sets', () => {
+    const { readEntry, definition } = setupSync({ page: 9 })
+    const committed: number[] = []
+
+    render(<TwiceSettingPager definition={definition} committed={committed} />)
+
+    expect(committed).toEqual([4])
+    expect(readEntry()).toEqual({ page: 4 })
+  })
+
+  test('commits the stored value when the write fails', () => {
+    const { set, readEntry, definition } = setupSync({ page: 9 })
+    const committed: number[] = []
+
+    set.mockImplementationOnce(() => {
+      throw new Error('quota exceeded')
+    })
+
+    render(<FailingClampPager definition={definition} committed={committed} />)
+
+    expect(committed).toEqual([9])
+    expect(readEntry()).toEqual({ page: 9 })
   })
 })

@@ -1,5 +1,13 @@
 import React, { type ReactNode, Suspense, startTransition, useState } from 'react'
 import { act, render, screen } from '@testing-library/react'
+import type { MockInstance } from 'vitest'
+
+/** What React logs in development for a state update on a component that has not mounted yet. */
+const NOT_MOUNTED_WARNING = "Can't perform a React state update on a component that hasn't mounted yet"
+
+/** The calls of a `console.error` spy that carry `NOT_MOUNTED_WARNING`. */
+export const notMountedWarnings = (consoleError: MockInstance): unknown[][] =>
+  consoleError.mock.calls.filter(([message]) => String(message).includes(NOT_MOUNTED_WARNING))
 
 /** Rows for `test.each` that run a case once plainly and once under `<StrictMode>`; the title takes `%s`. */
 export const STRICT_MODES = [
@@ -100,6 +108,71 @@ export function renderWithHeldBackKeyChange(
       // render React discarded.
       expect(suspendedRenders).toBeGreaterThan(0)
       expect(screen.queryByTestId('fallback')).toBeNull()
+    },
+  }
+}
+
+interface HeldBackMountProps {
+  consumer: ReactNode
+  gate: SuspenseGate
+  onRender: (show: (isShown: boolean) => void) => void
+}
+
+function HeldBackMountParent({ consumer, gate, onRender }: HeldBackMountProps): ReactNode {
+  const [isShown, setShown] = useState(false)
+
+  onRender(setShown)
+
+  return (
+    <Suspense fallback={<span data-testid="fallback" />}>
+      {isShown && consumer}
+      {isShown && <Suspender gate={gate} />}
+    </Suspense>
+  )
+}
+
+/**
+ * Renders `consumer` for the first time inside a transition that a suspender holds back, so React renders the
+ * mount and discards it. `holdBackMount` asserts that nothing of that mount reached the screen. `commitMount` then
+ * settles the gate, and React mounts `consumer` afresh.
+ */
+export function renderWithHeldBackMount(consumer: ReactNode): {
+  holdBackMount: () => Promise<void>
+  commitMount: () => Promise<void>
+} {
+  let settle: () => void = () => undefined
+  const gate = createSuspenseGate(
+    new Promise<void>(resolve => {
+      settle = resolve
+    }),
+  )
+  let show: (isShown: boolean) => void = () => undefined
+
+  render(
+    <HeldBackMountParent
+      consumer={consumer}
+      gate={gate}
+      onRender={setShown => {
+        show = setShown
+      }}
+    />,
+  )
+
+  return {
+    holdBackMount: async (): Promise<void> => {
+      await act(async () => {
+        startTransition(() => show(true))
+      })
+
+      // Nothing of the held-back mount reached the screen, not even the fallback.
+      expect(screen.queryByTestId('value')).toBeNull()
+      expect(screen.queryByTestId('fallback')).toBeNull()
+    },
+    commitMount: async (): Promise<void> => {
+      await act(async () => {
+        settle()
+      })
+      await flushPendingWork()
     },
   }
 }
