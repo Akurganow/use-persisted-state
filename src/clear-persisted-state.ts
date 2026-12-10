@@ -9,7 +9,8 @@ import { requireDefinition } from './utils/definition'
  * @throws {TypeError} When `definition` is not from `definePersistedState`.
  * @throws {TypeError} When the storage's `remove` returns a promise. The removal was still issued.
  * @throws What the storage's `remove` throws. A bundled web storage adapter throws only after every change listener
- * has run: one listener error as it is, several as an `AggregateError`.
+ * has run: one listener error as it is, several as an `AggregateError`. Called inside a change listener of the same
+ * storage, it throws none of those listener errors: the call that started the delivery throws them.
  */
 export default function clearPersistedState(definition: PersistedStateDefinition): void
 /**
@@ -31,7 +32,8 @@ export default function clearPersistedState(definition: AsyncPersistedStateDefin
  * @throws {TypeError} When `definition` is not from `definePersistedState`.
  * @throws {TypeError} When a synchronous storage's `remove` returns a promise. The removal was still issued.
  * @throws What a synchronous storage's `remove` throws. A bundled web storage adapter throws only after every change
- * listener has run: one listener error as it is, several as an `AggregateError`.
+ * listener has run: one listener error as it is, several as an `AggregateError`. Called inside a change listener of the
+ * same storage, it throws none of those listener errors: the call that started the delivery throws them.
  */
 export default function clearPersistedState(
   definition: PersistedStateDefinition | AsyncPersistedStateDefinition,

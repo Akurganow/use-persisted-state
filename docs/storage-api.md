@@ -81,8 +81,27 @@ vouch for.
 A listener may throw: a hook's listener throws when its functional initial value throws during a reset.
 Call every listener even after one throws, then rethrow, so the other hooks on the entry stay in step. An
 adapter that stops at the first throw leaves the hooks after it showing a value storage no longer holds.
-The bundled adapters rethrow a single error as it is and several as an `AggregateError` in listener
+The bundled adapters rethrow a single error as it is and several as an `AggregateError` in delivery
 order.
+
+Deliver changes to listeners in the order the writes happened. A write that a listener makes reaches the
+other listeners after the change being delivered. An adapter that delivers that write at once makes it
+reach the later listeners first. The change being delivered then reaches them last, so a hook among them
+shows a value storage no longer holds. A listener that writes must stop once the entry holds what it
+wants. The example below queues such a write and caps a delivery, as the bundled web storage adapters do.
+
+The bundled web storage adapters queue a change written during a delivery of the same storage. The call
+that started the delivery throws the errors of every change it delivered, in delivery order. For a change
+from another document, that call is the browser's `storage` event, so the errors reach the global error
+handler. The write made inside the listener throws none of those listener errors. It still throws an
+error from the write itself, such as a quota error.
+
+These adapters report every `set`, even one that leaves the value as it was. Without a limit, a listener
+that writes on every change would never let a delivery end. Once listeners have written more than 100
+changes during one delivery, these adapters drop the rest and throw an error that names the cause.
+
+The extension adapters fire their listeners only from the browser's own `onChanged` event, never inside
+their own `set` or `remove`, so a write inside their listeners does not nest a delivery.
 
 On an `AsyncStorage`, a change that would reach a hook is checked before it is applied: the hook calls
 `get` for the entry once more, after every write and removal the definition has queued, and applies the
@@ -173,21 +192,47 @@ naming a key, as Web Storage does for `clear()`, has to resolve the keys itself 
 
 ```js
 const storageListeners = new Set()
+const pendingChanges = []
+let isDelivering = false
 
 onChangeSomeStorage((key, oldValue, newValue) => {
-  const changes = {
+  pendingChanges.push({
     [key]: { oldValue, newValue },
-  }
+  })
+
+  // A listener's write calls this callback again during the delivery. The nested change waits until the current
+  // one has reached every listener.
+  if (isDelivering) return
+
+  isDelivering = true
 
   const errors = []
+  let deliveredCount = 0
 
-  for (const listener of storageListeners) {
-    try {
-      listener(changes)
-    } catch (error) {
-      errors.push(error)
+  while (pendingChanges.length > 0) {
+    // A listener that writes on every change would otherwise keep this loop running forever. The count includes
+    // the change that started the delivery, so that change and 100 changes written during the delivery are
+    // delivered.
+    if (deliveredCount > 100) {
+      pendingChanges.length = 0
+      errors.push(new Error('Storage change listeners wrote more than 100 changes during one delivery'))
+      break
     }
+
+    const changes = pendingChanges.shift()
+
+    for (const listener of storageListeners) {
+      try {
+        listener(changes)
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+
+    deliveredCount += 1
   }
+
+  isDelivering = false
 
   if (errors.length === 1) throw errors[0]
   if (errors.length > 1) throw new AggregateError(errors, 'Storage change listeners threw')
