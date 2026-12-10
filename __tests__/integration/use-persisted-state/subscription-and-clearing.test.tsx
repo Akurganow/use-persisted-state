@@ -99,6 +99,84 @@ describe('a value another tab writes back', () => {
   })
 })
 
+// The browser queues another tab's `storage` event as a task, so a write in this tab can land after that tab's write
+// and before its event.
+describe("another tab's event that arrives after a newer write in this tab", () => {
+  const definition = definePersistedState('late', storage)
+  const entryKey = 'persisted_state_hook:late'
+  const writtenInAnotherTab = JSON.stringify({ count: 5 })
+
+  /** Writes as another tab would, and returns the delivery of that tab's queued event. */
+  function writeInAnotherTab(): () => void {
+    const oldValue = localStorage.getItem(entryKey)
+
+    localStorage.setItem(entryKey, writtenInAnotherTab)
+
+    return () => {
+      globalThis.dispatchEvent(new StorageEvent('storage', { key: entryKey, oldValue, newValue: writtenInAnotherTab }))
+    }
+  }
+
+  test('keeps the value a window handler set through the hook before the event reached it', () => {
+    let setCount: ((count: number) => void) | undefined
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key === entryKey) setCount?.(7)
+    }
+
+    // Added before the hook mounts, so it runs before the adapter's route.
+    globalThis.addEventListener('storage', onStorage)
+
+    try {
+      const { result } = renderHook(() => usePersistedState(definition, 'count', 0))
+
+      setCount = result.current[1]
+
+      act(() => {
+        const deliverEvent = writeInAnotherTab()
+
+        deliverEvent()
+      })
+
+      expect(result.current[0]).toBe(7)
+    } finally {
+      globalThis.removeEventListener('storage', onStorage)
+    }
+  })
+
+  test('leaves the hook on a value this tab set while the event was queued', () => {
+    const { result } = renderHook(() => usePersistedState(definition, 'count', 0))
+
+    act(() => {
+      const deliverEvent = writeInAnotherTab()
+
+      result.current[1](7)
+      deliverEvent()
+    })
+
+    expect(result.current[0]).toBe(7)
+  })
+
+  test('leaves the hook reset after this tab cleared while the event was queued', () => {
+    const initialValue = vi.fn(() => 0)
+
+    localStorage.setItem(entryKey, JSON.stringify({ count: 1 }))
+
+    const { result } = renderHook(() => usePersistedState(definition, 'count', initialValue))
+
+    initialValue.mockClear()
+
+    act(() => {
+      const deliverEvent = writeInAnotherTab()
+
+      clearPersistedState(definition)
+      deliverEvent()
+    })
+
+    expect(result.current[0]).toBe(0)
+    expect(initialValue).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('clearing', () => {
   const definition = definePersistedState('drafts', storage)
 

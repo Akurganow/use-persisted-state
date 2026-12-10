@@ -195,6 +195,16 @@ listener registered.
   adapters do with the non-string values their backend allows, so a foreign object under a
   `persisted_state_hook:` key in extension storage is overwritten rather than preserved. An adapter
   that wants a foreign value protected has to return it from `get` as the string it is.
+- **A late event is dropped.** The browser queues another document's `storage` event as a task.
+  A newer write can land before the event is delivered. The bundled web storage adapters deliver a
+  keyed event only while the area still holds its `newValue`. They deliver a removal only while the
+  key is absent. Otherwise they drop the event. A newer write made through the adapter has
+  reported itself already. A newer write from another document brings its own event.
+  - A write made directly on `localStorage` or `sessionStorage` in this document fires no event
+    here. If it lands before another document's event, the adapters drop that event, and the hooks
+    keep the value they last received.
+  - Before you synthesize an event, make the area hold what it reports: write its `newValue`, or
+    remove the key for a removal. Otherwise the adapters drop the event.
 - **A clear names no key.** The browser reports `Storage.clear()` in another document as a
   [`storage` event](https://html.spec.whatwg.org/multipage/webstorage.html#dom-storage-clear) whose
   `key`, `oldValue` and `newValue` are all `null`, so it says nothing about what was removed. The
@@ -207,8 +217,8 @@ listener registered.
   - A clear is honoured only for the area its `storageArea` names, as a real one always does. An
     unaddressed event with a `null` key, such as `new StorageEvent('storage')` with no init, cannot
     say which area was emptied and is ignored; set `storageArea` on one you synthesize. Keyed events
-    without an area still reach every adapter, as before. An event with no string key at all, such
-    as a plain `new Event('storage')`, is ignored.
+    without an area still reach every adapter whose area holds the event's `newValue`. An event with
+    no string key at all, such as a plain `new Event('storage')`, is ignored.
   - A key written again before the event arrived is not reported: the area holds a value for it.
   - The adapters learn only from what they observe. A key this document removes or clears directly
     on `localStorage` or `sessionStorage`, bypassing the adapter, fires no event here, so a later
