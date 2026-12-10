@@ -295,7 +295,8 @@ describe('a listener that writes while a change is delivered', () => {
     storage.onChanged.addListener(writer)
 
     try {
-      // The hook mounts after the writer is subscribed, so the notifier reaches the hook after the writer.
+      // The hook mounts after the writer, yet the notifier reaches the hook first. The writer's change waits in the
+      // queue and reaches the hook after the hook has taken the delivered change.
       const { result } = renderHook(() => usePersistedState(definition, 'a', 'initial'))
 
       act(trigger)
@@ -306,7 +307,7 @@ describe('a listener that writes while a change is delivered', () => {
     }
   }
 
-  test('shows what the entry holds in a hook subscribed after the writer, when the change is a removal', () => {
+  test("delivers the writer's queued replacement to a hook, when the change is a removal", () => {
     localStorage.setItem(entryKey, JSON.stringify({ a: 'stored' }))
 
     const { shown, stored } = renderAfterWriter(
@@ -318,7 +319,7 @@ describe('a listener that writes while a change is delivered', () => {
     expect(shown).toBe('replacement')
   })
 
-  test('shows what the entry holds in a hook subscribed after the writer, when the change is an update', () => {
+  test("delivers the writer's queued replacement to a hook, when the change is an update", () => {
     const updated = JSON.stringify({ a: 'updated' })
 
     localStorage.setItem(entryKey, JSON.stringify({ a: 'stored' }))
@@ -330,5 +331,37 @@ describe('a listener that writes while a change is delivered', () => {
 
     expect(stored).toBe(replacement)
     expect(shown).toBe('replacement')
+  })
+
+  test('starts the updater of a listener subscribed before the hook from the change being delivered', () => {
+    const countEntryKey = 'persisted_state_hook:writerCount'
+    const countDefinition = definePersistedState('writerCount', storage)
+    const fiveEntry = JSON.stringify({ count: 5 })
+    let setCount: (update: (previous: number) => number) => void = () => undefined
+    const incrementOnFive = (changes: { [key: string]: StorageChange }): void => {
+      if (changes[countEntryKey]?.newValue === fiveEntry) setCount(previous => previous + 1)
+    }
+
+    localStorage.setItem(countEntryKey, JSON.stringify({ count: 1 }))
+    storage.onChanged.addListener(incrementOnFive)
+
+    try {
+      const { result } = renderHook(() => {
+        const state = usePersistedState(countDefinition, 'count', 0)
+
+        setCount = state[1]
+
+        return state
+      })
+
+      expect(result.current[0]).toBe(1)
+
+      act(() => storage.set({ [countEntryKey]: fiveEntry }))
+
+      expect(localStorage.getItem(countEntryKey)).toBe(JSON.stringify({ count: 6 }))
+      expect(result.current[0]).toBe(6)
+    } finally {
+      storage.onChanged.removeListener(incrementOnFive)
+    }
   })
 })
