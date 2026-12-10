@@ -5,7 +5,7 @@ import isPromise from '@plq/is/is-promise'
 import type { Storage, StorageChangeEvent } from '../@types/storage'
 
 import { toEntryKey, type VisitScope } from './definition'
-import type { KeyRecord, Rollback, UnscopedKeyRecord } from './use-key-record-state'
+import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
@@ -15,7 +15,6 @@ interface SyncPersistence {
   persist: <T>(target: KeyRecord<T>, value: T) => void
   persistUncommitted: <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>) => void
   resolveFromStorage: <T>(target: KeyRecord<T>, newState: React.SetStateAction<T>) => T
-  afterFailedWrite: <T>(target: KeyRecord<T>, writeError: unknown, rollback: Rollback<T>) => never
 }
 
 /** What the hooks and `clear` need of a synchronous storage; built once, so its identity stays fixed. */
@@ -92,7 +91,6 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
       latestValue: persisted.value,
       valueSource: { current: persisted.source },
       takenCount: 0,
-      valueTakenAt: 0,
     }
   }
 
@@ -111,13 +109,6 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     persist(record, resolveFromStorage(record, newState))
   }
 
-  // No read: the record holds what storage held at the hook's last read or storage report.
-  const afterFailedWrite = <T>(_target: KeyRecord<T>, writeError: unknown, rollback: Rollback<T>): never => {
-    rollback.undo()
-
-    throw writeError
-  }
-
   return {
     kind: 'sync',
     entryKey,
@@ -127,7 +118,7 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     parseEntry,
     changes: feed.changes,
     createKeyRecord,
-    persistence: { persist, persistUncommitted, resolveFromStorage, afterFailedWrite },
+    persistence: { persist, persistUncommitted, resolveFromStorage },
     clear,
   }
 }

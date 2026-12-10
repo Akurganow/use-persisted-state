@@ -4,9 +4,10 @@ import isFunction from '@plq/is/is-function'
 import type { AsyncStorage } from '../@types/storage'
 
 import { toEntryKey, type VisitScope } from './definition'
-import { holdsValueTakenSince, type KeyRecord, type Rollback, type UnscopedKeyRecord } from './use-key-record-state'
+import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
-import { decodePersistedValue, INITIAL_SOURCE, resolveStoredUpdate, type PersistedValue } from './get-persisted-value'
+import getNewValue from './get-new-value'
+import { INITIAL_SOURCE, readStoredItem, resolveStoredUpdate, type ValueSource } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
 import { createEntryFeed, type EntryFeed } from './entry-feed'
 import type { SkipReason } from './use-storage-handler'
@@ -16,80 +17,190 @@ export type VisitRun = { isActive: boolean }
 export type SkipCounts = { [reason in SkipReason]: number }
 
 /**
- * A key record whose fields three files share. Fields, with who writes and who reads each:
+ * A report whose check is queued and has not run. Given the entry a write of the record read at its turn, it confirms
+ * the report if that entry passes the report's check, and says whether it did.
+ */
+export type WaitingReport = (stored: string | undefined) => boolean
+
+/** A set made through a record whose write has not landed. An object, so two equal sets stay two entries. */
+interface LogEntry<T> {
+  readonly newState: React.SetStateAction<T>
+  /**
+   * The value its write stores, once the write has computed it at its turn. From then on the replay uses this value in
+   * place of the updater, once it has a value to start from. A report of the write can arrive before the write lands,
+   * and an updater must not run on its own result.
+   */
+  computed: { readonly value: T } | undefined
+}
+
+/**
+ * A key record whose fields several files share. It keeps a log: a confirmed value, and the sets whose writes have not
+ * landed. Fields, with who writes and who reads each:
  *
  * - `key`, `visitStorage`, `visitEntry`: tell visits apart.
  *   A deprecated factory leaves the scope empty (`KEY_ONLY_VISIT_SCOPE`). `useKeyRecordState` in
  *   `use-key-record-state.ts` writes them and `isSameVisit` compares them. The writes in `async-definition.ts`
  *   read `key`.
  * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a
- *   function take it wrapped. Those are `readPersistedValue` in the load, `decodePersistedValue` in
- *   `afterFailedWrite` and `resolveStoredUpdate`. `createKeyRecord` in `async-definition.ts` writes it. The
- *   load, `afterFailedWrite` and the uncommitted and waiting writes in `async-definition.ts` read it.
- * - `readEntry`, `parseEntry`: the read and the parser of the definition that made the record, so a definition
- *   made during render does not rerun the load or renew the subscription. `createKeyRecord` in
- *   `async-definition.ts` writes them. The load and the report check in `use-async-persisted-state.ts` and
- *   `afterFailedWrite` in `async-definition.ts` read both, and the subscription reads `parseEntry`.
+ *   function take it wrapped. Those are `readPersistedValue` in the load and `resolveStoredUpdate`.
+ *   `createKeyRecord` in `async-definition.ts` writes it. The load, the replay and the writes in
+ *   `async-definition.ts` read it.
+ * - `readEntry`, `readEntryInTurn`, `parseEntry`: the reads and the parser of the definition that made the record, so
+ *   a definition made during render does not rerun the load or renew the subscription. `createKeyRecord` in
+ *   `async-definition.ts` writes them. The load in `use-async-persisted-state.ts` reads with `readEntry`, and the
+ *   report check there reads with `readEntryInTurn`, so a write queued after the check waits until it has applied.
+ *   Both parse with `parseEntry`, as do the subscription and a landed write.
  * - `feed`: the entry feed of the definition that made the record. A definition made during render keeps the visit
  *   scope, so the hook keeps the record and its subscription. Each render still brings a new definition with its own
  *   feed. A write for the record therefore goes through the record's feed, not the feed of the definition that
  *   writes. `createKeyRecord` in `async-definition.ts` writes it. The subscription in `use-async-persisted-state.ts`
- *   listens to its `changes`, and the writes in `async-definition.ts` deliver through it.
- * - `latestValue`, `valueSource`: what the record holds. `createKeyRecord` writes the starting pair, and
- *   `takeValue` and `undoTake` in `use-key-record-state.ts` change it. `setValue` there reads `latestValue` as
- *   the base of a set that does not wait, and `takeSet` keeps both, so a failed set can put them back.
- *   `showStored` compares the stored item that `afterFailedWrite` reads with that kept `valueSource`, and the
- *   report check in `use-async-persisted-state.ts` reads `valueSource` too.
- * - `takenCount`, `valueTakenAt`: tell which values the record took, and when. `createKeyRecord` writes both as
- *   0. `takeValue` in `use-key-record-state.ts` writes both, and `undoTake` writes only `valueTakenAt`. `takeSet`
- *   there reads both, and the rollback guard reads `takenCount`. The load in `use-async-persisted-state.ts` and
- *   `hasTakenValue` ask through `markOf` and `holdsValueTakenSince`.
- * - `writeCount`: bumped by each set that takes a value. `persist` and `persistWaiting` in
- *   `async-definition.ts` write it. The report check in `use-async-persisted-state.ts` reads it, to drop a
- *   report a set overtook.
- * - `skippedReportCounts`: the reports the subscription skipped, by reason. `countSkippedReport` in
+ *   listens to its `changes`, and `isHeldItemChanging` there reads its `writesUnderWay`. The writes in
+ *   `async-definition.ts` deliver through it.
+ * - `confirmed`: the last value the hook knows storage to hold, or `undefined` before it knows one. In
+ *   `use-async-persisted-state.ts`, the load, a report that passed its check and a write of the definition that the
+ *   feed hands to the hook confirm a value through `confirmValue`. A landed write of this record confirms one in
+ *   `enqueue`. A change that nobody reported is never confirmed. The writes read it, and so does
+ *   `handleSkippedReport` in `use-async-persisted-state.ts`.
+ * - `pending`: the sets made through this record whose writes have not landed, in call order. `enqueue` adds a set
+ *   and removes it once its write lands or fails. The replay and the writes read it.
+ * - `latestValue`, `valueSource`: what the record shows, which is the confirmed value with `pending` replayed on it,
+ *   and the confirmed value's source. A plain value replaces what came before it in the replay. An updater with no
+ *   value to start from is skipped, never shown on a guess. `useKeyRecordState` in `use-key-record-state.ts` writes
+ *   them when the record takes a value. The subscription reads `valueSource` to skip a report of the confirmed item,
+ *   and `handleSkippedReport` reads it to check such a report while a write under way changes that item. The report
+ *   check reads it too.
+ * - `confirmedCount`: bumped by each confirmed value. `confirmValue` writes it. A load in
+ *   `use-async-persisted-state.ts` that began before a confirmation applies nothing. A report check needs no such
+ *   count: its read takes a turn in the definition's write queue, so it sees every write of the definition that
+ *   landed before it.
+ * - `skippedReportCounts`: the reports the subscription skipped, by reason. `handleSkippedReport` in
  *   `use-async-persisted-state.ts` bumps one for each call of `onSkippedReport` (`use-storage-handler.ts`). The report
  *   check in `use-async-persisted-state.ts` reads them to drop a check that such a report overtook. The load there
  *   reads them to read again when such a report overtook its read.
- * - `waitingCount`: sets queued on the waiting route. `persistWaiting` in `async-definition.ts` raises it and
- *   lowers it when the write ends. `shouldWait` in the same file reads it, so later sets queue behind them.
- * - `run`: opened by the load effect in `use-async-persisted-state.ts`, which also ends it on cleanup. Work a
- *   run began applies nothing once it has ended (hidden or unmounted). The report check and the load in
- *   `use-async-persisted-state.ts` and `persistWaiting` in `async-definition.ts` read it. The rollback of a
- *   failed write does not: the next updater starts from what the record holds, so the hook shows that value
- *   even while hidden.
+ * - `waitingReports`: the reports whose checks are queued and have not run, oldest first. The report check in
+ *   `use-async-persisted-state.ts` adds one and removes it when its check runs. A write of this record in `enqueue`
+ *   reads the entry at its turn, behind every write queued before it, as a check's read is. So the write tries them,
+ *   newest first, on the entry it read, and removes the one that confirms.
+ * - `run`: opened by the load effect in `use-async-persisted-state.ts`, which also ends it on cleanup. Work a run
+ *   began applies nothing once it has ended (hidden or unmounted). The report check and the load in
+ *   `use-async-persisted-state.ts` read it. A write in `enqueue` reads whether the record ever ran. A landed or
+ *   failed write shows its result even while the hook is hidden, without reading `isActive`. The record keeps its
+ *   value across the hiding, and the next updater starts from it.
  */
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
   readonly readEntry: () => Promise<string | undefined>
+  readonly readEntryInTurn: <S>(start: () => S, apply: (entry: string | undefined, started: S) => void) => Promise<void>
   readonly parseEntry: ParseEntry
   readonly feed: EntryFeed
-  writeCount: number
+  confirmed: { readonly value: T } | undefined
+  readonly pending: LogEntry<T>[]
+  confirmedCount: number
   readonly skippedReportCounts: SkipCounts
-  waitingCount: number
+  readonly waitingReports: WaitingReport[]
   run: VisitRun | undefined
 }
 
-function hasTakenValue(record: AsyncKeyRecord<unknown>): boolean {
-  // 0 is the mark of a fresh record, which has taken nothing yet.
-  return holdsValueTakenSince(record, 0)
+/** Whether the record has a value for an updater to start from: a confirmed value, or a pending plain value. */
+function canStartUpdater<T>(record: AsyncKeyRecord<T>): boolean {
+  return record.confirmed !== undefined || record.pending.some(entry => !isFunction(entry.newState))
 }
 
-/** The setter rejects with this when the read that rolls back its failed write fails too. */
-const ROLLBACK_FAILURE = 'A storage write and the read that rolls it back both failed'
+/** Runs an updater for the replay. When the updater throws, it returns `value`, so the replay skips that updater. */
+function applyUpdater<T>(updater: (prevState: T) => T, value: T): T {
+  try {
+    return updater(value)
+  } catch {
+    // The updater runs again at its write's turn, and its setter rejects with the error then. Until that turn the
+    // replay goes on without it.
+    return value
+  }
+}
+
+/**
+ * Applies `entries` to `start` in order, and returns the value the record shows. A plain value replaces what came
+ * before it, so the result is the last plain value with the updaters after it applied. An updater with no value to
+ * start from is skipped, never shown on a guess. `hasStart` says whether `start` is such a value. The setter and the
+ * write's turn run an updater outside the replay, so its error reaches the setter there.
+ */
+function replay<T>(start: T, hasStart: boolean, entries: readonly LogEntry<T>[]): T {
+  let value = start
+  let canApply = hasStart
+
+  for (const { newState, computed } of entries) {
+    if (!isFunction(newState)) {
+      value = newState
+      canApply = true
+    } else if (canApply) {
+      value = computed ? computed.value : applyUpdater(newState, value)
+    }
+  }
+
+  return value
+}
+
+/**
+ * Shows an updater applied to what the record shows. One that throws is not shown and still joins the log: a report
+ * check may yet change the value it starts from. Its write's turn runs it again, and an error there rejects the setter.
+ */
+function showUpdater<T>(
+  updater: (prevState: T) => T,
+  record: AsyncKeyRecord<T>,
+  show: (value: T, source: ValueSource) => void,
+): void {
+  let shown: T
+
+  try {
+    shown = updater(record.latestValue)
+  } catch {
+    // Not lost: the write's turn runs the updater again, as the TSDoc says.
+    return
+  }
+
+  show(shown, record.valueSource.current)
+}
+
+/**
+ * Confirms the newest report waiting for its check that `stored` passes, so a write starts from a reported change its
+ * check has not applied yet. Only a reported change is confirmed this way.
+ */
+function confirmWaitingReport<T>(record: AsyncKeyRecord<T>, stored: string | undefined): void {
+  const { waitingReports } = record
+
+  for (let index = waitingReports.length - 1; index >= 0; index -= 1) {
+    if (waitingReports[index](stored)) {
+      waitingReports.splice(index, 1)
+
+      return
+    }
+  }
+}
+
+/** Replays the pending sets on the confirmed value, and returns the value the record shows. */
+function replayPending<T>(record: AsyncKeyRecord<T>): T {
+  const { confirmed } = record
+
+  return confirmed ? replay(confirmed.value, true, record.pending) : replay(record.initialValue, false, record.pending)
+}
+
+/**
+ * Makes `value` the record's confirmed value, and returns the value the record shows: `value` with the pending sets
+ * replayed on it.
+ */
+export function confirmValue<T>(record: AsyncKeyRecord<T>, value: T): T {
+  record.confirmed = { value }
+  record.confirmedCount += 1
+
+  return replayPending(record)
+}
 
 interface AsyncPersistence {
-  persist: <T>(target: AsyncKeyRecord<T>, value: T) => Promise<void>
   persistUncommitted: <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>) => Promise<void>
-  waitingUpdates: {
-    shouldWait: <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>) => boolean
-    persistWaiting: <T>(
-      target: AsyncKeyRecord<T>,
-      newState: React.SetStateAction<T>,
-      onResolved: (value: T, shouldShow: boolean) => void,
-    ) => Promise<void>
-  }
-  afterFailedWrite: <T>(target: AsyncKeyRecord<T>, writeError: unknown, rollback: Rollback<T>) => Promise<never>
+  enqueue: <T>(
+    target: AsyncKeyRecord<T>,
+    newState: React.SetStateAction<T>,
+    show: (value: T, source: ValueSource) => void,
+  ) => Promise<void>
 }
 
 /** What the hooks and `clear` need of an asynchronous storage; built once, so its identity and write chain stay fixed. */
@@ -116,19 +227,27 @@ export function createAsyncDefinition(
   const parseEntry = createEntryParser()
   const feed = createEntryFeed(storage, entryKey)
 
-  // Storing is read-merge-write on one shared entry, so overlapping writers would drop each other's keys.
-  let entryWrites: Promise<unknown> = Promise.resolve()
+  // Storing is read-merge-write on one shared entry, so overlapping writers would drop each other's keys. `turns`
+  // settles once every queued write, every clear and every report check has finished, and each write and clear waits
+  // for it. A load waits for `entryWrites`, which leaves out the checks queued after the last write. So a slow check
+  // holds back the writes queued after it, and a load only when a write was queued after the check.
+  let turns: Promise<unknown> = Promise.resolve()
+  let entryWrites: Promise<unknown> = turns
+
+  const queueTurn = <R>(step: () => Promise<R>): Promise<R> => {
+    const queued = turns.then(step)
+
+    // The chain must outlive a failed step; the rejection still reaches the caller through `queued`.
+    turns = queued.catch(() => undefined)
+    entryWrites = turns
+
+    return queued
+  }
 
   const removeEntry = (): Promise<void> => storage.remove(entryKey)
 
-  const clear = (): Promise<void> => {
-    // In the same chain as writes, or a queued write lands after the removal and restores what was cleared.
-    const removal = entryWrites.then(() => feed.clearAsync(readStoredEntry, removeEntry))
-
-    entryWrites = removal.catch(() => undefined)
-
-    return removal
-  }
+  // In the same chain as writes, or a queued write lands after the removal and restores what was cleared.
+  const clear = (): Promise<void> => queueTurn(() => feed.clearAsync(readStoredEntry, removeEntry))
 
   const readStoredEntry = async (): Promise<string | undefined> => {
     const items = await storage.get(entryKey)
@@ -136,20 +255,24 @@ export function createAsyncDefinition(
     return items[entryKey]
   }
 
-  // `recordFeed` is the feed of the record the write is for, for the reason `AsyncKeyRecord` gives at `feed`.
-  const queueEntryWrite = (recordFeed: EntryFeed, toNewItem: (entry: string | undefined) => string): Promise<void> => {
+  /**
+   * `recordFeed` is the feed of the record the write is for, for the reason `AsyncKeyRecord` gives at `feed`.
+   * `onLanded` runs once the item is stored and before the feed delivers it.
+   */
+  const queueEntryWrite = (
+    recordFeed: EntryFeed,
+    toNewItem: (entry: string | undefined) => string,
+    onLanded?: (item: string) => void,
+  ): Promise<void> =>
     // Not `readEntry`: that waits for the writes ahead of it, and this write is part of that chain.
-    const write = entryWrites.then(async () => {
+    queueTurn(async () => {
       const item = toNewItem(await readStoredEntry())
 
-      await recordFeed.writeAsync(item, () => storage.set({ [entryKey]: item }))
+      await recordFeed.writeAsync(item, async () => {
+        await storage.set({ [entryKey]: item })
+        onLanded?.(item)
+      })
     })
-
-    // The chain must outlive a failed write; the rejection still reaches the caller through `write`.
-    entryWrites = write.catch(() => undefined)
-
-    return write
-  }
 
   // Behind every queued write, so the entry it returns is no older than any of them.
   const readEntry = async (): Promise<string | undefined> => {
@@ -158,32 +281,46 @@ export function createAsyncDefinition(
     return readStoredEntry()
   }
 
+  // Reads as `readEntry` does, within a turn of the chain. `start` runs just before the read, and `apply` runs on the
+  // entry with what `start` returned. So a write queued after the read computes its item only once `apply` has run.
+  // Checks do not wait for each other.
+  const readEntryInTurn = <S>(
+    start: () => S,
+    apply: (entry: string | undefined, started: S) => void,
+  ): Promise<void> => {
+    const check = entryWrites.then(async () => {
+      const started = start()
+
+      apply(await readStoredEntry(), started)
+    })
+
+    turns = Promise.all([turns, check.catch(() => undefined)])
+
+    return check
+  }
+
   const createKeyRecord = <T>(initialValue: T | (() => T)): UnscopedKeyRecord<AsyncKeyRecord<T>> => {
     const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
 
     return {
       readEntry,
+      readEntryInTurn,
       parseEntry,
       feed,
       initialValue: resolvedInitialValue,
       latestValue: resolvedInitialValue,
       valueSource: { current: INITIAL_SOURCE },
       takenCount: 0,
-      valueTakenAt: 0,
-      writeCount: 0,
+      confirmed: undefined,
+      pending: [],
+      confirmedCount: 0,
       skippedReportCounts: { unchanged: 0, absent: 0, unparseable: 0 },
-      waitingCount: 0,
+      waitingReports: [],
       run: undefined,
     }
   }
 
-  const persist = <T>(target: AsyncKeyRecord<T>, value: T): Promise<void> => {
-    target.writeCount += 1
-
-    return queueEntryWrite(target.feed, entry => getNewItem<T>(target.key, entry, value))
-  }
-
-  // Queued behind earlier writes; no writeCount: the hook has committed another visit, so the reducer drops this record's reports.
+  // Queued behind earlier writes; the hook has committed another visit, so nothing shows.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
     queueEntryWrite(record.feed, entry =>
       getNewItem<T>(
@@ -193,62 +330,93 @@ export function createAsyncDefinition(
       ),
     )
 
-  // So an early updater cannot overwrite what storage holds, and sets stay in call order.
-  // shortcut: a set queued behind a failed read is not shown, even one that needs no stored value; show it if asked.
-  const persistWaiting = <T>(
-    target: AsyncKeyRecord<T>,
-    newState: React.SetStateAction<T>,
-    onResolved: (value: T, shouldShow: boolean) => void,
-  ): Promise<void> => {
-    target.waitingCount += 1
+  /**
+   * The value `entry` writes, computed at its turn: `entry` and the pending sets before it, applied to a start value.
+   *
+   * - A record that has run and has a confirmed value starts from it. A change in storage that nobody reported is never
+   *   confirmed, so such a record never starts from it (#1013).
+   * - A record that never ran may be from a render React discarded, so its confirmed value may be older than storage
+   *   (#1068). It starts from `stored`, what the write read.
+   * - A record without a confirmed value has nothing else to start from, so it starts from `stored` too.
+   */
+  const valueAtTurn = <T>(record: AsyncKeyRecord<T>, entry: LogEntry<T>, stored: string | undefined): T => {
+    const { confirmed } = record
+    const hasRun = record.run !== undefined
+    const start =
+      hasRun && confirmed
+        ? confirmed.value
+        : resolveStoredUpdate<T>(
+            record.key,
+            () => record.initialValue,
+            storedValue => storedValue,
+            stored,
+          )
+    const ahead = record.pending.slice(0, record.pending.indexOf(entry))
 
-    return queueEntryWrite(target.feed, entry => {
-      const newValue = resolveStoredUpdate<T>(target.key, () => target.initialValue, newState, entry)
-
-      // Counted once it has a value, so a report checked meanwhile still applies if the updater throws.
-      target.writeCount += 1
-      // A record that has not run may be from a discarded render; taking nothing keeps its later updaters waiting.
-      if (target.run) onResolved(newValue, target.run.isActive)
-
-      return getNewItem<T>(target.key, entry, newValue)
-    }).finally(() => {
-      target.waitingCount -= 1
-    })
+    // Outside the replay, so an updater that throws here rejects its setter.
+    return getNewValue(entry.newState, replay(start, true, ahead))
   }
 
-  // Shows what storage holds behind the queued writes, so a handled rejection finds the screen rolled back.
-  const afterFailedWrite = async <T>(
+  /**
+   * Logs a set and queues its write. The set shows at once, unless it is an updater with no value to start from yet:
+   * that one shows once the record has a value. When the write lands, the set leaves the log and the stored item
+   * becomes the confirmed value. When it fails, the set leaves the log and the rest replays on the confirmed value,
+   * with no read. The replay runs an updater again on each value confirmed while it is pending, so an updater must be
+   * pure.
+   */
+  const enqueue = async <T>(
     target: AsyncKeyRecord<T>,
-    writeError: unknown,
-    rollback: Rollback<T>,
-  ): Promise<never> => {
-    let entry: string | undefined
-
-    try {
-      entry = await target.readEntry()
-    } catch (readError) {
-      // The entry is unknown, so the screen goes back to the value the hook held before the set.
-      rollback.undo()
-
-      throw new AggregateError([writeError, readError], ROLLBACK_FAILURE)
+    newState: React.SetStateAction<T>,
+    show: (value: T, source: ValueSource) => void,
+  ): Promise<void> => {
+    if (!isFunction(newState)) {
+      show(newState, target.valueSource.current)
+    } else if (canStartUpdater(target)) {
+      showUpdater(newState, target, show)
     }
 
-    let stored: PersistedValue<T>
+    const entry: LogEntry<T> = { newState, computed: undefined }
+    // Safe to call twice: a decode that throws after the write landed reaches the catch below with the set gone.
+    const leaveLog = (): void => {
+      const index = target.pending.indexOf(entry)
+
+      if (index !== -1) target.pending.splice(index, 1)
+    }
+    let written: T
+
+    target.pending.push(entry)
 
     try {
-      stored = decodePersistedValue<T>(target.key, () => target.initialValue, entry, target.parseEntry)
-    } catch {
-      // A failed write logs nothing. An entry that does not parse cannot say what storage holds, so the hook
-      // goes back to the value it held. The setter rejects with the write error. The next load or storage
-      // report logs a corrupt entry. Only the parse can throw here: the record's `initialValue` is resolved.
-      rollback.undo()
+      await queueEntryWrite(
+        target.feed,
+        stored => {
+          confirmWaitingReport(target, stored)
+          written = valueAtTurn(target, entry, stored)
+          entry.computed = { value: written }
+
+          return getNewItem<T>(target.key, stored, written)
+        },
+        item => {
+          leaveLog()
+
+          // The record confirms its own landed write here, even when the feed already handed it a report of the
+          // write. A record whose hook does not listen, such as a hidden one, gets no such report. The landed item is
+          // decoded as a report of this write would carry it, so the subscription skips that report as unchanged, and
+          // the hook shows what JSON kept of the value. When JSON drops the item, as it drops `undefined`, the hook
+          // keeps the value the caller set.
+          const landed = readStoredItem(target.parseEntry(item), target.key)
+
+          show(confirmValue(target, landed ? (landed.value as T) : written), landed?.source ?? INITIAL_SOURCE)
+        },
+      )
+    } catch (writeError) {
+      // A failure before the write landed reaches here, and so does a landed item that will not decode. Once the item
+      // is decoded, the delivery of a set never throws, by the invariant at `createStorageHandler`.
+      leaveLog()
+      show(replayPending(target), target.valueSource.current)
 
       throw writeError
     }
-
-    rollback.showStored(stored)
-
-    throw writeError
   }
 
   return {
@@ -257,18 +425,7 @@ export function createAsyncDefinition(
     storage,
     visitScope,
     createKeyRecord,
-    // No `resolveFromStorage`: the waiting route sends an updater to storage until the record takes a value.
-    // shortcut: once a discarded render has set a plain value, an updater kept from it starts from that value (#1068).
-    persistence: {
-      persist,
-      persistUncommitted,
-      waitingUpdates: {
-        shouldWait: <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): boolean =>
-          record.waitingCount > 0 || (!hasTakenValue(record) && isFunction(newState)),
-        persistWaiting,
-      },
-      afterFailedWrite,
-    },
+    persistence: { persistUncommitted, enqueue },
     clear,
   }
 }

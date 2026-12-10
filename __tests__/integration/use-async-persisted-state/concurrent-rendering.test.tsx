@@ -88,6 +88,41 @@ describe('a setter that escaped a render React discarded', () => {
     expect(readEntry()).toEqual({ alpha: 5, beta: 101 })
     expect(screen.getByTestId('value').textContent).toBe('5')
   })
+
+  test('starts an updater from what storage holds, though the discarded render set a plain value through it', async () => {
+    const { entryKey, stored, readEntry, definition } = setupAsync({ alpha: 5, beta: 50 }, { ownChanges: 'unreported' })
+    let escapedSetter: UsePersistedState<number>[1] | undefined
+    let hasSetWhileRendering = false
+    const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
+      const [count, setCount] = useAsyncPersistedState<number>(definition, itemKey, 0)
+
+      if (itemKey === 'beta') {
+        escapedSetter = setCount
+
+        if (!hasSetWhileRendering) {
+          hasSetWhileRendering = true
+          void setCount(7)
+        }
+      }
+
+      return <span data-testid="value">{count}</span>
+    })
+
+    await flushPendingWork()
+    await holdBackKeyChange()
+    // The render's write queues behind the load of `alpha`, so the number of round trips before it lands is not fixed.
+    await waitFor(() => expect(readEntry()).toEqual({ alpha: 5, beta: 7 }), { interval: 1 })
+
+    // Another writer moves `beta` without a report, so only a read at the updater's turn can see 80.
+    stored[entryKey] = JSON.stringify({ alpha: 5, beta: 80 })
+
+    await act(async () => {
+      await escapedSetter?.(previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ alpha: 5, beta: 81 })
+    expect(screen.getByTestId('value').textContent).toBe('5')
+  })
 })
 
 type TransitionValue = { n: number }
@@ -406,8 +441,12 @@ const SlowSibling = () => {
 
 let hasSetWhileRendering = false
 let setRejection: unknown
+let committedAtRejection: number[] | undefined
 
-/** Sets 3 once per test while rendering, keeps the rejection in `setRejection`, and records commits in `committed`. */
+/**
+ * Sets 3 once per test while rendering, keeps the rejection in `setRejection`, and records commits in `committed`.
+ * `committedAtRejection` holds the commits made by the time the setter rejected.
+ */
 function useSetWhileRendering(definition: AsyncPersistedStateDefinition, committed?: number[]): number {
   const [count, setCount] = useAsyncPersistedState<number>(definition, 'beta', 0)
 
@@ -416,6 +455,7 @@ function useSetWhileRendering(definition: AsyncPersistedStateDefinition, committ
     setCount(3).catch((error: unknown) => {
       // The test makes this write fail; it asserts the rejection itself.
       setRejection = error
+      committedAtRejection = committed && [...committed]
     })
   }
 
@@ -447,36 +487,24 @@ describe('a failed write made while rendering the mount', () => {
   beforeEach(() => {
     hasSetWhileRendering = false
     setRejection = undefined
+    committedAtRejection = undefined
   })
 
-  test('rolls the screen back when React commits the mount in a later time slice', async () => {
+  test('shows at the commit what a write that failed between two time slices left', async () => {
     // Outside `act`, so React slices the transition across tasks as it does in a browser. React yields about every
     // 5 ms, so each slow sibling ends a slice.
     const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     const wasActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
-    // Answered in microtasks, so the write fails and its rollback reads storage between two slices, before the commit.
-    const { set, get, holdReads, definition } = setupAsync(
-      { beta: 9 },
-      { ownChanges: 'unreported', timing: 'microtask' },
-    )
+    // Answered in microtasks, so the write fails between two slices, before the commit.
+    const { set, holdReads, definition } = setupAsync({ beta: 9 }, { ownChanges: 'unreported', timing: 'microtask' })
     const committed: number[] = []
     const root = createRoot(document.createElement('div'))
-    let hasFailed = false
-    let committedAtRollbackRead: number[] | undefined
-    const read = get.getMockImplementation()
 
     set.mockImplementationOnce(async () => {
-      hasFailed = true
+      // The load reads in a passive effect, after the first commit. Holding it keeps it from correcting the screen.
+      holdReads()
 
       throw new Error('quota exceeded')
-    })
-    get.mockImplementation(async keys => {
-      // The read right after the failure is the rollback's, never held, so a commit that came first fails below.
-      if (hasFailed && committedAtRollbackRead === undefined) committedAtRollbackRead = [...committed]
-      // The load reads in a passive effect, after the first commit. Holding it keeps it from correcting the screen.
-      else if (hasFailed && committed.length > 0) holdReads()
-
-      return read?.(keys) ?? {}
     })
     actEnvironment.IS_REACT_ACT_ENVIRONMENT = false
 
@@ -492,10 +520,11 @@ describe('a failed write made while rendering the mount', () => {
         )
       })
 
-      await vi.waitFor(() => expect(committed).toEqual([3, 9]), { timeout: 1000, interval: 5 })
+      // The hook had no confirmed value, so the failed set leaves it on its initial value.
+      await vi.waitFor(() => expect(committed).toEqual([3, 0]), { timeout: 1000, interval: 5 })
 
-      // The rollback read storage before the mount committed, so no committed record could show its value then.
-      expect(committedAtRollbackRead).toEqual([])
+      // The setter rejected before the mount committed, so its failure was handled before any commit.
+      expect(committedAtRejection).toEqual([])
       expect(setRejection).toEqual(new Error('quota exceeded'))
     } finally {
       root.unmount()
@@ -511,7 +540,7 @@ describe('a failed write made while rendering the mount', () => {
 
     const { holdBackMount, commitMount } = renderWithHeldBackMount(<DiscardedMountSetter definition={definition} />)
 
-    // The discarded render made the set, and its rollback found no committed record to show it on.
+    // The discarded render made the set, and its failure found no committed record to show what it left on.
     await holdBackMount()
 
     expect(setRejection).toEqual(new Error('quota exceeded'))

@@ -54,7 +54,6 @@ export function createFakeAsyncStorage({
   const heldWrites: DeferredResolve[] = []
   let isHoldingWrites = false
   let isHoldingReads = false
-  let readAfterRejectedSet: 'hold' | Error | undefined
   let readCount = 0
 
   const dispatch = (changes: { [key: string]: StorageChange }): void => {
@@ -98,12 +97,6 @@ export function createFakeAsyncStorage({
     // The empty key is only the kind probe of isAsyncStorage, so it must not count as a read or take a deferred slot.
     if (keys === '') return {}
 
-    const afterRejectedSet = readAfterRejectedSet
-
-    readAfterRejectedSet = undefined
-
-    if (afterRejectedSet instanceof Error) throw afterRejectedSet
-
     const result: { [key: string]: string } = {}
 
     for (const key of toKeyList(keys)) {
@@ -114,7 +107,7 @@ export function createFakeAsyncStorage({
 
     // A slow backend settles with what it read when the call was made, not with
     // whatever the storage holds by the time the promise resolves.
-    if (readCount <= deferredReads || isHoldingReads || afterRejectedSet === 'hold') {
+    if (readCount <= deferredReads || isHoldingReads) {
       await new Promise<void>(resolve => {
         heldResolves.push(resolve)
       })
@@ -205,17 +198,9 @@ export function createFakeAsyncStorage({
     holdReads: () => {
       isHoldingReads = true
     },
-    /**
-     * Makes the next `set` reject with `error`. That rejection arms the next `get` of any kind. After a
-     * lone failed write, that `get` is the read that rolls it back.
-     * With an `Error` as `thenRead`, that `get` fails with it. With `'hold'`, it waits until `releaseReads`.
-     */
-    rejectNextSet: (error: Error, thenRead?: 'hold' | Error): void => {
-      set.mockImplementationOnce(async () => {
-        readAfterRejectedSet = thenRead
-
-        throw error
-      })
+    /** Makes the next `set` reject with `error`. */
+    rejectNextSet: (error: Error): void => {
+      set.mockRejectedValueOnce(error)
     },
     /** Keeps every later `set` from landing until `releaseWrites`, so a case can act while a write is pending. */
     holdWrites: () => {

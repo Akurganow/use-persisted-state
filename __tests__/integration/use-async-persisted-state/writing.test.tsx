@@ -4,7 +4,8 @@ import { useEffect } from 'react'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import type { AsyncStorage } from '../../../src/@types/storage'
 import { flushPendingWork } from '../../helpers/render-harness'
-import { setupAsync, visit } from './fixtures'
+import { startWrite } from '../../helpers/outcomes'
+import { createFakeAsyncStorage, setupAsync, visit } from './fixtures'
 import { countItemSerializations } from '../../helpers/count-item-serializations'
 
 describe('hook defined correctly', () => {
@@ -179,6 +180,36 @@ describe('a function held as the value', () => {
   })
 })
 
+describe('a definition made on every render', () => {
+  test('applies an updater after the earlier set that is still pending, though its write takes another queue', async () => {
+    const fake = createFakeAsyncStorage({ entries: { 'persisted_state_hook:fresh': '{"a":1}' }, timing: 'microtask' })
+    const { result, rerender } = renderHook(() =>
+      useAsyncPersistedState<number>(definePersistedState('fresh', fake.asyncStorage), 'a', 0),
+    )
+
+    await flushPendingWork()
+    fake.holdWrites()
+
+    // Each render's definition has a write queue of its own. The updater's write therefore takes its turn while the
+    // earlier write, from the first definition, is still held.
+    const earlierWrite = startWrite(() => result.current[1](7))
+
+    await flushPendingWork()
+    rerender()
+
+    const laterWrite = startWrite(() => result.current[1](previous => previous + 1))
+
+    await flushPendingWork()
+    await act(async () => {
+      fake.releaseWrites()
+      await earlierWrite
+      await laterWrite
+    })
+
+    expect(JSON.parse(fake.stored['persisted_state_hook:fresh'])).toEqual({ a: 8 })
+  })
+})
+
 describe('hooks that share one entry', () => {
   test('parse the entry once, however many hooks read it', async () => {
     const { definition, entryKey, stored } = setupAsync({ shared: 'before', sibling: 1 })
@@ -243,5 +274,30 @@ describe('hooks that share one entry', () => {
     await flushPendingWork()
 
     expect(readEntry()).toEqual({ a: { n: 1 }, b: 2 })
+  })
+
+  test.each([
+    ['an adapter that reports its own writes', 'immediate'],
+    ['an adapter that does not report its own writes', 'unreported'],
+  ] as const)("start an updater from a sibling's write that the caller awaited (%s)", async (_name, ownChanges) => {
+    const { readEntry, definition } = setupAsync({ a: 5 }, { ownChanges, timing: 'microtask' })
+    const { result } = renderHook(() => ({
+      first: useAsyncPersistedState<number>(definition, 'a', 0),
+      second: useAsyncPersistedState<number>(definition, 'a', 0),
+    }))
+
+    await flushPendingWork()
+
+    // The definition hands the 20 to the second hook as its own write, so that hook has confirmed it when this updater
+    // is called.
+    await act(async () => {
+      await result.current.first[1](20)
+      await result.current.second[1](previous => previous + 1)
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: 21 })
+    expect(result.current.first[0]).toBe(21)
+    expect(result.current.second[0]).toBe(21)
   })
 })
