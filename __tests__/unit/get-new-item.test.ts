@@ -28,4 +28,8 @@ describe('get-new-item', () => {
   ])('omits %s stored under the key toJSON and keeps the sibling keys', (_kind, value) => {
     expect(getNewItem('toJSON', '{"sib":"kept","toJSON":5}', value)).toBe('{"sib":"kept"}')
   })
+
+  test('stores a plain value under the key toJSON as an ordinary key', () => {
+    expect(getNewItem('toJSON', '{"sib":"kept"}', 5)).toBe('{"sib":"kept","toJSON":5}')
+  })
 })
