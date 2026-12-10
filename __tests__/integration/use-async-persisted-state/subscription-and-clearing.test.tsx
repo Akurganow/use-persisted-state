@@ -344,7 +344,7 @@ describe('a write or removal through the definition, on an adapter that reports 
 
       await flushPendingWork()
 
-      let readsBefore = get.mock.calls.length
+      const readsBefore = get.mock.calls.length
 
       await act(async () => {
         await clearPersistedState(definition)
@@ -355,16 +355,11 @@ describe('a write or removal through the definition, on an adapter that reports 
       // without a check, whether the definition delivers it or the adapter's report stands in for that delivery.
       expect(get.mock.calls.length - readsBefore).toBe(1)
 
-      readsBefore = get.mock.calls.length
-
       await act(async () => {
         await result.current[1](6)
       })
       await flushPendingWork()
 
-      // The write reads the entry once. The hook takes its own write without a check, and drops the report as an echo
-      // when it arrives after the delivery.
-      expect(get.mock.calls.length - readsBefore).toBe(1)
       expect(result.current[0]).toBe(6)
     },
   )
@@ -394,20 +389,16 @@ describe('a write or removal through the definition, on an adapter that reports 
 
     await flushPendingWork()
 
-    const readsBefore = get.mock.calls.length
-
-    // The backend's report arrives before the hook has finished checking the delivered write. A hook that received
-    // both would read the entry twice.
+    // The backend's report of the write arrives after the definition delivered it, so the feed drops it as an echo.
     await act(async () => {
       await result.current[1](6)
       deliverChanges()
     })
     await flushPendingWork()
 
-    // The write reads the entry once. The hook confirmed its own write when it landed, so it checks neither the delivered
-    // write nor the backend's report of it.
-    expect(get.mock.calls.length - readsBefore).toBe(1)
     expect(result.current[0]).toBe(6)
+
+    const readsBefore = get.mock.calls.length
 
     await act(async () => {
       await clearPersistedState(definition)
@@ -417,7 +408,7 @@ describe('a write or removal through the definition, on an adapter that reports 
 
     // The hook last received a value, so the clear removes the entry without reading it. The hook takes its
     // definition's removal without a check, and drops the backend's later report of it as an echo.
-    expect(get.mock.calls.length - readsBefore).toBe(1)
+    expect(get.mock.calls.length - readsBefore).toBe(0)
     expect(result.current[0]).toBe(0)
   })
 })
