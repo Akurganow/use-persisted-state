@@ -6,8 +6,8 @@ on:
   pull_request:
     branches: [ main, master ]
 
-# Every job only reads the repository. The cache and the artifact upload use the job's runtime token,
-# which this block does not govern.
+# Every job only reads the repository. The `setup-node` npm cache and the artifact upload use the job's
+# runtime token, which this block does not govern.
 permissions:
   contents: read
 
@@ -34,14 +34,6 @@ jobs:
           check-latest: true
           node-version-file: '.node-version'
 
-      - name: Cache dependencies
-        id: npm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
-          restore-keys: ${{ runner.os }}-npm-
-
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
@@ -67,14 +59,6 @@ jobs:
           cache-dependency-path: 'package-lock.json'
           check-latest: true
           node-version-file: '.node-version'
-
-      - name: Cache dependencies
-        id: npm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
-          restore-keys: ${{ runner.os }}-npm-
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
@@ -110,13 +94,6 @@ jobs:
         cache-dependency-path: 'package-lock.json'
         check-latest: true
         node-version-file: '.node-version'
-
-    - name: Cache dependencies
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ~/.npm
-        key: ${{ runner.os }}-npm-${{ hashFiles('package-lock.json') }}
-        restore-keys: ${{ runner.os }}-npm-
 
     - name: Install dependencies
       run: npm ci --ignore-scripts
