@@ -5,8 +5,14 @@ import isFunction from '@plq/is/is-function'
 import parsePersistedEntry, { type ParseEntry, type PersistedEntry } from './parse-persisted-entry'
 import { INITIAL_SOURCE, isSameStoredSource, readStoredItem, type ValueSource } from './get-persisted-value'
 
+/**
+ * Why the subscription skipped a reported change: `'unchanged'` when the item matches the held value, `'absent'` when
+ * the entry lacks the item, and `'unparseable'` when the entry does not parse.
+ */
+export type SkipReason = 'unchanged' | 'absent' | 'unparseable'
+
 // A stored `null` is a value, so absence needs a status of its own rather than a `null` value.
-type StoredValue<T> = { status: 'stored'; value: T; source: ValueSource } | { status: 'unavailable' }
+type StoredValue<T> = { status: 'stored'; value: T; source: ValueSource } | { status: Exclude<SkipReason, 'unchanged'> }
 
 type ApplyValue<T> = (value: T, source: ValueSource) => void
 
@@ -18,12 +24,12 @@ function readStoredValue<T>(key: string, entry: string, parseEntry: ParseEntry):
   } catch (err) {
     console.error("use-persisted-state: Can't parse value from storage", err)
 
-    return { status: 'unavailable' }
+    return { status: 'unparseable' }
   }
 
   const stored = readStoredItem(parsed, key)
 
-  if (stored === undefined) return { status: 'unavailable' }
+  if (stored === undefined) return { status: 'absent' }
 
   return { status: 'stored', value: stored.value as T, source: stored.source }
 }
@@ -35,22 +41,25 @@ function applyInitialValue<T>(applyValue: ApplyValue<T>, latestInitialValue: Rea
   applyValue(initialValue, INITIAL_SOURCE)
 }
 
+/** Returns `'applied'` when it handed the item to `applyValue`, and otherwise why it did not. */
 function applyStoredEntry<T>(
   itemKey: string,
   entry: string,
   applyValue: ApplyValue<T>,
   valueSource: React.RefObject<ValueSource> | undefined,
   parseEntry: ParseEntry,
-): void {
+): 'applied' | SkipReason {
   const stored = readStoredValue<T>(itemKey, entry, parseEntry)
 
-  if (stored.status !== 'stored') return
+  if (stored.status !== 'stored') return stored.status
 
   // Every write rewrites the whole entry, so most changes leave this item as it was. Decoding it
   // again would hand consumers a new identity for the same value and wake every effect keyed on it.
-  if (isSameStoredSource(valueSource?.current, stored.source)) return
+  if (isSameStoredSource(valueSource?.current, stored.source)) return 'unchanged'
 
   applyValue(stored.value, stored.source)
+
+  return 'applied'
 }
 
 function createStorageHandler<T>(
@@ -60,6 +69,7 @@ function createStorageHandler<T>(
   latestInitialValue: React.RefObject<T | (() => T)>,
   valueSource: React.RefObject<ValueSource> | undefined,
   parseEntry: ParseEntry,
+  onSkippedReport: ((reason: SkipReason) => void) | undefined,
 ) {
   return (changes: { [key: string]: StorageChange }): void => {
     for (const [key, change] of Object.entries(changes)) {
@@ -72,7 +82,9 @@ function createStorageHandler<T>(
         continue
       }
 
-      applyStoredEntry<T>(itemKey, change.newValue, applyValue, valueSource, parseEntry)
+      const outcome = applyStoredEntry<T>(itemKey, change.newValue, applyValue, valueSource, parseEntry)
+
+      if (outcome !== 'applied') onSkippedReport?.(outcome)
     }
   }
 }
@@ -100,13 +112,23 @@ function reconcileEntry<T>(
   if (valueSource.current.from !== 'initial') applyInitialValue(applyValue, latestInitialValue)
 }
 
+interface StorageHandlerOptions {
+  /** The definition's parser, so hooks that share an entry parse it once. */
+  parseEntry?: ParseEntry
+  /**
+   * Called with the reason for each reported change of the entry that the subscription does not hand to `applyValue`.
+   * A removal never calls it, because the subscription always applies one.
+   */
+  onSkippedReport?: (reason: SkipReason) => void
+}
+
 /**
  * Keeps a hook in step with changes to its entry. `valueSource` must describe the value the hook holds,
  * which an `applyValue` that checks a change first updates later than it is called; without it every
  * stored change is applied, as before values were tracked by source, which keeps five-argument callers
  * of the `lib/utils` path working. Pass `readEntry` when the hook read the entry during render: the
- * subscription starts later, so it reads again. `parseEntry` is the definition's parser, so hooks that share an
- * entry parse it once.
+ * subscription starts later, so it reads again. `options` carries the definition's `parseEntry` and `onSkippedReport`.
+ * The asynchronous hook uses `onSkippedReport` to drop a report check that a skipped report overtook.
  */
 export default function useStorageHandler<T>(
   key: string,
@@ -116,8 +138,10 @@ export default function useStorageHandler<T>(
   initialValue: T | (() => T),
   valueSource?: React.RefObject<ValueSource>,
   readEntry?: () => string | undefined,
-  parseEntry: ParseEntry = parsePersistedEntry,
+  options: StorageHandlerOptions = {},
 ): void {
+  // Destructured so the effect depends on the members, not on the object callers pass anew on every render.
+  const { parseEntry = parsePersistedEntry, onSkippedReport } = options
   const latestInitialValue = useRef(initialValue)
 
   // An abandoned render must not change the fallback observed by the active listener.
@@ -140,10 +164,11 @@ export default function useStorageHandler<T>(
       latestInitialValue,
       valueSource,
       parseEntry,
+      onSkippedReport,
     )
 
     storage.onChanged.addListener(handleStorage)
 
     return () => storage.onChanged.removeListener(handleStorage)
-  }, [key, storage.onChanged, entryKey, applyValue, valueSource, readEntry, parseEntry])
+  }, [key, storage.onChanged, entryKey, applyValue, valueSource, readEntry, parseEntry, onSkippedReport])
 }

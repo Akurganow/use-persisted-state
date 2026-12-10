@@ -119,6 +119,107 @@ describe('a report still being checked when its visit ends', () => {
   })
 })
 
+describe('a report still being checked when a later report is skipped', () => {
+  test.each([
+    { change: 'returns the item to the shown value', laterEntry: JSON.stringify({ k: 1 }), errorCount: 0 },
+    { change: 'leaves the entry without the item', laterEntry: JSON.stringify({ other: 1 }), errorCount: 0 },
+    { change: 'leaves an entry that does not parse', laterEntry: 'not json', errorCount: 1 },
+  ])('drops the earlier report once storage $change', async ({ laterEntry, errorCount }) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { entryKey, holdReads, heldReadCount, releaseReads, writeExternally, definition } = setupAsync(
+      { k: 1 },
+      { ownChanges: 'unreported' },
+    )
+
+    render(<ShownNumber definition={definition} />)
+    await flushPendingWork()
+
+    holdReads()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ k: 2 }) })
+    })
+    await flushPendingWork()
+
+    // The check of the report that carries 2 has read the entry while it held 2.
+    expect(heldReadCount()).toBe(1)
+
+    act(() => {
+      writeExternally({ [entryKey]: laterEntry })
+    })
+    await flushPendingWork()
+
+    // The subscription skipped the later report, so that report started no check.
+    expect(heldReadCount()).toBe(1)
+
+    releaseReads()
+    await flushPendingWork()
+
+    expect(screen.getByRole('status').textContent).toBe('1')
+    expect(consoleError).toHaveBeenCalledTimes(errorCount)
+  })
+
+  test.each([
+    {
+      change: 'leaves the entry without the item',
+      laterEntry: JSON.stringify({ other: 1 }),
+      shown: '0',
+      errorCount: 0,
+    },
+    { change: 'puts the shown item back', laterEntry: JSON.stringify({ k: 1 }), shown: '1', errorCount: 0 },
+    { change: 'leaves an entry that does not parse', laterEntry: 'not json', shown: '1', errorCount: 1 },
+  ])('settles a removal under check on $shown once storage $change', async ({ laterEntry, shown, errorCount }) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { entryKey, holdReads, heldReadCount, releaseReads, remove, writeExternally, definition } = setupAsync({
+      k: 1,
+    })
+
+    render(<ShownNumber definition={definition} />)
+    await flushPendingWork()
+
+    holdReads()
+
+    await act(async () => {
+      await remove(entryKey)
+    })
+    await flushPendingWork()
+
+    // The check of the removal has read the entry while it held nothing.
+    expect(heldReadCount()).toBe(1)
+
+    act(() => {
+      writeExternally({ [entryKey]: laterEntry })
+    })
+    await flushPendingWork()
+
+    releaseReads()
+    await flushPendingWork()
+
+    expect(screen.getByRole('status').textContent).toBe(shown)
+    expect(consoleError).toHaveBeenCalledTimes(errorCount)
+  })
+
+  test('still applies a report whose check starts after the skip', async () => {
+    const { entryKey, writeExternally, definition } = setupAsync({ k: 1 }, { ownChanges: 'unreported' })
+
+    render(<ShownNumber definition={definition} />)
+    await flushPendingWork()
+
+    // This write changes only another item, so the subscription skips its report.
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ k: 1, other: 1 }) })
+    })
+    await flushPendingWork()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ k: 2, other: 1 }) })
+    })
+    await flushPendingWork()
+
+    expect(screen.getByRole('status').textContent).toBe('2')
+  })
+})
+
 describe('a removal another writer makes', () => {
   test('resets the hook to the initial value it is given now, not the one its key started with', async () => {
     const { entryKey, remove, definition } = setupAsync({ k: 'stored' })
