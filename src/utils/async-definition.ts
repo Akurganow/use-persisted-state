@@ -8,8 +8,11 @@ import { holdsValueTakenSince, type KeyRecord, type Rollback, type UnscopedKeyRe
 import getNewItem from './get-new-item'
 import { decodePersistedValue, INITIAL_SOURCE, resolveStoredUpdate, type PersistedValue } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
+import type { SkipReason } from './use-storage-handler'
 
 export type VisitRun = { isActive: boolean }
+
+export type SkipCounts = { [reason in SkipReason]: number }
 
 /**
  * A key record whose fields three files share. Fields, with who writes and who reads each:
@@ -38,6 +41,9 @@ export type VisitRun = { isActive: boolean }
  * - `writeCount`: bumped by each set that takes a value. `persist` and `persistWaiting` in
  *   `async-definition.ts` write it. The report check in `use-async-persisted-state.ts` reads it, to drop a
  *   report a set overtook.
+ * - `skippedReportCounts`: the reports the subscription skipped, by reason. `countSkippedReport` in
+ *   `use-async-persisted-state.ts` bumps one for each call of `onSkippedReport` (`use-storage-handler.ts`). The report
+ *   check there reads them, to drop a check that such a report overtook. The load does not read them.
  * - `waitingCount`: sets queued on the waiting route. `persistWaiting` in `async-definition.ts` raises it and
  *   lowers it when the write ends. `shouldWait` in the same file reads it, so later sets queue behind them.
  * - `run`: opened by the load effect in `use-async-persisted-state.ts`, which also ends it on cleanup. Work a
@@ -51,6 +57,7 @@ export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly readEntry: () => Promise<string | undefined>
   readonly parseEntry: ParseEntry
   writeCount: number
+  readonly skippedReportCounts: SkipCounts
   waitingCount: number
   run: VisitRun | undefined
 }
@@ -149,6 +156,7 @@ export function createAsyncDefinition(
       takenCount: 0,
       valueTakenAt: 0,
       writeCount: 0,
+      skippedReportCounts: { unchanged: 0, absent: 0, unparseable: 0 },
       waitingCount: 0,
       run: undefined,
     }

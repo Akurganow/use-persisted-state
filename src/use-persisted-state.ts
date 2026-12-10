@@ -35,7 +35,9 @@ export default function usePersistedState<T>(
     initialValue,
     visitRecord.valueSource,
     readEntry,
-    parseEntry,
+    {
+      parseEntry,
+    },
   )
 
   return [value, setValue]

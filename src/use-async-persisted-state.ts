@@ -4,8 +4,8 @@ import { useCallback, useEffect } from 'react'
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@types/hook'
 
 import { requireAsyncDefinition } from './utils/definition'
-import type { VisitRun } from './utils/async-definition'
-import useStorageHandler from './utils/use-storage-handler'
+import type { SkipCounts, VisitRun } from './utils/async-definition'
+import useStorageHandler, { type SkipReason } from './utils/use-storage-handler'
 import useKeyRecordState, { holdsValueTakenSince, markOf } from './utils/use-key-record-state'
 import type { ParseEntry } from './utils/parse-persisted-entry'
 import { isSameStoredSource, readPersistedValue, readStoredItem, type ValueSource } from './utils/get-persisted-value'
@@ -32,6 +32,20 @@ function holdsReportedState(
   if (stored === undefined) return reported.from === 'initial'
 
   return isSameStoredSource(stored.source, reported)
+}
+
+/**
+ * Whether a report the subscription skipped shows that storage moved past what a check reported. `before` holds the
+ * counts taken when the check started. A skipped report starts no check of its own. The check's read may predate
+ * that report.
+ */
+function isOvertakenBySkip(before: SkipCounts, now: SkipCounts, reported: ValueSource): boolean {
+  // An 'unchanged' skip found the item the hook holds, which differs from what any pending check reported.
+  // An 'unparseable' skip drops the check, as `holdsReportedState` does for a check that reads such an entry.
+  if (now.unchanged !== before.unchanged || now.unparseable !== before.unparseable) return true
+
+  // An entry without the item is what a removal leaves, so that skip overtakes only a check of a stored item.
+  return reported.from !== 'initial' && now.absent !== before.absent
 }
 
 /**
@@ -70,10 +84,12 @@ export default function useAsyncPersistedState<T>(
   const applyReportedValue = useCallback(
     (reportedValue: T, source: ValueSource): void => {
       const { run, writeCount } = visitRecord
+      const skipsBefore = { ...visitRecord.skippedReportCounts }
 
       visitRecord.readEntry().then(
         entry => {
           if (!run?.isActive || visitRecord.writeCount !== writeCount) return
+          if (isOvertakenBySkip(skipsBefore, visitRecord.skippedReportCounts, source)) return
           // Storage has moved on, and the change that moved it brings its own report.
           if (!holdsReportedState(visitRecord.key, entry, source, visitRecord.parseEntry)) return
           // The handler's skip saw the source at arrival; another check may have applied the item since.
@@ -90,9 +106,17 @@ export default function useAsyncPersistedState<T>(
     [visitRecord, applyVisitValue],
   )
 
+  const countSkippedReport = useCallback(
+    (reason: SkipReason): void => {
+      visitRecord.skippedReportCounts[reason] += 1
+    },
+    [visitRecord],
+  )
+
   // Subscribed before the load, or a write between the read and the subscription would be lost.
   // A removal resets to the `initialValue` passed now, not the record's.
   // shortcut: a skipped report takes no value, so an older load still applies; make it drop the load if asked.
+  // No `readEntry`: the load below reads the entry, and the render reads nothing.
   useStorageHandler<T>(
     visitRecord.key,
     entryKey,
@@ -101,7 +125,10 @@ export default function useAsyncPersistedState<T>(
     initialValue,
     visitRecord.valueSource,
     undefined,
-    visitRecord.parseEntry,
+    {
+      parseEntry: visitRecord.parseEntry,
+      onSkippedReport: countSkippedReport,
+    },
   )
 
   useEffect(() => {

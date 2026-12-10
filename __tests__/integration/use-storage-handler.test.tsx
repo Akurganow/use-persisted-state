@@ -269,6 +269,19 @@ describe('use-storage-handler', () => {
     expect(applyValue).toHaveBeenLastCalledWith('stored', expect.anything())
   })
 
+  // Version 2.0.0 released `readEntry` as the seventh argument of `lib/utils/use-storage-handler`.
+  test('catches up on the entry when a seven-argument caller passes the read it made during render', () => {
+    const { storage } = createSpyStorage()
+    const applyValue = vi.fn()
+    const readEntry = (): string => JSON.stringify({ [itemKey]: 'written after render' })
+
+    renderHook(() =>
+      useStorageHandler<string>(itemKey, storageKey, applyValue, storage, 'initial', valueSource, readEntry),
+    )
+
+    expect(applyValue).toHaveBeenCalledWith('written after render', expect.anything())
+  })
+
   test('removes its listener on unmount', () => {
     const { storage, removeListener } = createSpyStorage()
     const applyValue = vi.fn()
