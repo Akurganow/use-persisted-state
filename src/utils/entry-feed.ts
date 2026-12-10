@@ -6,7 +6,8 @@ import { createChangeNotifier, markHookListener } from './change-notifier'
  * (`docs/storage-api.md`), so the feed delivers each write and removal the definition makes itself. When the backend
  * reports that write as well, the feed passes the change to the hooks once. The exception: when two own writes land
  * before the backend reports the first, a synchronous hook shows the first value again, then the second. An
- * asynchronous hook checks the late report of the first write and drops it.
+ * asynchronous hook checks the late report of the first write and drops it. It does the same when that report arrives
+ * while the second write is under way and the second write changes its item.
  */
 export interface EntryFeed {
   /** What the definition's hooks subscribe to. It passes on only the changes of the definition's entry. */
