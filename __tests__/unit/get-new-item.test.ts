@@ -20,7 +20,12 @@ describe('get-new-item', () => {
   })
 
   // `JSON.stringify` serializes what an own `toJSON` function returns in place of the entry, which loses the siblings.
-  test('omits a function stored under the key toJSON and keeps the sibling keys', () => {
-    expect(getNewItem('toJSON', '{"sib":"kept","toJSON":5}', () => 0)).toBe('{"sib":"kept"}')
+  // It calls any callable, async and generator functions included.
+  test.each([
+    ['a function', () => 0],
+    ['an async function', async () => 0],
+    ['a generator function', function* generate() {}],
+  ])('omits %s stored under the key toJSON and keeps the sibling keys', (_kind, value) => {
+    expect(getNewItem('toJSON', '{"sib":"kept","toJSON":5}', value)).toBe('{"sib":"kept"}')
   })
 })
