@@ -196,14 +196,7 @@ export function createAsyncDefinition(
   const removeEntry = (): Promise<void> => storage.remove(entryKey)
 
   // In the same chain as writes, or a queued write lands after the removal and restores what was cleared.
-  const clear = (): Promise<void> =>
-    queueTurn(async () => {
-      // A backend that reports its own writes reports no removal of an absent entry, so the feed delivers none either.
-      // The removal is still issued, as the caller asked. `docs/storage-api.md` names the race this read opens.
-      if ((await readStoredEntry()) === undefined) return removeEntry()
-
-      return feed.writeAsync(undefined, removeEntry)
-    })
+  const clear = (): Promise<void> => queueTurn(() => feed.clearAsync(readStoredEntry, removeEntry))
 
   const readStoredEntry = async (): Promise<string | undefined> => {
     const items = await storage.get(entryKey)

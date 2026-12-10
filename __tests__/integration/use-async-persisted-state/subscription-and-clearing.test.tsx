@@ -207,6 +207,45 @@ describe('a write or removal through the definition, on an adapter that does not
 
     expect(stored[entryKey]).toBeUndefined()
   })
+
+  test('resets the hook on a second clear, after the hook kept a write made while the first removal settled', async () => {
+    const { entryKey, stored, remove, writeExternally, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    let settleRemoval: () => void = () => undefined
+
+    // The removal takes effect at once and settles when the test says.
+    remove.mockImplementationOnce(async () => {
+      delete stored[entryKey]
+      await new Promise<void>(resolve => {
+        settleRemoval = resolve
+      })
+    })
+
+    const firstClear = startWrite(() => clearPersistedState(definition))
+
+    await flushPendingWork()
+    // Another writer stores 9 after the removal took effect. The hook's check of that report reads behind the clear, so
+    // the hook takes the delivered removal first and then the 9.
+    writeExternally({ [entryKey]: JSON.stringify({ a: 9 }) })
+    await act(async () => {
+      settleRemoval()
+      await firstClear
+    })
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(9)
+
+    await act(async () => {
+      await clearPersistedState(definition)
+    })
+    await flushPendingWork()
+
+    expect(stored[entryKey]).toBeUndefined()
+    expect(result.current[0]).toBe(0)
+  })
 })
 
 describe('an outside report of the entry an own write leaves, while that write is under way', () => {
@@ -270,8 +309,9 @@ describe('a write or removal through the definition, on an adapter that reports 
     })
     await flushPendingWork()
 
-    // A clear reads the entry before it removes it, and the hook takes the removal without a check.
-    expect(get.mock.calls.length - readsBefore).toBe(2)
+    // The hook last received a value, so the clear removes the entry without reading it. The backend reports the
+    // removal before it lands, and the hook takes that report as its definition's own removal, without a check.
+    expect(get.mock.calls.length - readsBefore).toBe(1)
     expect(result.current[0]).toBe(0)
   })
 
@@ -292,6 +332,41 @@ describe('a write or removal through the definition, on an adapter that reports 
     expect(readEntry()).toEqual({ a: 11 })
     expect(result.current[0]).toBe(11)
   })
+
+  // The fake settles in microtasks. With this fake, a report at depth 2 lands between the write settling and its
+  // delivery. Depths 1 and 3 border it, so a shift by one microtask still leaves a depth in that window.
+  test.each([1, 2, 3])(
+    'reaches the hook once when the adapter reports the change %i microtasks after the call',
+    async depth => {
+      const { get, definition } = setupAsync({ a: 5 }, { ownChanges: depth, timing: 'microtask' })
+      const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+      await flushPendingWork()
+
+      let readsBefore = get.mock.calls.length
+
+      await act(async () => {
+        await clearPersistedState(definition)
+      })
+      await flushPendingWork()
+
+      // The hook has received nothing yet, so the clear reads the entry. The hook takes its definition's removal
+      // without a check, whether the definition delivers it or the adapter's report stands in for that delivery.
+      expect(get.mock.calls.length - readsBefore).toBe(1)
+
+      readsBefore = get.mock.calls.length
+
+      await act(async () => {
+        await result.current[1](6)
+      })
+      await flushPendingWork()
+
+      // The write reads the entry once. The hook takes its own write without a check, and drops the report as an echo
+      // when it arrives after the delivery.
+      expect(get.mock.calls.length - readsBefore).toBe(1)
+      expect(result.current[0]).toBe(6)
+    },
+  )
 
   test('leaves the hook alone when a clear finds the entry holding nothing', async () => {
     const { definition } = setupAsync()
@@ -339,9 +414,9 @@ describe('a write or removal through the definition, on an adapter that reports 
     })
     await flushPendingWork()
 
-    // A clear reads the entry before it removes it. The hook takes its definition's removal without a check, and skips
-    // the backend's later report of it.
-    expect(get.mock.calls.length - readsBefore).toBe(2)
+    // The hook last received a value, so the clear removes the entry without reading it. The hook takes its
+    // definition's removal without a check, and drops the backend's later report of it as an echo.
+    expect(get.mock.calls.length - readsBefore).toBe(1)
     expect(result.current[0]).toBe(0)
   })
 })

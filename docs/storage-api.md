@@ -145,15 +145,24 @@ A definition delivers the writes and removals it makes to its own hooks:
   of the same value reached the hooks during the call.
 - It drops the backend's next report of the entry when that report carries the value it delivered. It
   keeps only the last value it delivered, which is the value the hooks show.
-- A `clearPersistedState` that finds the entry empty delivers no removal, because a backend that reports
-  its own writes reports none. It still issues the removal. On an `AsyncStorage`, another writer can
-  fill the entry between that read and the removal. The removal then deletes that other write, and a
-  backend that does not report its own writes leaves the hooks showing the deleted value.
+- A `clearPersistedState` reads the entry before the removal, unless the last change the definition
+  passed to its hooks was a value. It reads when the definition has passed nothing since its hooks
+  subscribed. It also reads after a removal, because a hook may hold a value the definition never
+  passed on. An asynchronous hook's check of another writer's report can read behind the removal and
+  confirm that writer's value after it. A hook that mounts later may read a value from a write the backend
+  did not report.
+- After the removal lands, the clear delivers the removal if the last change passed to the hooks is a
+  value by then. It also delivers the removal if the read found a value. Otherwise it delivers nothing,
+  as a backend that reports its own writes reports no removal of an absent entry. The clear still
+  issues the removal.
 - On a storage that keeps nothing, such as an inert bundled web storage adapter, a set still reaches the
-  hooks, but a clear resets none of them, because the storage reads back nothing.
+  hooks, and a later clear resets them.
 - A hook's listener that throws while the removal is delivered makes `clearPersistedState` throw, or
   reject for an asynchronous definition, after the removal has landed. A clear made while the hooks
   receive a change throws none of their errors: the call that started that delivery throws them.
+- A hook whose reset threw keeps the value it showed. The definition has already passed the removal, so
+  a later clear reads the absent entry and delivers nothing. The next value that reaches the hook
+  replaces it.
 
 Two own writes that land before the backend reports the first one make the hooks show the first value
 again, then the second. This happens on a synchronous backend that reports after `set` returns. It also
