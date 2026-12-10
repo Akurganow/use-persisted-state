@@ -147,7 +147,8 @@ A definition delivers the writes and removals it makes to its own hooks:
 - It delivers nothing when the call throws or rejects, when no hook listens, or when a backend report
   of the same value reached the hooks during the call.
 - It drops the backend's next report of the entry when that report carries the value it delivered. It
-  keeps only the last value it delivered, which is the value the hooks show.
+  keeps only the last value it delivered, which is the value the hooks show, and forgets it when its next
+  write or removal starts.
 - A `clearPersistedState` reads the entry before the removal, unless the last change the definition
   passed to its hooks was a value. It reads when the definition has passed nothing since its hooks
   subscribed. It also reads after a removal, because a hook may hold a value the definition never

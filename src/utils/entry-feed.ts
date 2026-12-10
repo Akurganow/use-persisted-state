@@ -71,10 +71,13 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   // A notifier keeps write order: a change delivered while another one is being delivered waits for it.
   const hooks = createChangeNotifier()
   const pendingWrites = new Set<PendingWrite>()
-  // The last own write the feed delivered. The next report of the entry, the last hook leaving and the next delivery
-  // each clear or replace it. Boxed, because `undefined` is a removal.
+  // The last own write the feed delivered. The next report of the entry, the last hook leaving and the start of the
+  // next own write each clear it. Boxed, because `undefined` is a removal.
   // A report of that value is taken for the backend's echo of the write and dropped. Should another writer have stored
   // the same value, dropping the report is harmless: while the slot is set, it holds the value the hooks show.
+  // The start of the next own write ends that: the write changes the entry, and its landing reaches the hooks without a
+  // check, so another writer's report of that value during the write must reach them. A late echo of the earlier write
+  // then passes too, and an asynchronous hook's check drops it.
   // One slot, not a list of every write awaiting its echo. An older entry of a list is not what the hooks show. On a
   // backend that never reports its own writes, a list could drop a later outside change to that value, and the hooks
   // would stay stale for good. The cost of one slot: when two own writes land before the first echo, a synchronous hook
@@ -142,6 +145,8 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
 
   const begin = (written: string | undefined): PendingWrite => {
     const pending: PendingWrite = { written, isReported: false }
+
+    awaitingEcho = undefined
 
     pendingWrites.add(pending)
 

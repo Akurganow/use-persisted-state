@@ -670,61 +670,73 @@ interface HeldCall {
   setValue: (value: number) => Promise<void>
 }
 
-describe('another writer that stores the item the hook holds while an own write or removal is under way', () => {
-  test.each([
-    [
-      'a set',
-      ({ fixture, held, setValue }: HeldCall) => {
-        fixture.set.mockImplementationOnce(async items => {
-          Object.assign(fixture.stored, items)
-          await held
+// The hook holds 9 from the load, or from an own write that the feed delivered, which leaves the feed awaiting its echo.
+describe.each([
+  ['the load', { a: 9 }, async () => undefined],
+  ['an own write', { a: 5 }, (setValue: (value: number) => Promise<void>) => setValue(9)],
+] as const)(
+  'another writer that stores the item the hook holds from %s, while an own write or removal is under way',
+  (_origin, item, takeHeldItem) => {
+    test.each([
+      [
+        'a set',
+        ({ fixture, held, setValue }: HeldCall) => {
+          fixture.set.mockImplementationOnce(async items => {
+            Object.assign(fixture.stored, items)
+            await held
+          })
+
+          return setValue(6)
+        },
+      ],
+      [
+        'a clear',
+        ({ fixture, held }: HeldCall) => {
+          fixture.remove.mockImplementationOnce(async () => {
+            delete fixture.stored[fixture.entryKey]
+            await held
+          })
+
+          return clearPersistedState(fixture.definition)
+        },
+      ],
+    ] as const)(
+      "takes the other writer's value once %s settles, on an adapter that does not report its own writes",
+      async (_, startHeldCall) => {
+        // Fails if the other writer's report is skipped as unchanged, or dropped as the echo of the write of 9, and the hook
+        // then confirms its own call: it shows 6 or 0.
+        const fixture = setupAsync(item, { ownChanges: 'unreported' })
+        const { stored, entryKey, writeExternally, definition } = fixture
+        const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+        let settle: () => void = () => undefined
+        const held = new Promise<void>(resolve => {
+          settle = resolve
         })
 
-        return setValue(6)
-      },
-    ],
-    [
-      'a clear',
-      ({ fixture, held }: HeldCall) => {
-        fixture.remove.mockImplementationOnce(async () => {
-          delete fixture.stored[fixture.entryKey]
-          await held
+        await flushPendingWork()
+        await act(async () => {
+          await takeHeldItem(result.current[1])
         })
+        await flushPendingWork()
 
-        return clearPersistedState(fixture.definition)
+        const ownChange = startWrite(() => startHeldCall({ fixture, held, setValue: result.current[1] }))
+
+        await flushPendingWork()
+        // Stores the 9 the hook confirmed, after the own call took effect.
+        writeExternally({ [entryKey]: JSON.stringify({ a: 9 }) })
+
+        await act(async () => {
+          settle()
+          await ownChange
+        })
+        await flushPendingWork()
+
+        expect(stored[entryKey]).toBe(JSON.stringify({ a: 9 }))
+        expect(result.current[0]).toBe(9)
       },
-    ],
-  ] as const)(
-    "takes the other writer's value once %s settles, on an adapter that does not report its own writes",
-    async (_, startHeldCall) => {
-      // Fails if the hook skips the other writer's report as unchanged and then confirms its own call: it shows 6 or 0.
-      const fixture = setupAsync({ a: 9 }, { ownChanges: 'unreported' })
-      const { stored, entryKey, writeExternally, definition } = fixture
-      const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-      let settle: () => void = () => undefined
-      const held = new Promise<void>(resolve => {
-        settle = resolve
-      })
-
-      await flushPendingWork()
-
-      const ownChange = startWrite(() => startHeldCall({ fixture, held, setValue: result.current[1] }))
-
-      await flushPendingWork()
-      // Stores the 9 the hook confirmed, after the own call took effect.
-      writeExternally({ [entryKey]: JSON.stringify({ a: 9 }) })
-
-      await act(async () => {
-        settle()
-        await ownChange
-      })
-      await flushPendingWork()
-
-      expect(stored[entryKey]).toBe(JSON.stringify({ a: 9 }))
-      expect(result.current[0]).toBe(9)
-    },
-  )
-})
+    )
+  },
+)
 
 describe('another writer that removes the item the hook holds while an own write is under way', () => {
   test('starts no check, as with any report that lacks the item', async () => {
