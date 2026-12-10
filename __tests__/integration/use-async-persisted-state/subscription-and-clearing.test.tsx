@@ -3,7 +3,7 @@ import { local as chromeLocal } from '../../../src/storages/chrome-storage'
 import React from 'react'
 import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
-import type { AsyncStorage } from '../../../src/@types/storage'
+import type { AsyncStorage, StorageChange, StorageChangeListener } from '../../../src/@types/storage'
 import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
 import { createFakeAsyncStorage, setupAsync, visit } from './fixtures'
@@ -307,6 +307,58 @@ describe('a report dropped as the echo of one own write, while another own write
 
     expect(fake.stored[entryKey]).toBe('{"a":2}')
     expect(sibling.result.current[0]).toBe(2)
+  })
+})
+
+describe('an adapter that reuses one change object for every report', () => {
+  test("checks another writer's late report, though the same object carried the hook's own write before", async () => {
+    // Fails if the own-write mark sits on the adapter's object: the late report of 5 is taken as an own write and
+    // confirmed without a check, so the hook shows 5 while storage holds 9.
+    const entryKey = 'persisted_state_hook:reused'
+    const fake = createFakeAsyncStorage({ entries: { [entryKey]: '{"a":1}' }, ownChanges: 'unreported' })
+    const listeners = new Set<StorageChangeListener>()
+    const reused: StorageChange = {}
+    const report = (newValue: string): void => {
+      reused.newValue = newValue
+
+      for (const listener of [...listeners]) listener({ [entryKey]: reused })
+    }
+    const storage: AsyncStorage = {
+      ...fake.asyncStorage,
+      // Reports its own write inside the call, before the call settles.
+      set: async items => {
+        await fake.asyncStorage.set(items)
+        report(items[entryKey])
+      },
+      onChanged: {
+        addListener: listener => {
+          listeners.add(listener)
+        },
+        removeListener: listener => {
+          listeners.delete(listener)
+        },
+        hasListener: listener => listeners.has(listener),
+      },
+    }
+    const definition = definePersistedState('reused', storage)
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+    // Another writer stores 5, and its report is late.
+    fake.stored[entryKey] = '{"a":5}'
+
+    await act(async () => {
+      await result.current[1](9)
+    })
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(9)
+
+    report('{"a":5}')
+    await flushPendingWork()
+
+    expect(fake.stored[entryKey]).toBe('{"a":9}')
+    expect(result.current[0]).toBe(9)
   })
 })
 

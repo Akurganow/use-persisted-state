@@ -111,7 +111,7 @@ export default function useAsyncPersistedState<T>(
     persistence,
   )
 
-  // An updater that throws rejects, as a failed write does.
+  // An updater that throws at its write's turn rejects, as a failed write does.
   const setPersistedState = useCallback(
     async (newState: React.SetStateAction<T>): Promise<void> => {
       await setValue(newState)

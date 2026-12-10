@@ -73,7 +73,7 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   const hooks = createChangeNotifier()
   const pendingWrites = new Set<PendingWrite>()
   // The last own write the feed delivered. The next report of the entry, the last hook leaving and the start of the
-  // next own write each clear it. Boxed, because `undefined` is a removal.
+  // next asynchronous own write each clear it. Boxed, because `undefined` is a removal.
   // A report of that value is taken for the backend's echo of the write and dropped. Should another writer have stored
   // the same value, dropping the report is harmless: while the slot is set, it holds the value the hooks show.
   // One slot, not a list of every write awaiting its echo. An older entry of a list is not what the hooks show. On a
@@ -102,7 +102,9 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   const onStorageChanged: StorageChangeListener = changes => {
     if (!Object.hasOwn(changes, entryKey)) return
 
-    const change = changes[entryKey]
+    // A copy for each delivery, so a backend that reuses its change object cannot carry the own-write mark to a later
+    // report.
+    const change = { ...changes[entryKey] }
     const reported = toEntryValue(change)
     const isEcho = awaitingEcho !== undefined && awaitingEcho.written === reported
 
@@ -144,12 +146,6 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   const begin = (written: string | undefined): PendingWrite => {
     const pending: PendingWrite = { written, isReported: false }
 
-    // The write changes the entry, and its landing reaches the hooks without a check. So another writer's store of the
-    // value the hooks show must reach them during the write, not be dropped as the earlier write's echo. The cost: a
-    // late echo that arrives during the write reaches the hooks too. Each asynchronous hook whose item the write
-    // changes checks it with one read, and drops it.
-    awaitingEcho = undefined
-
     pendingWrites.add(pending)
 
     return pending
@@ -175,6 +171,13 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
     write: () => Promise<void>,
     deliver: (pending: PendingWrite) => void,
   ): Promise<void> => {
+    // The write changes the entry, and its landing reaches the hooks without a check. So another writer's store of the
+    // value the hooks show must reach them during the write, not be dropped as the earlier write's echo. The cost: a
+    // late echo that arrives during the write reaches the hooks too. Each asynchronous hook whose item the write
+    // changes checks it with one read, and drops it. A synchronous write keeps the slot: during its call only its own
+    // report can arrive, and a write that throws must leave the earlier echo awaited.
+    awaitingEcho = undefined
+
     const pending = begin(written)
 
     try {

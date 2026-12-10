@@ -128,6 +128,27 @@ function replay<T>(start: T, hasStart: boolean, entries: readonly LogEntry<T>[])
   return value
 }
 
+/**
+ * Shows an updater applied to what the record shows. One that throws is not shown and still joins the log: a report
+ * check may yet change the value it starts from. Its write's turn runs it again, and an error there rejects the setter.
+ */
+function showUpdater<T>(
+  updater: (prevState: T) => T,
+  record: AsyncKeyRecord<T>,
+  show: (value: T, source: ValueSource) => void,
+): void {
+  let shown: T
+
+  try {
+    shown = updater(record.latestValue)
+  } catch {
+    // Not lost: the write's turn runs the updater again, as the TSDoc says.
+    return
+  }
+
+  show(shown, record.valueSource.current)
+}
+
 /** Replays the pending sets on the confirmed value, and returns the value the record shows. */
 function replayPending<T>(record: AsyncKeyRecord<T>): T {
   const { confirmed } = record
@@ -320,16 +341,18 @@ export function createAsyncDefinition(
     newState: React.SetStateAction<T>,
     show: (value: T, source: ValueSource) => void,
   ): Promise<void> => {
-    // An updater that throws here rejects before it joins the log.
     if (!isFunction(newState)) {
       show(newState, target.valueSource.current)
     } else if (canStartUpdater(target)) {
-      show(newState(target.latestValue), target.valueSource.current)
+      showUpdater(newState, target, show)
     }
 
     const entry: LogEntry<T> = { newState, computed: undefined }
+    // Safe to call twice: a decode that throws after the write landed reaches the catch below with the set gone.
     const leaveLog = (): void => {
-      target.pending.splice(target.pending.indexOf(entry), 1)
+      const index = target.pending.indexOf(entry)
+
+      if (index !== -1) target.pending.splice(index, 1)
     }
     let written: T
 
@@ -358,8 +381,8 @@ export function createAsyncDefinition(
         },
       )
     } catch (writeError) {
-      // Only a failure before the write landed reaches here: once it lands, the delivery of a set never throws, by the
-      // invariant at `createStorageHandler`.
+      // A failure before the write landed reaches here, and so does a landed item that will not decode. Once the item
+      // is decoded, the delivery of a set never throws, by the invariant at `createStorageHandler`.
       leaveLog()
       show(replayPending(target), target.valueSource.current)
 

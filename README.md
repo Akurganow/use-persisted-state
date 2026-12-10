@@ -139,11 +139,11 @@ Both work like `useState`: they return the current state and a setter that accep
 - What the hook shows is its confirmed value with the sets still pending replayed on it, in call order. A set is pending from the call until its write lands or fails. When a value is confirmed, the hook replays the pending sets on it. So a set made while a report is checked, or while the load is in flight, applies on top of that value.
 - Once the hook has a value, an updater is shown at once on the value the hook shows. Its write starts from the confirmed value at its turn in the definition's write queue. The sets made before it through this hook are replayed on that value first. So once the hook has a value, an updater never starts from a change nobody reported.
 - A write queued after a storage report's check waits until that check has read the entry and applied. An updater passed from a change listener that runs after the hook's own listener therefore starts from the change. A bundled adapter reports a change to its hooks before the listeners you add to it. A listener on a custom adapter can run before the hook receives a change. An updater passed from a listener that runs first starts from the value before that change, so pass the new value itself.
-- **Updaters must be pure**, as React asks of `useState` updaters. The hook can call an updater more than once per set. It calls the updater once to show it, again on each value confirmed while its write is pending, and once when its write runs.
+- **Updaters must be pure**, as React asks of `useState` updaters. The hook can call an updater more than once per set. It calls the updater once to show it, again on each value confirmed while its write is pending, and once when its write runs. With n updaters pending, each confirmed value costs n updater calls.
 - An updater given before the hook has a value for its key waits for one. It is the exception to the optimistic update: it is shown once the hook has a value. The hook has no value for its key at mount, after a key change, or after it gets a definition of another storage or name. A plain value set through the hook gives it one, and so do the load and the landing of a write. A failed set made before the hook had a value leaves it without one. An updater whose write runs before the hook has a value starts from what storage holds, or from `initialValue` when storage holds nothing.
 - Sets made while such an updater waits apply in call order.
 - A write that lands is shown, even before the hook's effects have run and while `<Activity>` hides the hook.
-- An updater that waits is not shown if its write fails, for example because reading storage fails. Its promise then rejects.
+- An updater that waits stays hidden until the hook has a value. If the hook gets one while the write is pending, from the load for example, the updater shows on it. If the write then fails, the updater leaves the screen, and its promise rejects. A waiting updater whose write fails before the hook has a value, for example because reading storage fails, is never shown.
 
 ### `clearPersistedState(definition)`
 
@@ -428,9 +428,10 @@ before an asynchronous hook applies a change to its key that another definition 
 reads the entry again behind the definition's pending writes. It applies the change only if storage
 still holds it, and then replays its pending sets on the change. A write of the hook's own definition
 needs no such read, because the definition delivers it before any newer write of its own can land. A
-report that storage has moved past is dropped. The change that moved it is reported in turn. A hook
-therefore never steps back to a value its own newer write or anyone else's has replaced, and a
-removal, too, resets a hook only while its key is still absent.
+report that storage has moved past is dropped. The change that moved it is reported in turn. As long as
+the backend answers `get` calls in the order they were made, a hook therefore never steps back to a value
+its own newer write or anyone else's has replaced, and a removal, too, resets a hook only while its key is
+still absent.
 
 Every write replaces the definition's whole entry, but a hook whose value came from storage, and whose
 stored item a change leaves as it was, keeps the value it holds, with the same identity, so an effect

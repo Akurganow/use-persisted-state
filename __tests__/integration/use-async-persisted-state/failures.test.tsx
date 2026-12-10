@@ -129,6 +129,37 @@ describe('write failures', () => {
     await expect(write).rejects.toThrow('updater failed')
   })
 
+  test('runs an updater that throws on the shown value again at its turn, on the report a check confirms', async () => {
+    // Fails if the setter rejects when the updater throws on the value the hook shows: it rejects, and 6 is never stored.
+    const { entryKey, holdReads, releaseReads, writeExternally, readEntry, definition } = setupAsync(
+      { a: 1 },
+      { ownChanges: 'unreported' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const updater = (previous: number): number => {
+      if (previous === 1) throw new Error('not on 1')
+
+      return previous + 1
+    }
+
+    await flushPendingWork()
+    holdReads()
+    // The hook shows 1 while the check of this report reads.
+    writeExternally({ [entryKey]: JSON.stringify({ a: 5 }) })
+    await flushPendingWork()
+
+    const write = startWrite(() => result.current[1](updater))
+
+    await act(async () => {
+      releaseReads()
+      await write
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: 6 })
+    expect(result.current[0]).toBe(6)
+  })
+
   test('rejects on serialization failure, preserves the entry, rolls back, and recovers the queue', async () => {
     const persistedEntry = '{"alpha":"one"}'
     const { entryKey, set, stored, definition } = setupAsync({ alpha: 'one' })
@@ -389,11 +420,13 @@ describe('write failures', () => {
 
   test('rejects with the write error and shows its confirmed value when the failed write left a corrupt entry', async () => {
     const failure = new Error('set failed')
-    const { entryKey, stored, set, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
+    const { entryKey, stored, set, get, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
     await flushPendingWork()
+
+    const readsBefore = get.mock.calls.length
 
     // The write's own read finds a good entry. The write then corrupts it and fails, and nothing reads the entry after.
     set.mockImplementationOnce(async () => {
@@ -405,7 +438,10 @@ describe('write failures', () => {
     await act(async () => {
       await expect(result.current[1](7)).rejects.toBe(failure)
     })
+    await flushPendingWork()
 
+    // Only the write's own read: a read after the failure would find the corrupt entry.
+    expect(get.mock.calls.length - readsBefore).toBe(1)
     expect(result.current[0]).toBe(5)
     expect(consoleError).not.toHaveBeenCalled()
   })

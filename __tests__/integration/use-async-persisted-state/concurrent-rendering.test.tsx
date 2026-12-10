@@ -441,8 +441,12 @@ const SlowSibling = () => {
 
 let hasSetWhileRendering = false
 let setRejection: unknown
+let committedAtRejection: number[] | undefined
 
-/** Sets 3 once per test while rendering, keeps the rejection in `setRejection`, and records commits in `committed`. */
+/**
+ * Sets 3 once per test while rendering, keeps the rejection in `setRejection`, and records commits in `committed`.
+ * `committedAtRejection` holds the commits made by the time the setter rejected.
+ */
 function useSetWhileRendering(definition: AsyncPersistedStateDefinition, committed?: number[]): number {
   const [count, setCount] = useAsyncPersistedState<number>(definition, 'beta', 0)
 
@@ -451,6 +455,7 @@ function useSetWhileRendering(definition: AsyncPersistedStateDefinition, committ
     setCount(3).catch((error: unknown) => {
       // The test makes this write fail; it asserts the rejection itself.
       setRejection = error
+      committedAtRejection = committed && [...committed]
     })
   }
 
@@ -482,6 +487,7 @@ describe('a failed write made while rendering the mount', () => {
   beforeEach(() => {
     hasSetWhileRendering = false
     setRejection = undefined
+    committedAtRejection = undefined
   })
 
   test('shows at the commit what a write that failed between two time slices left', async () => {
@@ -493,10 +499,8 @@ describe('a failed write made while rendering the mount', () => {
     const { set, holdReads, definition } = setupAsync({ beta: 9 }, { ownChanges: 'unreported', timing: 'microtask' })
     const committed: number[] = []
     const root = createRoot(document.createElement('div'))
-    let committedAtFailure: number[] | undefined
 
     set.mockImplementationOnce(async () => {
-      committedAtFailure = [...committed]
       // The load reads in a passive effect, after the first commit. Holding it keeps it from correcting the screen.
       holdReads()
 
@@ -519,8 +523,8 @@ describe('a failed write made while rendering the mount', () => {
       // The hook had no confirmed value, so the failed set leaves it on its initial value.
       await vi.waitFor(() => expect(committed).toEqual([3, 0]), { timeout: 1000, interval: 5 })
 
-      // The write failed before the mount committed, so no committed record could show what it left then.
-      expect(committedAtFailure).toEqual([])
+      // The setter rejected before the mount committed, so its failure was handled before any commit.
+      expect(committedAtRejection).toEqual([])
       expect(setRejection).toEqual(new Error('quota exceeded'))
     } finally {
       root.unmount()

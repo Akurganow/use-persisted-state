@@ -510,6 +510,64 @@ describe('a write or removal through the definition, on an adapter that does not
 })
 
 // Each definition's feed listens to the whole storage, so it must pass over another entry's change.
+describe("a clear's late report after a set that failed without writing", () => {
+  test('is dropped as the echo of the removal, so the hook keeps its reset value', () => {
+    // Fails if a synchronous write clears the awaited echo when it starts: the late report resets the hook again, and
+    // the initial value factory runs once more.
+    const entryKey = 'persisted_state_hook:late-removal'
+    const stored: { [key: string]: string } = { [entryKey]: '{"draft":"saved"}' }
+    const listeners = new Set<(changes: { [key: string]: StorageChange }) => void>()
+    const set = vi.fn((items: { [key: string]: string }) => {
+      Object.assign(stored, items)
+    })
+    // Reports nothing during its calls. The case hands out the removal's report itself, late.
+    const definition = definePersistedState('late-removal', {
+      get: keys => {
+        const result: { [key: string]: string } = {}
+
+        for (const key of Array.isArray(keys) ? keys : [keys]) if (key in stored) result[key] = stored[key]
+
+        return result
+      },
+      set,
+      remove: keys => {
+        for (const key of Array.isArray(keys) ? keys : [keys]) delete stored[key]
+      },
+      onChanged: {
+        addListener: listener => {
+          listeners.add(listener)
+        },
+        removeListener: listener => {
+          listeners.delete(listener)
+        },
+        hasListener: listener => listeners.has(listener),
+      },
+    })
+    const initialValue = vi.fn(() => ({ draft: '' }))
+    const { result } = renderHook(() => usePersistedState(definition, 'draft', initialValue))
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
+    const reset = result.current[0]
+    const factoryCalls = initialValue.mock.calls.length
+
+    set.mockImplementationOnce(() => {
+      throw new Error('set failed')
+    })
+    act(() => {
+      expect(catchThrown(() => result.current[1]({ draft: 'unsaved' }))).toBeInstanceOf(Error)
+    })
+    act(() => {
+      for (const listener of [...listeners]) listener({ [entryKey]: { oldValue: '{"draft":"saved"}' } })
+    })
+
+    expect(initialValue).toHaveBeenCalledTimes(factoryCalls)
+    expect(result.current[0]).toBe(reset)
+  })
+})
+
 describe('a change to another entry of the same storage', () => {
   test("leaves the hook alone and does not fail the other definition's write", () => {
     const first = definePersistedState('feed_first', storage)

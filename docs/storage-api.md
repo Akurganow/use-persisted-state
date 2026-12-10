@@ -135,7 +135,10 @@ the hook without a check. A report of the held item in that window may come from
 again after the write, so the hook checks that report like any other.
 
 This needs no particular order between a write's promise and its report. It does rely on every change by anyone else
-that remains in storage being reported eventually. A `get` that rejects during this check is reported on
+that remains in storage being reported eventually. It also relies on the backend answering `get` calls in the order
+they were made. A backend that answers a later `get` before an earlier one can make a hook confirm an older value.
+A backend whose `set` or `remove` rejects should leave the entry as it was, or report the change it made: after a
+failed write the hook reads nothing, so only a report tells it of such a change. A `get` that rejects during this check is reported on
 `console.error`, and the change is not applied. The hook keeps its value until a later change is reported, because
 applying a change it could not check might step back past a newer write. An entry that will not parse when read back
 confirms no change. Its own report is the one that logs it.
@@ -150,8 +153,9 @@ A definition delivers the writes and removals it makes to its own hooks:
   of the same value reached the hooks during the call.
 - It drops the backend's next report of the entry when that report carries the value it delivered. It
   keeps only the last value it delivered, which is the value the hooks show, and forgets it when its next
-  write or removal starts. A late report of that value that arrives during the next write therefore reaches
-  the hooks. An asynchronous hook whose item that write changes checks it with one `get`, and drops it.
+  asynchronous write or removal starts. A late report of that value that arrives during the next write
+  therefore reaches the hooks. An asynchronous hook whose item that write changes checks it with one `get`.
+  The check drops the report, unless storage holds that value again, as when another writer restored it.
 - A `clearPersistedState` reads the entry before the removal, unless the last change the definition
   passed to its hooks was a value. It reads when the definition has passed nothing since its hooks
   subscribed. It also reads after a removal, because a hook may hold a value the definition never
