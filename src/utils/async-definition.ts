@@ -43,7 +43,8 @@ export type SkipCounts = { [reason in SkipReason]: number }
  *   report a set overtook.
  * - `skippedReportCounts`: the reports the subscription skipped, by reason. `countSkippedReport` in
  *   `use-async-persisted-state.ts` bumps one for each call of `onSkippedReport` (`use-storage-handler.ts`). The report
- *   check there reads them, to drop a check that such a report overtook. The load does not read them.
+ *   check in `use-async-persisted-state.ts` reads them to drop a check that such a report overtook. The load there
+ *   reads them to read again when such a report overtook its read.
  * - `waitingCount`: sets queued on the waiting route. `persistWaiting` in `async-definition.ts` raises it and
  *   lowers it when the write ends. `shouldWait` in the same file reads it, so later sets queue behind them.
  * - `run`: opened by the load effect in `use-async-persisted-state.ts`, which also ends it on cleanup. Work a

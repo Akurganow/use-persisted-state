@@ -447,7 +447,9 @@ not an object: another library writing under the same key, or a write cut short.
 never rebuilt, and every other hook's key stays exactly where it is:
 
 - an initial read reports the entry on `console.error` and the hook mounts on its initial value;
-- a storage change carrying such an entry is reported and ignored, leaving the hook where it is;
+- a storage change carrying such an entry is reported and ignored, leaving the hook where it is. The exception is a
+  change that arrives while an asynchronous hook's load is in flight. The load then reads the entry again, and the
+  hook takes its initial value unless a set gave it a newer one. Showing a hook again in `<Activity>` starts a load;
 - a setter writes nothing and rolls back to the value the hook held before the set. It then throws on
   a synchronous backend or rejects on an asynchronous one, so the failure is yours to handle.
   Nothing is logged for a failed write.

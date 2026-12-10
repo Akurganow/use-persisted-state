@@ -8,7 +8,13 @@ import type { SkipCounts, VisitRun } from './utils/async-definition'
 import useStorageHandler, { type SkipReason } from './utils/use-storage-handler'
 import useKeyRecordState, { holdsValueTakenSince, markOf } from './utils/use-key-record-state'
 import type { ParseEntry } from './utils/parse-persisted-entry'
-import { isSameStoredSource, readPersistedValue, readStoredItem, type ValueSource } from './utils/get-persisted-value'
+import {
+  isSameStoredSource,
+  type PersistedValue,
+  readPersistedValue,
+  readStoredItem,
+  type ValueSource,
+} from './utils/get-persisted-value'
 
 /** Whether `entry` still holds what a storage report described for `key`. */
 function holdsReportedState(
@@ -35,17 +41,18 @@ function holdsReportedState(
 }
 
 /**
- * Whether a report the subscription skipped shows that storage moved past what a check reported. `before` holds the
- * counts taken when the check started. A skipped report starts no check of its own. The check's read may predate
- * that report.
+ * Whether a report the subscription skipped shows that storage moved past `source`, what a report check reported or
+ * a load read. `before` holds the counts taken when that check or read started. A skipped report starts no check of
+ * its own, and the read may predate it.
  */
-function isOvertakenBySkip(before: SkipCounts, now: SkipCounts, reported: ValueSource): boolean {
-  // An 'unchanged' skip found the item the hook holds, which differs from what any pending check reported.
-  // An 'unparseable' skip drops the check, as `holdsReportedState` does for a check that reads such an entry.
+function isOvertakenBySkip(before: SkipCounts, now: SkipCounts, source: ValueSource): boolean {
+  // An 'unchanged' skip found the item the hook holds. A pending check reported another item, and a load may have read
+  // an item that has since been replaced. An 'unparseable' skip overtakes both, as `holdsReportedState` treats such an
+  // entry.
   if (now.unchanged !== before.unchanged || now.unparseable !== before.unparseable) return true
 
-  // An entry without the item is what a removal leaves, so that skip overtakes only a check of a stored item.
-  return reported.from !== 'initial' && now.absent !== before.absent
+  // An entry without the item is what a removal leaves, so that skip overtakes only a stored item.
+  return source.from !== 'initial' && now.absent !== before.absent
 }
 
 /**
@@ -115,7 +122,6 @@ export default function useAsyncPersistedState<T>(
 
   // Subscribed before the load, or a write between the read and the subscription would be lost.
   // A removal resets to the `initialValue` passed now, not the record's.
-  // shortcut: a skipped report takes no value, so an older load still applies; make it drop the load if asked.
   // No `readEntry`: the load below reads the entry, and the render reads nothing.
   useStorageHandler<T>(
     visitRecord.key,
@@ -139,18 +145,30 @@ export default function useAsyncPersistedState<T>(
 
     const loadPersistedValue = async (): Promise<void> => {
       try {
-        const entry = await visitRecord.readEntry()
-
         // A value taken after the load began is newer than what it read. One whose write failed and was undone
         // is not: it left no value, so the load still applies.
-        if (!run.isActive || holdsValueTakenSince(visitRecord, mark)) return
+        const isStale = (): boolean => !run.isActive || holdsValueTakenSince(visitRecord, mark)
+        let persisted: PersistedValue<T>
+        let skipsBefore: SkipCounts
 
-        const persisted = readPersistedValue<T>(
-          visitRecord.key,
-          () => visitRecord.initialValue,
-          entry,
-          visitRecord.parseEntry,
-        )
+        // A report skipped during a read may mean storage changed after the read began, and the skip applied nothing.
+        // The load reads again while `isOvertakenBySkip` finds such a skip. Each extra read needs another change to the
+        // entry, and an inactive run ends the loop, so it needs no retry cap. Any 'unchanged' skip sends the load back.
+        // So each write to another key costs one more read, even when the load already read the item the hook shows.
+        // This relies on the backend reporting a change before a read that began earlier resolves, as report checks do.
+        do {
+          skipsBefore = { ...visitRecord.skippedReportCounts }
+          const entry = await visitRecord.readEntry()
+
+          if (isStale()) return
+
+          persisted = readPersistedValue<T>(
+            visitRecord.key,
+            () => visitRecord.initialValue,
+            entry,
+            visitRecord.parseEntry,
+          )
+        } while (isOvertakenBySkip(skipsBefore, visitRecord.skippedReportCounts, persisted.source))
 
         applyVisitValue(persisted.value, persisted.source)
       } catch (err) {

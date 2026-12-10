@@ -174,34 +174,50 @@ const ShownEntry = ({ definition }: { definition: AsyncPersistedStateDefinition 
   return <div role="status">{value}</div>
 }
 
+/** Renders `ShownEntry` inside `<Activity>`, so a case can hide it, change storage unseen, and show it again. */
+function renderInActivity(definition: AsyncPersistedStateDefinition): {
+  hide: () => Promise<void>
+  show: () => Promise<void>
+} {
+  const tree = (mode: 'visible' | 'hidden') => (
+    <React.Activity mode={mode}>
+      <ShownEntry definition={definition} />
+    </React.Activity>
+  )
+  const { rerender } = render(tree('visible'))
+
+  return {
+    hide: async () => {
+      rerender(tree('hidden'))
+      await flushPendingWork()
+    },
+    show: async () => {
+      rerender(tree('visible'))
+      await flushPendingWork()
+    },
+  }
+}
+
+const shownText = (): string | null => screen.getByRole('status', { hidden: true }).textContent
+
 describe('a hook hidden by Activity', () => {
   test('reads the entry again when it is shown, having missed changes while hidden', async () => {
     const { entryKey, listenerCount, writeExternally, definition } = setupAsync({ k: 'before' })
-    const tree = (mode: 'visible' | 'hidden') => (
-      <React.Activity mode={mode}>
-        <ShownEntry definition={definition} />
-      </React.Activity>
-    )
-    const { rerender } = render(tree('visible'))
+    const { hide, show } = renderInActivity(definition)
 
     await flushPendingWork()
 
-    expect(screen.getByRole('status', { hidden: true }).textContent).toBe('before')
+    expect(shownText()).toBe('before')
 
-    rerender(tree('hidden'))
-
-    await flushPendingWork()
+    await hide()
 
     // Hidden, the hook keeps its state but has no subscription, so this change reaches nobody.
     expect(listenerCount()).toBe(0)
 
     writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
+    await show()
 
-    rerender(tree('visible'))
-
-    await flushPendingWork()
-
-    expect(screen.getByRole('status').textContent).toBe('while hidden')
+    expect(shownText()).toBe('while hidden')
   })
 })
 
@@ -211,31 +227,255 @@ describe('a hook shown again while its earlier load is still in flight', () => {
       { k: 'before' },
       { deferredReads: 2 },
     )
-    const tree = (mode: 'visible' | 'hidden') => (
-      <React.Activity mode={mode}>
-        <ShownEntry definition={definition} />
-      </React.Activity>
-    )
-    const { rerender } = render(tree('visible'))
+    const { hide, show } = renderInActivity(definition)
 
     await flushPendingWork()
-
-    rerender(tree('hidden'))
-
-    await flushPendingWork()
-
+    await hide()
     writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
-
-    rerender(tree('visible'))
-
-    await flushPendingWork()
+    await show()
 
     // Both loads are held: the first read what storage held before it was hidden, and it settles first.
     expect(get).toHaveBeenCalledTimes(2)
 
     await releaseAndSettle()
 
-    expect(screen.getByRole('status').textContent).toBe('while hidden')
+    expect(shownText()).toBe('while hidden')
+  })
+})
+
+describe('a load whose read predates a skipped report', () => {
+  test.each([
+    { change: 'loses the item', laterEntry: JSON.stringify({ other: 1 }) },
+    { change: 'holds an entry that does not parse', laterEntry: 'not json' },
+  ])('shows the initial value when storage $change while the first load is in flight', async ({ laterEntry }) => {
+    // An entry that does not parse is logged; these cases are about what the hook shows.
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { entryKey, heldReadCount, releaseAndSettle, writeExternally, definition } = setupAsync(
+      { k: 'stored' },
+      { deferredReads: 1 },
+    )
+
+    render(<ShownEntry definition={definition} />)
+    await flushPendingWork()
+
+    expect(heldReadCount()).toBe(1)
+
+    act(() => {
+      writeExternally({ [entryKey]: laterEntry })
+    })
+    await flushPendingWork()
+    // The held read settles with the entry as it stood when the read began. The skip sends the load to read again.
+    await releaseAndSettle()
+    await flushPendingWork()
+
+    expect(shownText()).toBe('initial')
+  })
+
+  test('keeps the shown item once storage returns to it', async () => {
+    const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
+      k: 'before',
+    })
+    const { hide, show } = renderInActivity(definition)
+
+    await flushPendingWork()
+    await hide()
+    writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
+    holdReads()
+    await show()
+
+    // The load started when the hook was shown holds 'while hidden'. The hook still shows 'before', so the report
+    // of the return to it is skipped.
+    expect(heldReadCount()).toBe(1)
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ k: 'before' }) })
+    })
+    await flushPendingWork()
+    await releaseAndSettle()
+    await flushPendingWork()
+
+    expect(shownText()).toBe('before')
+  })
+
+  // Dropping the load on the later skip would leave the value from before the hook was hidden, in every row.
+  test.each([
+    {
+      hiddenChange: 'lost the item',
+      hiddenEntry: JSON.stringify({ other: 1 }),
+      laterChange: 'changed another key',
+      laterEntry: JSON.stringify({ other: 2 }),
+    },
+    {
+      hiddenChange: 'changed the item',
+      hiddenEntry: JSON.stringify({ k: 'while hidden' }),
+      laterChange: 'lost the item',
+      laterEntry: JSON.stringify({ other: 1 }),
+    },
+    {
+      hiddenChange: 'changed the item',
+      hiddenEntry: JSON.stringify({ k: 'while hidden' }),
+      laterChange: 'held an entry that does not parse',
+      laterEntry: 'not json',
+    },
+  ])(
+    'shows the initial value when storage $hiddenChange while the hook was hidden, then $laterChange',
+    async ({ hiddenEntry, laterEntry }) => {
+      // An entry that does not parse is logged; these cases are about what the hook shows.
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
+        k: 'before',
+      })
+      const { hide, show } = renderInActivity(definition)
+
+      await flushPendingWork()
+      await hide()
+      // A hidden hook has no subscription, so the load that showing it starts is all that brings this change in.
+      writeExternally({ [entryKey]: hiddenEntry })
+      holdReads()
+      await show()
+
+      expect(heldReadCount()).toBe(1)
+
+      act(() => {
+        writeExternally({ [entryKey]: laterEntry })
+      })
+      await flushPendingWork()
+      await releaseAndSettle()
+      await flushPendingWork()
+
+      expect(shownText()).toBe('initial')
+    },
+  )
+
+  test('applies a read without the item although another key changed while it read', async () => {
+    const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
+      k: 'before',
+      j: 0,
+    })
+    const { hide, show } = renderInActivity(definition)
+
+    await flushPendingWork()
+    await hide()
+    writeExternally({ [entryKey]: JSON.stringify({ j: 0 }) })
+    holdReads()
+    await show()
+
+    // A sibling's write to another key, skipped as absent: it cannot change a read that found no item.
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ j: 1 }) })
+    })
+    await flushPendingWork()
+    await releaseAndSettle(1)
+
+    expect(heldReadCount()).toBe(0)
+    expect(shownText()).toBe('initial')
+  })
+
+  test('reads as often as skips keep overtaking what it read', async () => {
+    const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
+      k: 'before',
+    })
+    const { hide, show } = renderInActivity(definition)
+
+    await flushPendingWork()
+    await hide()
+    writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
+    holdReads()
+    await show()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ other: 1 }) })
+    })
+    await flushPendingWork()
+    // The first read settles with 'while hidden', and the second, held, reads the entry without the item.
+    await releaseAndSettle(1)
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ k: 'before' }) })
+    })
+    await flushPendingWork()
+    // The return to 'before' is skipped as unchanged, so a third read is needed to find it.
+    await releaseAndSettle(1)
+
+    // The hook already shows 'before', so only the third read tells a retry from a dropped load.
+    expect(heldReadCount()).toBe(1)
+
+    await releaseAndSettle()
+    await flushPendingWork()
+
+    expect(shownText()).toBe('before')
+  })
+
+  test('keeps a value set while it reads again', async () => {
+    const { entryKey, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync(
+      { k: 'stored' },
+      { deferredReads: 1, ownChanges: 'unreported' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'k', 'initial'))
+
+    await flushPendingWork()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ other: 1 }) })
+    })
+    await flushPendingWork()
+    holdReads()
+    await releaseAndSettle(1)
+
+    // Not awaited: its write reads the entry first, and that read is held too.
+    const write = startWrite(() => result.current[1]('set by the user'))
+
+    await releaseAndSettle()
+    await act(() => write)
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe('set by the user')
+  })
+
+  test('still applies a load that starts after a skip', async () => {
+    const { entryKey, writeExternally, definition } = setupAsync({ k: 'before' })
+    const { hide, show } = renderInActivity(definition)
+
+    await flushPendingWork()
+
+    // Skipped as unchanged, before any load of the next showing begins.
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ k: 'before' }) })
+    })
+    await flushPendingWork()
+    await hide()
+    writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
+    await show()
+
+    expect(shownText()).toBe('while hidden')
+  })
+
+  test('applies nothing once the hook is hidden while the load reads again', async () => {
+    const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
+      k: 'before',
+    })
+    const { hide, show } = renderInActivity(definition)
+
+    await flushPendingWork()
+    await hide()
+    writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
+    holdReads()
+    await show()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ other: 1 }) })
+    })
+    await flushPendingWork()
+    // The first read settles with 'while hidden', and the skip sends the load to read again.
+    await releaseAndSettle(1)
+
+    expect(heldReadCount()).toBe(1)
+
+    await hide()
+    await releaseAndSettle()
+    await flushPendingWork()
+
+    expect(shownText()).toBe('before')
   })
 })
 
