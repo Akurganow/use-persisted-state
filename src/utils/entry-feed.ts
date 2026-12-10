@@ -41,8 +41,9 @@ export interface EntryFeed {
   clearAsync: (readEntry: () => Promise<string | undefined>, remove: () => Promise<void>) => Promise<void>
   /**
    * Whether `change` is one the feed delivered for a write or removal of its own definition. It reaches the hooks
-   * during that write's turn in the definition's queue, so no newer write of the definition has landed yet. The feed recognises such a change by the
-   * identity of the change object, which the notifier passes to every listener as it is.
+   * during that write's turn in the definition's queue, so no newer write of the definition has landed yet. The feed
+   * recognises such a change by the identity of the change object, which the notifier passes to every listener as it
+   * is.
    */
   isOwnWrite: (change: StorageChange) => boolean
   /**
@@ -197,7 +198,7 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
 
       // The write stored nothing the feed can vouch for. A report held on it may be another writer's, or a late report
       // of an earlier own write, so the hooks check it like any report.
-      if (pending.report) pass(pending.written, pending.report)
+      if (pending.report && hooks.hasListeners()) pass(pending.written, pending.report)
 
       throw error
     }
