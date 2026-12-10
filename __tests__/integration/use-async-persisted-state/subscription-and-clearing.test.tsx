@@ -935,6 +935,37 @@ describe('an updater called from a storage listener when the entry changes', () 
     expect(result.current[0]).toBe(6)
   })
 
+  test('starts from the reported value when the listener runs before the hook (P2, #1071)', async () => {
+    // Fails if the write's read does not confirm the report still waiting for its check: the updater's write starts
+    // from 1, so storage and the hook end at 2.
+    const fake = createFakeAsyncStorage({ entries: { [entryKey]: JSON.stringify({ count: 1 }) }, timing: 'microtask' })
+    const definition = definePersistedState('count', fake.asyncStorage)
+    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
+
+    // Subscribed before the hook mounts, so it runs before the hook's own listener sees the report.
+    fake.asyncStorage.onChanged.addListener(incrementOnFive(() => setCount))
+
+    const { result } = renderHook(() => {
+      const hook = useAsyncPersistedState<number>(definition, 'count', 0)
+
+      setCount = hook[1]
+
+      return hook
+    })
+
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(1)
+
+    await act(async () => {
+      fake.writeExternally({ [entryKey]: JSON.stringify({ count: 5 }) })
+    })
+    await flushPendingWork()
+
+    expect(countOf(fake.stored[entryKey])).toBe(6)
+    expect(result.current[0]).toBe(6)
+  })
+
   test('starts from the reported value on the bundled extension adapter, whatever the listener order', async () => {
     await chrome.storage.local.set({ [entryKey]: JSON.stringify({ count: 1 }) })
 

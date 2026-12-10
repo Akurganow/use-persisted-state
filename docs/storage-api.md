@@ -112,8 +112,9 @@ The bundled adapters deliver each change to the library's own hook listeners fir
 listeners, each group in subscription order. A `usePersistedState` updater passed from another listener
 starts from the change being delivered. The library marks its own hook listeners. Only the bundled
 notifier reads that mark, and the mark is not public. A custom adapter delivers in an order it chooses.
-An updater passed from a listener that runs before the hook's listener starts from the value before the
-change.
+A `usePersistedState` updater passed from a listener that runs before the hook's listener starts from the
+value before the change. A `useAsyncPersistedState` updater starts from the change in either order, because its
+write's read serves as the check of a report still waiting for one.
 
 The extension adapters fire their listeners only from the browser's own `onChanged` event, never inside
 their own `set` or `remove`, so a write inside their listeners does not nest a delivery.
@@ -126,7 +127,9 @@ Every other change that would reach a hook is checked before it is applied. The 
 more, after every write and removal the definition has queued. It applies the change only if the entry still holds
 it: the same item, or for a removal no item for the hook's key. It then replays its pending sets on the change. The
 check's `get` takes a turn in the definition's write queue, so a write queued after the check waits until the check
-has applied. A load waits for a check only when a write was queued after that check. A report the entry has moved
+has applied. A write of the hook reads the entry at its turn too, behind every write queued before it. So when a
+report's check has not run yet, the write's read serves as that check: if the entry passes it, the hook confirms the
+report before the write computes its value. Only a reported change is confirmed this way. A load waits for a check only when a write was queued after that check. A report the entry has moved
 past is dropped. A report of an entry that lacks the hook's key, or that will not parse, changes nothing and starts
 no check: only a removal resets the hook. A report of the item the hook already holds changes nothing and starts no
 check either, with one exception. The exception is a write or removal of the definition that changes that item, while

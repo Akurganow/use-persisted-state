@@ -16,6 +16,12 @@ export type VisitRun = { isActive: boolean }
 
 export type SkipCounts = { [reason in SkipReason]: number }
 
+/**
+ * A report whose check is queued and has not run. Given the entry a write of the record read at its turn, it confirms
+ * the report if that entry passes the report's check, and says whether it did.
+ */
+export type WaitingReport = (stored: string | undefined) => boolean
+
 /** A set made through a record whose write has not landed. An object, so two equal sets stay two entries. */
 interface LogEntry<T> {
   readonly newState: React.SetStateAction<T>
@@ -71,6 +77,10 @@ interface LogEntry<T> {
  *   `use-async-persisted-state.ts` bumps one for each call of `onSkippedReport` (`use-storage-handler.ts`). The report
  *   check in `use-async-persisted-state.ts` reads them to drop a check that such a report overtook. The load there
  *   reads them to read again when such a report overtook its read.
+ * - `waitingReports`: the reports whose checks are queued and have not run, oldest first. The report check in
+ *   `use-async-persisted-state.ts` adds one and removes it when its check runs. A write of this record in `enqueue`
+ *   reads the entry at its turn, behind every write queued before it, as a check's read is. So the write tries them,
+ *   newest first, on the entry it read, and removes the one that confirms.
  * - `run`: opened by the load effect in `use-async-persisted-state.ts`, which also ends it on cleanup. Work a run
  *   began applies nothing once it has ended (hidden or unmounted). The report check and the load in
  *   `use-async-persisted-state.ts` read it. A write in `enqueue` reads whether the record ever ran. A landed or
@@ -87,6 +97,7 @@ export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly pending: LogEntry<T>[]
   confirmedCount: number
   readonly skippedReportCounts: SkipCounts
+  readonly waitingReports: WaitingReport[]
   run: VisitRun | undefined
 }
 
@@ -147,6 +158,22 @@ function showUpdater<T>(
   }
 
   show(shown, record.valueSource.current)
+}
+
+/**
+ * Confirms the newest report waiting for its check that `stored` passes, so a write starts from a reported change its
+ * check has not applied yet. Only a reported change is confirmed this way.
+ */
+function confirmWaitingReport<T>(record: AsyncKeyRecord<T>, stored: string | undefined): void {
+  const { waitingReports } = record
+
+  for (let index = waitingReports.length - 1; index >= 0; index -= 1) {
+    if (waitingReports[index](stored)) {
+      waitingReports.splice(index, 1)
+
+      return
+    }
+  }
 }
 
 /** Replays the pending sets on the confirmed value, and returns the value the record shows. */
@@ -288,6 +315,7 @@ export function createAsyncDefinition(
       pending: [],
       confirmedCount: 0,
       skippedReportCounts: { unchanged: 0, absent: 0, unparseable: 0 },
+      waitingReports: [],
       run: undefined,
     }
   }
@@ -362,6 +390,7 @@ export function createAsyncDefinition(
       await queueEntryWrite(
         target.feed,
         stored => {
+          confirmWaitingReport(target, stored)
           written = valueAtTurn(target, entry, stored)
           entry.computed = { value: written }
 

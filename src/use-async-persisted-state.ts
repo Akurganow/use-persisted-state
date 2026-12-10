@@ -4,7 +4,13 @@ import { useCallback, useEffect } from 'react'
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@types/hook'
 
 import { requireAsyncDefinition } from './utils/definition'
-import { type AsyncKeyRecord, confirmValue, type SkipCounts, type VisitRun } from './utils/async-definition'
+import {
+  type AsyncKeyRecord,
+  confirmValue,
+  type SkipCounts,
+  type VisitRun,
+  type WaitingReport,
+} from './utils/async-definition'
 import useStorageHandler, { type SkipReason } from './utils/use-storage-handler'
 import useKeyRecordState from './utils/use-key-record-state'
 import { createEntryParser, type ParseEntry } from './utils/parse-persisted-entry'
@@ -131,20 +137,37 @@ export default function useAsyncPersistedState<T>(
         return
       }
 
-      const { run } = visitRecord
+      const { run, waitingReports } = visitRecord
+      const confirmIfPasses = (entry: string | undefined, skipsBefore: SkipCounts): boolean => {
+        if (!run?.isActive || !passesCheck(visitRecord, skipsBefore, entry, source)) return false
 
+        applyVisitValue(confirmValue(visitRecord, reportedValue), source)
+
+        return true
+      }
+      // A write's read at its turn may serve as this check, with the skips counted from the report's arrival. Those
+      // include every skip from the write's read on, so they can only turn the confirmation down.
+      const skipsAtReport = { ...visitRecord.skippedReportCounts }
+      const waiting: WaitingReport = stored => confirmIfPasses(stored, skipsAtReport)
+      const stopWaiting = (): void => {
+        const index = waitingReports.indexOf(waiting)
+
+        if (index !== -1) waitingReports.splice(index, 1)
+      }
+
+      waitingReports.push(waiting)
       visitRecord
         .readEntryInTurn(
           // Counted when the read starts. A report skipped earlier is no evidence against this one, because the read
           // finds the change that report was about, such as an own write that landed while the check waited.
           () => ({ ...visitRecord.skippedReportCounts }),
           (entry, skipsBefore) => {
-            if (!run?.isActive || !passesCheck(visitRecord, skipsBefore, entry, source)) return
-
-            applyVisitValue(confirmValue(visitRecord, reportedValue), source)
+            stopWaiting()
+            confirmIfPasses(entry, skipsBefore)
           },
         )
         .catch((err: unknown) => {
+          stopWaiting()
           // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
           console.error("use-persisted-state: Can't read value from storage", err)
         })
