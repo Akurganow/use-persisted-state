@@ -120,8 +120,10 @@ The extension adapters fire their listeners only from the browser's own `onChang
 their own `set` or `remove`, so a write inside their listeners does not nest a delivery.
 
 On an `AsyncStorage`, a write or removal the definition makes itself reaches its hooks without a check. The
-definition delivers it during that write's turn in its queue. A backend report of it that arrives while the write is
-under way counts the same. No newer write of the definition can have landed by then.
+definition delivers it during that write's turn in its queue, once the backend call has resolved. No newer write of
+the definition can have landed by then. A backend report that carries the written entry and arrives while the call
+is under way is held until the call settles, because it may be a late report of an earlier write of the same entry.
+If the call resolves, the delivery stands for that report. If it rejects, the hooks check the report like any other.
 
 Every other change that would reach a hook is checked before it is applied. The hook calls `get` for the entry once
 more, after every write and removal the definition has queued. It applies the change only if the entry still holds
@@ -152,8 +154,8 @@ definition included, still reach a hook only through a report.
 A definition delivers the writes and removals it makes to its own hooks:
 
 - It delivers each one after the backend call returns or resolves.
-- It delivers nothing when the call throws or rejects, when no hook listens, or when a backend report
-  of the same value reached the hooks during the call.
+- It delivers nothing when the call throws or rejects, or when no hook listens. On a synchronous storage
+  it also delivers nothing when a backend report of the same value reached the hooks during the call.
 - It drops the backend's next report of the entry when that report carries the value it delivered. It
   keeps only the last value it delivered, which is the value the hooks show, and forgets it when its next
   asynchronous write or removal starts. A late report of that value that arrives during the next write

@@ -310,6 +310,109 @@ describe('a report dropped as the echo of one own write, while another own write
   })
 })
 
+describe('a value confirmed while an updater of the same hook is under way through another queue', () => {
+  test('shows the value the updater computed at its turn, which its write stores', async () => {
+    // Fails if the replay runs a computed updater again on the newly confirmed value: the hook shows 21 before the
+    // updater's write stores 11.
+    const entryKey = 'persisted_state_hook:computed'
+    const fake = createFakeAsyncStorage({ entries: { [entryKey]: '{"a":10}' }, ownChanges: 'unreported' })
+    const first = definePersistedState('computed', fake.asyncStorage)
+    const second = definePersistedState('computed', fake.asyncStorage)
+    const writer = renderHook(({ definition }) => useAsyncPersistedState<number>(definition, 'a', 0), {
+      initialProps: { definition: first },
+    })
+    let releaseHeld: () => void = () => undefined
+    const held = new Promise<void>(resolve => {
+      releaseHeld = resolve
+    })
+
+    await flushPendingWork()
+
+    const setThroughFirst = writer.result.current[1]
+
+    writer.rerender({ definition: second })
+    // The updater's write goes through the queue of `second`, computes 11 at its turn, and is held there.
+    fake.set.mockImplementationOnce(async items => {
+      await held
+      Object.assign(fake.stored, items)
+    })
+
+    const heldWrite = startWrite(() => writer.result.current[1](previous => previous + 1))
+
+    await flushPendingWork()
+    // A plain 20 lands through the queue of `first` and is confirmed while the updater's write is under way.
+    await act(async () => {
+      await setThroughFirst(20)
+    })
+    await flushPendingWork()
+
+    expect(writer.result.current[0]).toBe(11)
+
+    await act(async () => {
+      releaseHeld()
+      await heldWrite
+    })
+    await flushPendingWork()
+
+    expect(fake.stored[entryKey]).toBe('{"a":11}')
+    expect(writer.result.current[0]).toBe(11)
+  })
+})
+
+describe('a late report of an older own write that matches a newer own write, which then fails', () => {
+  test('is checked, so the hooks keep what storage holds and a later updater starts from it', async () => {
+    // Fails if a report that matched the failed write reaches the hooks as an own write: both confirm 7 while storage
+    // holds 5, and the sibling's updater stores 8.
+    const { set, deliverChanges, readEntry, definition } = setupAsync({ a: 1 }, { ownChanges: 'queued' })
+    const writer = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const sibling = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    let fail: () => void = () => undefined
+
+    await flushPendingWork()
+    // Both land, and the adapter holds back their reports.
+    await act(async () => {
+      await writer.result.current[1](7)
+    })
+    await act(async () => {
+      await writer.result.current[1](5)
+    })
+    await flushPendingWork()
+
+    set.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => {
+        fail = resolve
+      })
+
+      throw new Error('set failed')
+    })
+
+    const attempt = startWrite(() => writer.result.current[1](7)).catch((error: unknown) => error)
+
+    await flushPendingWork()
+    // The report of the first 7 arrives while the second write of 7 is under way.
+    deliverChanges(1)
+    await flushPendingWork()
+    await act(async () => {
+      fail()
+      await attempt
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: 5 })
+    expect(writer.result.current[0]).toBe(5)
+    expect(sibling.result.current[0]).toBe(5)
+
+    await act(async () => {
+      await sibling.result.current[1](previous => previous + 1)
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: 6 })
+    expect(writer.result.current[0]).toBe(6)
+    expect(sibling.result.current[0]).toBe(6)
+  })
+})
+
 describe('an adapter that reuses one change object for every report', () => {
   test("checks another writer's late report, though the same object carried the hook's own write before", async () => {
     // Fails if the own-write mark sits on the adapter's object: the late report of 5 is taken as an own write and
@@ -392,6 +495,26 @@ describe('a write or removal through the definition, on an adapter that reports 
     // removal before it lands, and the hook takes that report as its definition's own removal, without a check.
     expect(get.mock.calls.length - readsBefore).toBe(1)
     expect(result.current[0]).toBe(0)
+  })
+
+  test('lets a sibling hook take the write without a check', async () => {
+    // Fails if the definition's delivery of a written value is not marked as its own: the sibling checks it with a read.
+    const { get, definition } = setupAsync({ a: 5 })
+    const writer = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const sibling = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    const readsBefore = get.mock.calls.length
+
+    await act(async () => {
+      await writer.result.current[1](6)
+    })
+    await flushPendingWork()
+
+    // Only the write's own read.
+    expect(get.mock.calls.length - readsBefore).toBe(1)
+    expect(sibling.result.current[0]).toBe(6)
   })
 
   test('never runs an updater on its own result when the adapter reports the write before it lands', async () => {
