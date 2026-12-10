@@ -23,13 +23,12 @@ export interface EntryFeed {
   /** As `writeSync`, for a backend call that settles later: the feed delivers after the call resolves. */
   writeAsync: (written: string | undefined, write: () => Promise<void>) => Promise<void>
   /**
-   * Runs `remove`, a backend call that removes the entry, as `writeSync` runs a write of `undefined`. After `remove`
-   * returns, the feed delivers the removal only if its hooks last received a value. It judges that by the value it
-   * last passed to them, as that value stands when the removal lands. When it has passed nothing since its hooks
-   * subscribed, it judges by `readEntry`, which it calls before `remove` only then. A report that reaches the hooks
-   * before the removal lands takes the place of that read. A backend that reports its own writes reports no removal
-   * of an absent entry, so the feed delivers none either. A failed `readEntry` removes nothing. The feed throws what
-   * the hooks threw while they reset, after `remove` has landed.
+   * Runs `remove`, a backend call that removes the entry, as `writeSync` runs a write of `undefined`. Unless the last
+   * change the feed passed to its hooks was a value, the feed first calls `readEntry` to learn whether the hooks may
+   * show a value. After `remove` returns, the feed delivers the removal if the last change it passed is a value by
+   * then, or if `readEntry` found one. Otherwise it delivers nothing, as a backend that reports its own writes reports
+   * no removal of an absent entry. A failed `readEntry` removes nothing. The feed throws what the hooks threw while
+   * they reset, after `remove` has landed.
    */
   clearSync: (readEntry: () => string | undefined, remove: () => void) => void
   /** As `clearSync`, for backend calls that settle later: the feed delivers after `remove` resolves. */
@@ -76,14 +75,14 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   // would stay stale for good. The cost of one slot: when two own writes land before the first echo, the hooks show the
   // first value again, then the second.
   let awaitingEcho: { readonly written: string | undefined } | undefined
-  // The value the feed last passed to its hooks, boxed because `undefined` is a removal. Absent while the feed has
-  // passed nothing since its hooks subscribed. A dropped echo leaves it as it is, because it already holds the echoed
-  // value.
-  let lastPassed: { readonly value: string | undefined } | undefined
+  // Whether the last change the feed passed to its hooks was a value. False after a removal, and while the feed has
+  // passed nothing since its hooks subscribed. A dropped echo leaves it as it is, because the echoed change was passed
+  // already.
+  let hasPassedValue = false
 
   // Records the value before the hooks run, so a hook that throws leaves the record current.
   const pass = (value: string | undefined, change: StorageChange): void => {
-    lastPassed = { value }
+    hasPassedValue = value !== undefined
     hooks.fire({ [entryKey]: change })
   }
 
@@ -127,7 +126,10 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
     return pending
   }
 
-  const runSync = (written: string | undefined, write: () => void): PendingWrite => {
+  // Both helpers run `deliver` as soon as the write is no longer pending. In `runAsync` that is the same continuation,
+  // so a report that reaches the feed after the write settles either marks the write as reported or arrives as the
+  // echo of its delivery. `runSync` takes `deliver` too, so the two helpers keep one shape.
+  const runSync = (written: string | undefined, write: () => void, deliver: (pending: PendingWrite) => void): void => {
     const pending = begin(written)
 
     try {
@@ -136,10 +138,14 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
       pendingWrites.delete(pending)
     }
 
-    return pending
+    deliver(pending)
   }
 
-  const runAsync = async (written: string | undefined, write: () => Promise<void>): Promise<PendingWrite> => {
+  const runAsync = async (
+    written: string | undefined,
+    write: () => Promise<void>,
+    deliver: (pending: PendingWrite) => void,
+  ): Promise<void> => {
     const pending = begin(written)
 
     try {
@@ -148,16 +154,13 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
       pendingWrites.delete(pending)
     }
 
-    return pending
+    deliver(pending)
   }
 
-  // Called once the removal has landed, so a report that reached the hooks during the call takes the place of the
-  // read. `read` holds what the read before the removal found. It is absent when the feed skipped the read, because it
-  // had passed its hooks a change.
-  const deliverRemoval = (pending: PendingWrite, read: { readonly value: string | undefined } | undefined): void => {
-    const received = lastPassed ?? read
-
-    if (received?.value !== undefined) deliverOwnWrite(pending)
+  // Called once the removal has landed. `hasReadValue` is false when the read found nothing, and when the feed skipped
+  // the read because the hooks had last received a value.
+  const deliverRemoval = (pending: PendingWrite, hasReadValue: boolean): void => {
+    if (hasPassedValue || hasReadValue) deliverOwnWrite(pending)
   }
 
   return {
@@ -178,25 +181,33 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
         // Reports went unheard while no hook listened, so a later report of the same value is no echo, and the feed no
         // longer knows what the next hooks hold.
         awaitingEcho = undefined
-        lastPassed = undefined
+        hasPassedValue = false
       },
       hasListener: listener => hooks.onChanged.hasListener(listener),
     },
     writeSync(written, write) {
-      deliverOwnWrite(runSync(written, write))
+      runSync(written, write, deliverOwnWrite)
     },
-    async writeAsync(written, write) {
-      deliverOwnWrite(await runAsync(written, write))
+    writeAsync(written, write) {
+      return runAsync(written, write, deliverOwnWrite)
     },
     clearSync(readEntry, remove) {
-      const read = lastPassed === undefined ? { value: readEntry() } : undefined
+      // After a removal the clear still reads, because a hook may hold a value the feed never passed. An async hook
+      // whose check of that removal read another writer's value keeps it. A hook that mounted later may have read a
+      // write the backend did not report.
+      const hasReadValue = !hasPassedValue && readEntry() !== undefined
 
-      deliverRemoval(runSync(undefined, remove), read)
+      runSync(undefined, remove, pending => {
+        deliverRemoval(pending, hasReadValue)
+      })
     },
     async clearAsync(readEntry, remove) {
-      const read = lastPassed === undefined ? { value: await readEntry() } : undefined
+      // Reads in the same cases as `clearSync`, for the same reason.
+      const hasReadValue = !hasPassedValue && (await readEntry()) !== undefined
 
-      deliverRemoval(await runAsync(undefined, remove), read)
+      await runAsync(undefined, remove, pending => {
+        deliverRemoval(pending, hasReadValue)
+      })
     },
     forgetEcho() {
       awaitingEcho = undefined

@@ -149,7 +149,7 @@ clearPersistedState(definition) // void
 await clearPersistedState(asyncDefinition) // Promise<void>
 ```
 
-Removes the definition's whole storage entry. Hooks that use the definition fall back to their initial values, even on a storage that does not report its own removals. On an [inert](#storage-adapters) adapter, the hooks that a set reached reset too. Nothing resets when the last change the definition passed to its hooks was a removal. A storage that reports its own removals reports none for an absent entry either. The call reads the entry before it removes it only when the definition has passed its hooks no change since they subscribed. When the call reads the entry, nothing resets if the entry was not there, and a read that fails removes nothing.
+Removes the definition's whole storage entry. Hooks that use the definition fall back to their initial values, even on a storage that does not report its own removals. On an [inert](#storage-adapters) adapter, the hooks that a set reached reset too. The call reads the entry before it removes it, unless the last change the definition passed to its hooks was a value. A read that fails removes nothing. When the read finds no entry, nothing resets unless a value reaches the hooks before the removal lands. A storage that reports its own removals reports none for an absent entry either.
 
 It returns `void` for a synchronous definition. It throws a `TypeError` when the storage's `get` returns a promise, before removing anything, and when its `remove` returns a promise, after issuing the removal. It returns `Promise<void>` for an asynchronous definition, whose removal waits behind the writes queued before it. That promise rejects when the read or the removal fails.
 

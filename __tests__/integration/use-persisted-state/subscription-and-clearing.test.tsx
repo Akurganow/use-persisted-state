@@ -362,15 +362,40 @@ describe('a write or removal through the definition, on an adapter that does not
   })
 
   // While no hook listened, the definition heard nothing, so it no longer knows what a new hook shows.
-  test('resets a hook that mounted after every earlier hook left, once those hooks had received a removal', () => {
-    const { entryKey, stored, definition } = setupSync({ a: 5 })
+  test('does not reset a new hook on an absent entry after the hooks that received a value left', () => {
+    const { entryKey, stored, definition } = setupSync()
     const first = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+
+    act(() => {
+      first.result.current[1](7)
+    })
+
+    first.unmount()
+    delete stored[entryKey]
+
+    const initialValue = vi.fn(() => 0)
+
+    renderHook(() => usePersistedState<number>(definition, 'a', initialValue))
+
+    const callsBefore = initialValue.mock.calls.length
 
     act(() => {
       clearPersistedState(definition)
     })
 
-    first.unmount()
+    expect(initialValue).toHaveBeenCalledTimes(callsBefore)
+  })
+
+  // The definition hears nothing of a write the backend does not report, so a clear after a removal reads the entry.
+  test('resets a hook that read an unreported write on mount, after the hooks received a removal', () => {
+    const { entryKey, stored, definition } = setupSync({ a: 5 })
+
+    renderHook(() => usePersistedState<number>(definition, 'a', 0))
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
     stored[entryKey] = JSON.stringify({ a: 9 })
 
     const { result } = renderHook(() => usePersistedState<number>(definition, 'a', 0))

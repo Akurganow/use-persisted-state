@@ -142,14 +142,15 @@ A definition delivers the writes and removals it makes to its own hooks:
   hook's check read fails, it lets the next report through, so the backend's report of a delivered
   write can still reach that hook. If the report came before the read failed, the hook waits for the
   next change.
-- A `clearPersistedState` delivers the removal when the last change the definition passed to its hooks
-  was a value. It judges this when the removal lands. When that change was a removal, the clear delivers
-  nothing. A backend that reports its own writes reports no removal of an absent entry either. The clear
-  still issues the removal.
-- When the definition has passed its hooks no change since they subscribed, the clear reads the entry
-  before the removal and judges by that read. This is the only case in which a clear reads.
-- The clear judges only by changes the definition passed on. A hook that mounts after the hooks
-  received a removal, and reads a value from a write the backend did not report, is not reset.
+- A `clearPersistedState` reads the entry before the removal, unless the last change the definition
+  passed to its hooks was a value. It reads when the definition has passed nothing since its hooks
+  subscribed. It also reads after a removal, because a hook may hold a value the definition never
+  passed on. An asynchronous hook keeps the value that its check of the removal reads. A hook that
+  mounts later may read a value from a write the backend did not report.
+- After the removal lands, the clear delivers the removal if the last change passed to the hooks is a
+  value by then. It also delivers the removal if the read found a value. Otherwise it delivers nothing,
+  as a backend that reports its own writes reports no removal of an absent entry. The clear still
+  issues the removal.
 - On a storage that keeps nothing, such as an inert bundled web storage adapter, a set still reaches the
   hooks, and a later clear resets them.
 - A hook's listener that throws while the removal is delivered makes `clearPersistedState` throw, or

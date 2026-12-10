@@ -7,7 +7,7 @@ export type DeferredResolve = () => void
 /** A read the fake holds back; `release` settles it wherever it now sits among the held reads. */
 type HeldRead = { release: () => void }
 
-type OwnChanges = 'immediate' | 'queued' | 'unreported'
+type OwnChanges = 'immediate' | number | 'queued' | 'unreported'
 
 /** When a call settles: after a macrotask, or within microtasks. */
 type Timing = 'macrotask' | 'microtask'
@@ -21,9 +21,10 @@ interface FakeAsyncStorageOptions {
    */
   deferredReads?: number
   /**
-   * How the fake reports its own `set` and `remove`: `'immediate'` inside the call, `'queued'` until
-   * `deliverChanges`, after the write settled, and `'unreported'` never. `docs/storage-api.md` requires no order
-   * between a write and its report, nor that a backend report its own writes at all.
+   * How the fake reports its own `set` and `remove`: `'immediate'` inside the call, a number of microtasks after the
+   * call takes effect (`0` is `'immediate'`), `'queued'` until `deliverChanges`, after the write settled, and
+   * `'unreported'` never. `docs/storage-api.md` requires no order between a write and its report, nor that a backend
+   * report its own writes at all.
    */
   ownChanges?: OwnChanges
   /**
@@ -70,10 +71,14 @@ export function createFakeAsyncStorage({
 
     dispatch(changes)
   }
+  const reportAfter = (microtasks: number, changes: { [key: string]: StorageChange }): void => {
+    if (microtasks === 0) report(changes)
+    else queueMicrotask(() => reportAfter(microtasks - 1, changes))
+  }
   const fire = (changes: { [key: string]: StorageChange }): void => {
     if (ownChanges === 'unreported') return
 
-    report(changes)
+    reportAfter(typeof ownChanges === 'number' ? ownChanges : 0, changes)
   }
   const applyItems = (items: { [key: string]: string }): { [key: string]: StorageChange } => {
     const changes: { [key: string]: StorageChange } = {}

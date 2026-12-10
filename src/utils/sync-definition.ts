@@ -66,8 +66,8 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     // The named factory got one from JavaScript, and it does not detect.
     // An adapter answered `get('')` synchronously, and `get(key)` returns a promise.
     // An adapter's `get` threw on `''`, so detection took it for synchronous.
-    // Every write reads first, so this stops each of them. A clear skips the read only after its hooks have received a
-    // change, and a hook of such a storage throws at its first read, before it subscribes.
+    // Every write reads first, so this stops each of them. A clear reads first while the feed has passed its hooks
+    // nothing. A hook of such a storage throws at its first read, before it subscribes.
     if (isPromise(items)) throwAsynchronousStorage('get', items)
 
     return items[entryKey]
