@@ -242,6 +242,8 @@ export function createAsyncDefinition(
     storage,
     visitScope,
     createKeyRecord,
+    // No `resolveFromStorage`: the waiting route sends an updater to storage until the record takes a value.
+    // shortcut: once a discarded render has set a plain value, an updater kept from it starts from that value (#1068).
     persistence: {
       persist,
       persistUncommitted,

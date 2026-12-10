@@ -76,6 +76,12 @@ export interface SetterPersistence<R extends KeyRecord<unknown>, P> {
   persist: (target: R, value: ValueOf<R>) => P
   /** Writes for a visit the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => P
+  /**
+   * Resolves a set against what storage holds now. The hook calls it for a set on an uncommitted record made after
+   * that render's run. React may have discarded that render. A definition without it lets the set start from the
+   * record's `latestValue`.
+   */
+  resolveFromStorage?: (target: R, newState: React.SetStateAction<ValueOf<R>>) => ValueOf<R>
   waitingUpdates?: WaitingUpdates<R, P>
   /**
    * Runs when a write fails, and settles what the hook shows through the rollback. It never settles normally:
@@ -159,14 +165,50 @@ export function holdsValueTakenSince(record: KeyRecord<unknown>, mark: number): 
 const recordOrder = new WeakMap<KeyRecord<unknown>, number>()
 let lastRecordOrder = 0
 
-// A record newer than the committed one is from a render not yet published: one React discards.
-// shortcut: a setter that escapes a discarded render may not show its set (#992); fix if users report it.
+// A record newer than the committed one is from a render not yet published, which React may discard.
 function findSetterTarget<R extends KeyRecord<unknown>>(setterRecord: R, committed: R): R | undefined {
   if ((recordOrder.get(setterRecord) ?? 0) > (recordOrder.get(committed) ?? 0)) return setterRecord
 
   if (isSameVisit(committed, setterRecord)) return committed
 
   return undefined
+}
+
+// Records a render showed without committing them, kept for that render's run: the render and what follows it until
+// the first microtask after it. A set on one during the run counts as made during the render, even from a render React
+// discarded. A set after the render returns, on a discarded mount, makes React warn. A set after the run does not
+// count, even while a time-sliced render of the record goes on in a later task.
+let renderingThisRun = new WeakSet<KeyRecord<unknown>>()
+let isClearQueued = false
+
+function noteRendering(record: KeyRecord<unknown>): void {
+  renderingThisRun.add(record)
+
+  if (isClearQueued) return
+
+  isClearQueued = true
+  // A promise, not `queueMicrotask`: test runners can fake `queueMicrotask`, and a clear that never ran would leave every
+  // record marked for good.
+  void Promise.resolve().then(() => {
+    renderingThisRun = new WeakSet()
+    isClearQueued = false
+  })
+}
+
+// Records whose failed write the rollback could not show, because no render had committed them or the hook had left
+// them. A render that commits one shows it then. A record the hook left, or one from a render React discarded, never
+// commits, so it never dispatches.
+const unshownRollbacks = new WeakSet<KeyRecord<unknown>>()
+
+/**
+ * The record a set from this hook instance acts on as committed: the committed record, or, during that render's run,
+ * the visit a mount renders before its first commit.
+ */
+function actingRecordOf<R extends KeyRecord<unknown>>(
+  committedRecord: { readonly current: R | undefined },
+  visitRecord: R,
+): R | undefined {
+  return committedRecord.current ?? (renderingThisRun.has(visitRecord) ? visitRecord : undefined)
 }
 
 /** Takes the set's value, showing it only when `isShown`, and keeps what a failed write needs to settle it. */
@@ -188,7 +230,7 @@ function createRollback<R extends KeyRecord<unknown>>(
   target: R,
   failed: FailedSet<ValueOf<R>>,
   dispatch: React.Dispatch<HeldAction<R>>,
-  committedRecord: { readonly current: R },
+  actingRecord: () => R | undefined,
 ): Rollback<ValueOf<R>> {
   // A newer value that reached the record after the set took its own is the one to keep.
   const isOvertaken = (): boolean => target.takenCount !== failed.takenCountAfterSet
@@ -197,9 +239,11 @@ function createRollback<R extends KeyRecord<unknown>>(
   // the record holds. A hidden hook keeps its committed record, so a rollback still reaches it. A revisit of the key
   // commits a new record with the same visit identity, which the reducer cannot tell apart. A late rollback must not
   // reach that record.
-  // A record that a render has not committed yet shows its rolled-back value when that render commits.
+  // A record that a render has not committed yet shows its rolled-back value when that render commits. A mount in its
+  // render's run acts as committed, because its reducer took the set.
   const show = (value: ValueOf<R>): void => {
-    if (committedRecord.current === target) dispatch({ kind: 'value', record: target, value })
+    if (actingRecord() === target) dispatch({ kind: 'value', record: target, value })
+    else unshownRollbacks.add(target)
   }
 
   // shortcut: on an asynchronous backend with an earlier set in flight, `previous` is that set's value. Storage
@@ -273,7 +317,10 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
   const isStateBehindVisit = !isSameVisit(state.record, keyRecord)
   const { record: visitRecord, value } = isStateBehindVisit ? toHeldValue<R>(keyRecord) : state
 
-  const committedRecord = useRef(visitRecord)
+  // Empty until this hook instance commits; a mount React discards never fills it.
+  const committedRecord = useRef<R | undefined>(undefined)
+
+  if (committedRecord.current !== visitRecord) noteRendering(visitRecord)
 
   // Insertion effects all run before any layout effect, so a setter called from a layout effect acts for the visit
   // that effect's commit shows, even from a child's or an earlier sibling's.
@@ -283,7 +330,12 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
   // Not dispatched during render: React drops a render-phase update while lower-priority work is pending.
   useLayoutEffect(() => {
+    // A rollback found no committed record for this one, so its value shows at this commit. A visit dispatch already
+    // carries it.
+    const hasUnshownRollback = unshownRollbacks.delete(visitRecord)
+
     if (isStateBehindVisit) dispatch({ kind: 'visit', record: visitRecord, value: visitRecord.latestValue })
+    else if (hasUnshownRollback) dispatch({ kind: 'value', record: visitRecord, value: visitRecord.latestValue })
   }, [visitRecord, isStateBehindVisit])
 
   const applyValue = useCallback((target: R, newValue: ValueOf<R>, source: ValueSource): void => {
@@ -299,13 +351,15 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
 
   const setValue = useCallback(
     (newState: React.SetStateAction<ValueOf<R>>): P => {
-      const { persist, persistUncommitted, waitingUpdates, afterFailedWrite } = persistence
-      const target = findSetterTarget(visitRecord, committedRecord.current)
+      const { persist, persistUncommitted, resolveFromStorage, waitingUpdates, afterFailedWrite } = persistence
+      const actingRecord = (): R | undefined => actingRecordOf(committedRecord, visitRecord)
+      const acting = actingRecord()
+      const target = acting && findSetterTarget(visitRecord, acting)
 
       if (!target) return persistUncommitted(visitRecord, newState)
 
       const settleFailedWrite = (failedSet: FailedSet<ValueOf<R>>, writeError: unknown): Rejection<P> =>
-        afterFailedWrite(target, writeError, createRollback(target, failedSet, dispatch, committedRecord))
+        afterFailedWrite(target, writeError, createRollback(target, failedSet, dispatch, actingRecord))
 
       if (waitingUpdates?.shouldWait(target, newState)) {
         let failed: FailedSet<ValueOf<R>> | undefined
@@ -324,8 +378,14 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>, P>(
         )
       }
 
+      // A set on an uncommitted visit, made after that render's run, may come from a render React discarded. Storage
+      // may have moved past what that render read.
+      const isPastRenderRun = target !== acting && !renderingThisRun.has(target)
       // Applied before it is written so that the screen answers the set at once. A failed write rolls it back.
-      const newValue = getNewValue<ValueOf<R>>(newState, target.latestValue)
+      const newValue =
+        isPastRenderRun && resolveFromStorage
+          ? resolveFromStorage(target, newState)
+          : getNewValue<ValueOf<R>>(newState, target.latestValue)
       const failed = takeSet(target, newValue, true, applyValue)
 
       return writeOrSettleFailure(
