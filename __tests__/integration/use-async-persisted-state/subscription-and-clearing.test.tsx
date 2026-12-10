@@ -3,6 +3,7 @@ import { local as chromeLocal } from '../../../src/storages/chrome-storage'
 import React from 'react'
 import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
+import type { AsyncStorage } from '../../../src/@types/storage'
 import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
 import { createFakeAsyncStorage, setupAsync, visit } from './fixtures'
@@ -633,6 +634,41 @@ describe('another writer that changes the entry while an own write lands', () =>
 
     expect(readEntry()).toEqual({ a: 5 })
     expect(result.current[0]).toBe(5)
+  })
+})
+
+describe('another writer that changes the entry before an own write settles, on an adapter that does not report it', () => {
+  test("takes the other writer's value, though the hook skips the delivery of its own write meanwhile", async () => {
+    const fake = createFakeAsyncStorage({
+      entries: { 'persisted_state_hook:landing': JSON.stringify({ a: 0 }) },
+      ownChanges: 'unreported',
+      timing: 'microtask',
+    })
+    let hasWritten = false
+    // The own write lands, then another tab stores 2, and its report arrives before the own `set` call settles.
+    const storage: AsyncStorage = {
+      ...fake.asyncStorage,
+      set: async items => {
+        await fake.asyncStorage.set(items)
+
+        if (hasWritten) return
+
+        hasWritten = true
+        fake.writeExternally({ 'persisted_state_hook:landing': JSON.stringify({ a: 2 }) })
+      },
+    }
+    const definition = definePersistedState('landing', storage)
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1](1)
+    })
+    await flushPendingWork()
+
+    expect(JSON.parse(fake.stored['persisted_state_hook:landing'])).toEqual({ a: 2 })
+    expect(result.current[0]).toBe(2)
   })
 })
 

@@ -75,7 +75,7 @@ interface LogEntry<T> {
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
   readonly readEntry: () => Promise<string | undefined>
-  readonly readEntryInTurn: (apply: (entry: string | undefined) => void) => Promise<void>
+  readonly readEntryInTurn: (start: () => (entry: string | undefined) => void) => Promise<void>
   readonly parseEntry: ParseEntry
   readonly feed: EntryFeed
   confirmed: { readonly value: T } | undefined
@@ -237,10 +237,15 @@ export function createAsyncDefinition(
     return readStoredEntry()
   }
 
-  // Reads as `readEntry` does, and runs `apply` on the entry within a turn of the chain. So a write queued after the
-  // read computes its item only once `apply` has run. Checks do not wait for each other.
-  const readEntryInTurn = (apply: (entry: string | undefined) => void): Promise<void> => {
-    const check = entryWrites.then(readStoredEntry).then(apply)
+  // Reads as `readEntry` does, within a turn of the chain. `start` runs just before the read and returns what to run on
+  // the entry. So a write queued after the read computes its item only once that has run. Checks do not wait for each
+  // other.
+  const readEntryInTurn = (start: () => (entry: string | undefined) => void): Promise<void> => {
+    const check = entryWrites.then(() => {
+      const apply = start()
+
+      return readStoredEntry().then(apply)
+    })
 
     turns = Promise.all([turns, check.catch(() => undefined)])
 

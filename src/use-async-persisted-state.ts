@@ -98,18 +98,23 @@ export default function useAsyncPersistedState<T>(
       }
 
       const { run } = visitRecord
-      const skipsBefore = { ...visitRecord.skippedReportCounts }
 
       visitRecord
-        .readEntryInTurn(entry => {
-          if (!run?.isActive) return
-          if (isOvertakenBySkip(skipsBefore, visitRecord.skippedReportCounts, source)) return
-          // Storage has moved on, and the change that moved it brings its own report.
-          if (!holdsReportedState(visitRecord.key, entry, source, visitRecord.parseEntry)) return
-          // The handler's skip saw the source at arrival; another check may have applied the item since.
-          if (isSameStoredSource(visitRecord.valueSource.current, source)) return
+        .readEntryInTurn(() => {
+          // Counted when the read starts. A report skipped before then is no evidence against this one, because the
+          // read sees the change behind it, such as an own write that landed while the check waited for its turn.
+          const skipsBefore = { ...visitRecord.skippedReportCounts }
 
-          applyVisitValue(confirmValue(visitRecord, reportedValue), source)
+          return entry => {
+            if (!run?.isActive) return
+            if (isOvertakenBySkip(skipsBefore, visitRecord.skippedReportCounts, source)) return
+            // Storage has moved on, and the change that moved it brings its own report.
+            if (!holdsReportedState(visitRecord.key, entry, source, visitRecord.parseEntry)) return
+            // The handler's skip saw the source at arrival; another check may have applied the item since.
+            if (isSameStoredSource(visitRecord.valueSource.current, source)) return
+
+            applyVisitValue(confirmValue(visitRecord, reportedValue), source)
+          }
         })
         .catch((err: unknown) => {
           // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
