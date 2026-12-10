@@ -1,5 +1,6 @@
 import { definePersistedState, useAsyncPersistedState } from '../../../src'
 import { local as storage } from '../../../src/storages/browser-storage'
+import { useEffect } from 'react'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import type { AsyncStorage } from '../../../src/@types/storage'
 import { flushPendingWork } from '../../helpers/render-harness'
@@ -57,6 +58,39 @@ describe('setter identity', () => {
     // Resolving updates against the state instead of the ref would put it in the
     // dependencies, and every write would hand consumers a new setter.
     expect(result.current[1]).toBe(setterBeforeWrite)
+  })
+})
+
+describe('setting the value a hook already holds', () => {
+  // NaN is the value `===` would call changed, so it tells `Object.is` apart from it. Its write is held: once it lands,
+  // the definition delivers the stored `null`, which is a change of its own.
+  test('commits nothing while the write is pending, even for NaN', async () => {
+    const { holdWrites, releaseWrites, entryKey, stored, definition } = setupAsync()
+    let commits = 0
+    const { result } = renderHook(() => {
+      // The hook may be called once to find that nothing changed; an effect runs only for a commit.
+      useEffect(() => {
+        commits += 1
+      })
+
+      return useAsyncPersistedState<number>(definition, 'held', Number.NaN)
+    })
+
+    await flushPendingWork()
+
+    const commitsBefore = commits
+
+    holdWrites()
+    act(() => {
+      void result.current[1](Number.NaN)
+    })
+
+    expect(commits).toBe(commitsBefore)
+
+    // A setter that did nothing would also pass the count above, so check that the set wrote.
+    releaseWrites()
+
+    await waitFor(() => expect(stored[entryKey]).toBe('{"held":null}'))
   })
 })
 

@@ -134,6 +134,7 @@ export default function useAsyncPersistedState<T>(
     {
       parseEntry: visitRecord.parseEntry,
       onSkippedReport: countSkippedReport,
+      changes: visitRecord.feed.changes,
     },
   )
 

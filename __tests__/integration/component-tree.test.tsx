@@ -190,10 +190,11 @@ describe('a tree holding the hook', () => {
 
       const { unmount } = render(<ValueConsumer itemKey="subscription" />, { reactStrictMode: true })
       const registered = addListener.mock.calls.map(([listener]) => listener)
-      const stillRegistered = () => registered.filter(listener => storage.onChanged.hasListener(listener))
+      const stillRegistered = () => [...new Set(registered)].filter(listener => storage.onChanged.hasListener(listener))
 
-      // Without the second mount a hook that never unsubscribes leaves exactly one
-      // listener too, so the count below would hold for the wrong reason.
+      // The hooks subscribe to the definition's feed, which holds one storage listener while a hook listens, so both
+      // registrations are that one listener. The feed adds it again only after the discarded mount's subscription has
+      // left, so two registrations prove that the discarded mount unsubscribed.
       expect(registered).toHaveLength(2)
       expect(stillRegistered()).toHaveLength(1)
 

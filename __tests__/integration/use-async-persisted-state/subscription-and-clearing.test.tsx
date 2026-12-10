@@ -3,6 +3,7 @@ import React from 'react'
 import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
 import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
+import { startWrite } from '../../helpers/outcomes'
 import { setupAsync, visit } from './fixtures'
 
 describe('clearing', () => {
@@ -60,6 +61,257 @@ describe('subscription lifecycle', () => {
       expect(listenerCount()).toBe(0)
     },
   )
+
+  test('keeps the storage listener until the last hook of the definition unmounts', async () => {
+    const { listenerCount, definition } = setupAsync()
+    const first = renderHook(() => useAsyncPersistedState<string>(definition, 'first', 'initial'))
+    const second = renderHook(() => useAsyncPersistedState<string>(definition, 'second', 'initial'))
+
+    await flushPendingWork()
+
+    expect(listenerCount()).toBe(1)
+
+    first.unmount()
+
+    expect(listenerCount()).toBe(1)
+
+    second.unmount()
+
+    expect(listenerCount()).toBe(0)
+  })
+
+  // On an adapter that does not report its own writes, an outside write of a value the definition wrote must still
+  // reach a hook mounted later, or that hook shows a value storage no longer holds. Here the hook receives the write,
+  // then leaves before the outside write lands.
+  test('lets an outside write of a value it delivered reach a hook mounted after every hook left', async () => {
+    const { entryKey, writeExternally, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
+    const first = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+    await act(async () => {
+      await first.result.current[1](7)
+    })
+    first.unmount()
+    writeExternally({ [entryKey]: JSON.stringify({ a: 8 }) })
+
+    const second = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 7 }) })
+    })
+    await flushPendingWork()
+
+    expect(second.result.current[0]).toBe(7)
+  })
+
+  // Here the write lands after the last hook has left, so no hook receives it.
+  test('lets an outside write of a value no hook received reach a later hook', async () => {
+    const { entryKey, writeExternally, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
+    const first = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    const setter = first.result.current[1]
+
+    first.unmount()
+    await act(async () => {
+      await setter(7)
+    })
+    writeExternally({ [entryKey]: JSON.stringify({ a: 8 }) })
+
+    const second = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+    await act(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 7 }) })
+    })
+    await flushPendingWork()
+
+    expect(second.result.current[0]).toBe(7)
+  })
+})
+
+describe('a write or removal through the definition, on an adapter that does not report its own writes', () => {
+  test("reaches a sibling hook, whose next updater starts from the sibling's write", async () => {
+    const { readEntry, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
+    const a = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const b = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await a.result.current[1](7)
+    })
+    await act(async () => {
+      await b.result.current[1](20)
+    })
+    await flushPendingWork()
+
+    await act(async () => {
+      await a.result.current[1](previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ a: 21 })
+  })
+
+  test('keeps a load that read before a clear from showing what the clear removed', async () => {
+    const { readEntry, releaseAndSettle, definition } = setupAsync(
+      { a: 10 },
+      { deferredReads: 1, ownChanges: 'unreported' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+    await act(async () => {
+      await clearPersistedState(definition)
+    })
+    await releaseAndSettle()
+
+    expect(result.current[0]).toBe(0)
+
+    await act(async () => {
+      await result.current[1](previous => previous + 1)
+    })
+
+    expect(result.current[0]).toBe(1)
+    expect(readEntry()).toEqual({ a: 1 })
+  })
+
+  test("skips a rollback whose read a sibling's later write overtook", async () => {
+    const failure = new Error('set failed')
+    const { entryKey, stored, rejectNextSet, releaseReads, readEntry, definition } = setupAsync(
+      { a: 5 },
+      { ownChanges: 'unreported' },
+    )
+    const a = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const b = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+    // Another writer stores 6 without a report. Hook `a`'s set fails, and the read that rolls it back reads 6 and is
+    // held.
+    stored[entryKey] = JSON.stringify({ a: 6 })
+    rejectNextSet(failure, 'hold')
+
+    const failedWrite = startWrite(() => a.result.current[1](7))
+
+    await flushPendingWork()
+    await act(async () => {
+      await b.result.current[1](20)
+    })
+    await act(async () => {
+      releaseReads()
+      await expect(failedWrite).rejects.toBe(failure)
+    })
+
+    expect(a.result.current[0]).toBe(20)
+
+    await act(async () => {
+      await a.result.current[1](previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ a: 21 })
+  })
+
+  test('makes a clear reject with what a hook throws while resetting, after the removal', async () => {
+    const resetError = new Error('reset failed')
+    let shouldThrow = false
+    const initialValue = (): number => {
+      if (shouldThrow) throw resetError
+
+      return 0
+    }
+    const { entryKey, stored, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
+
+    renderHook(() => useAsyncPersistedState<number>(definition, 'a', initialValue))
+    await flushPendingWork()
+
+    shouldThrow = true
+
+    await act(async () => {
+      await expect(clearPersistedState(definition)).rejects.toBe(resetError)
+    })
+
+    expect(stored[entryKey]).toBeUndefined()
+  })
+})
+
+// The hook reads the entry once to check each change it receives, so its reads count the deliveries.
+describe('a write or removal through the definition, on an adapter that reports its own writes', () => {
+  test('reaches the hook once when the adapter reports it inside the call', async () => {
+    const { get, definition } = setupAsync({ a: 5 })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    const readsBefore = get.mock.calls.length
+
+    await act(async () => {
+      await result.current[1](6)
+    })
+    await flushPendingWork()
+
+    // The write reads the entry once, and the hook reads it once to check the delivered write.
+    expect(get.mock.calls.length - readsBefore).toBe(2)
+
+    await act(async () => {
+      await clearPersistedState(definition)
+    })
+    await flushPendingWork()
+
+    // A clear reads the entry before it removes it, and the hook checks the removal once.
+    expect(get.mock.calls.length - readsBefore).toBe(4)
+    expect(result.current[0]).toBe(0)
+  })
+
+  test('leaves the hook alone when a clear finds the entry holding nothing', async () => {
+    const { definition } = setupAsync()
+    const initialValue = vi.fn(() => ({ draft: '' }))
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'draft', initialValue))
+
+    await flushPendingWork()
+
+    const shownBefore = result.current[0]
+    const callsBefore = initialValue.mock.calls.length
+
+    await act(async () => {
+      await clearPersistedState(definition)
+    })
+    await flushPendingWork()
+
+    expect(initialValue).toHaveBeenCalledTimes(callsBefore)
+    expect(result.current[0]).toBe(shownBefore)
+  })
+
+  test('reaches the hook once when the adapter reports it after the call settles', async () => {
+    const { get, deliverChanges, definition } = setupAsync({ a: 5 }, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    const readsBefore = get.mock.calls.length
+
+    // The backend's report arrives before the hook has finished checking the delivered write. A hook that received
+    // both would read the entry twice.
+    await act(async () => {
+      await result.current[1](6)
+      deliverChanges()
+    })
+    await flushPendingWork()
+
+    // The write reads the entry once, and the hook reads it once to check the delivered write.
+    expect(get.mock.calls.length - readsBefore).toBe(2)
+
+    await act(async () => {
+      await clearPersistedState(definition)
+      deliverChanges()
+    })
+    await flushPendingWork()
+
+    // A clear reads the entry before it removes it, and the hook checks the removal once.
+    expect(get.mock.calls.length - readsBefore).toBe(4)
+    expect(result.current[0]).toBe(0)
+  })
 })
 
 const ShownNumber = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {

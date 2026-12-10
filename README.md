@@ -123,7 +123,7 @@ Both work like `useState`: they return the current state and a setter that accep
 - When `key` changes, the hook shows the new key's stored value, or its `initialValue` when nothing is stored, from the first render with that key.
 - A hook given a definition of another storage or another name behaves as on a key change. It shows the new entry's value from the first render, or its `initialValue` when nothing is stored.
 - A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows. A setter the consumer calls during that render still writes storage at once, and the write stays.
-- An updater for the key the hook shows starts from the last value set through this hook's setters or reported to this hook by storage. That value runs ahead of the screen while a transition holds an update back.
+- An updater for the key the hook shows starts from the last value set for that key through any hook of the definition, or reported to this hook by storage. That value runs ahead of the screen while a transition holds an update back.
 - A bundled adapter reports a change to its hooks before the listeners you add to it. An updater passed from such a listener therefore starts from that change. A listener on a custom adapter, or a `storage` handler on `window`, can run before the hook receives a change. An updater passed from a listener that runs first starts from the value before that change, so pass the new value itself.
 - An updater for a key the hook does not show starts from what storage holds. When storage holds nothing, it starts from the `initialValue` given with that key.
 - A setter for a new key can be called inside a transition that stays held back while the key change is pending. A later urgent render then shows the set value, while `useState` shows the value from before the transition. This happens in the commit that changes the key, and while `<Activity>` hides the hook ([#995](https://github.com/Akurganow/use-persisted-state/issues/995)).
@@ -149,9 +149,11 @@ clearPersistedState(definition) // void
 await clearPersistedState(asyncDefinition) // Promise<void>
 ```
 
-Removes the definition's whole storage entry. Hooks that use the definition fall back to their initial values. An entry that was not there is not reported as removed, so nothing resets.
+Removes the definition's whole storage entry. Hooks that use the definition fall back to their initial values, even on a storage that does not report its own removals. An entry that was not there is not reported as removed, so nothing resets, as on an [inert](#storage-adapters) adapter. The call reads the entry before it removes it, so a read that fails removes nothing.
 
-It returns `void` for a synchronous definition. It throws a `TypeError` when the storage's `remove` returns a promise, after issuing the removal. It returns `Promise<void>` for an asynchronous definition, whose removal waits behind the writes queued before it.
+It returns `void` for a synchronous definition. It throws a `TypeError` when the storage's `get` returns a promise, before removing anything, and when its `remove` returns a promise, after issuing the removal. It returns `Promise<void>` for an asynchronous definition, whose removal waits behind the writes queued before it. That promise rejects when the read or the removal fails.
+
+A hook whose functional `initialValue` throws while it resets makes the call throw, or its promise reject, after the removal has landed. That happens when the definition delivers the removal itself, and when the storage rethrows its listeners' errors, as the bundled web storage adapters do. The hooks of one definition count as one listener. Several hook errors form one `AggregateError`, which sits inside the outer one when other listeners threw too.
 
 ### Keeping definitions and storages stable
 
@@ -160,6 +162,7 @@ Create each definition once, at module scope, and create the storage object once
 - A synchronous definition created on every render makes the hook renew its storage subscription and read the entry again on every render.
 - An asynchronous definition created on every render starts a separate queue of writes on each render. Writes from different renders can then overlap and drop each other's keys.
 - Either kind gives the setter a new identity on every render.
+- On a storage that does not report its own writes, a definition created during render can leave hooks unaware of its writes and its clears. Each render's definition delivers only to the hooks that subscribed through it.
 - A storage object created on every render makes either hook throw "Maximum update depth exceeded" on its next render, or at mount under StrictMode.
 
 The deprecated factories keep the 2.x behaviour and work with a storage created on every render.
@@ -198,7 +201,7 @@ import { createPersistedState, createAsyncPersistedState } from '@plq/use-persis
 ```
 
 - The default export detects the backend the way `definePersistedState` does.
-- The named `createPersistedState` is for synchronous backends only and does not detect. Given an asynchronous storage, its hook throws a `TypeError` at its first read, before anything is written. Its clear function throws one when `remove` returns a promise.
+- The named `createPersistedState` is for synchronous backends only and does not detect. Given an asynchronous storage, its hook throws a `TypeError` at its first read, before anything is written. Its clear function throws one when `get` returns a promise, before removing anything, and when `remove` returns a promise, after issuing the removal.
 - The named `createAsyncPersistedState` skips detection.
 
 ## Migrating from 2.x
@@ -331,7 +334,7 @@ function Counter() {
 
 This storage is synchronous. If its methods return promises, use `useAsyncPersistedState` with the definition instead.
 
-Your adapter owns that listener set and calls every listener when the backing store changes, which is what keeps components on the same key in sync. The [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md) documents the change payload and carries the complete example, including how to forward a backend's own events to the listeners.
+Your adapter owns that listener set and calls every listener when the backing store changes. That keeps components on the same key in step with changes made outside the definition, such as from another tab. The definition delivers its own writes to its hooks. The [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md) documents the change payload and carries the complete example, including how to forward a backend's own events to the listeners.
 
 ## Storage adapters
 
@@ -345,7 +348,9 @@ they read back nothing and discard every write. That happens without a `window`,
 [server-side rendering](#server-side-rendering)), and where the browser denies access. The
 [HTML Standard](https://html.spec.whatwg.org/multipage/webstorage.html#dom-localstorage) has the storage
 getter throw a `SecurityError` for an opaque origin, such as a sandboxed iframe's. It also lets the browser
-throw one where its policy forbids storage.
+throw one where its policy forbids storage. On an inert adapter, a set still reaches the other hooks of its
+definition, because the definition delivers its own writes. A `clearPersistedState` call resets no hook,
+because the storage reads back nothing.
 
 A bundled web storage adapter's `set` and `remove`, called directly with several keys, notify listeners of
 the keys that landed even when a later key fails, then rethrow the failure. If that notification throws too,
@@ -424,10 +429,9 @@ has replaced, and a removal, too, resets a hook only while its key is still abse
 Every write replaces the definition's whole entry, but a hook whose value came from storage, and whose
 stored item a change leaves as it was, keeps the value it holds, with the same identity, so an effect
 or memo keyed on it does not run again. A hook whose own key changed, including through its own
-write, takes the stored value, decoded from storage. A value you set is not one read from storage:
-until the backend reports that write back, the next change to the entry decodes the hook's item
-again, so with a backend that does not report its own writes, a sibling's write still gives that
-value a new identity once.
+write, takes the stored value, decoded from storage. The definition delivers each of its writes to its
+hooks, whether or not the backend reports it. So a hook that sets a value shows the object passed to
+the setter only until that delivery, and then a copy decoded from storage.
 
 Hooks of one definition share the objects they read from storage until the entry changes. A sibling
 hook on the same key, and a hook mounted later, receive the same object. Never mutate a value a hook
@@ -472,9 +476,9 @@ tells a `null` you stored apart from a `null` that JSON produced.
 - **`undefined`** — JSON omits that hook key. The writer retains `undefined`, the shared entry is
   rewritten without that key while sibling keys survive, mounted listeners receiving an entry
   without the key keep their current value, and a fresh reader uses its initial value.
-- **`NaN`, `Infinity`, `-Infinity`** — these are written as `null`. A storage change reported by the
-  backend applies that `null` to every listening component, including the writer. Any reader after
-  a reload also reads back `null`.
+- **`NaN`, `Infinity`, `-Infinity`** — these are written as `null`. The definition delivers that
+  `null` to every hook that uses it, including the writer, whether or not the backend reports the
+  write. Any reader after a reload also reads back `null`.
 
 ## Contributing
 

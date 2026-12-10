@@ -240,6 +240,22 @@ describe('createPersistedState given an asynchronous storage', () => {
     expect(then).toHaveBeenCalledWith(undefined, expect.any(Function))
   })
 
+  test('makes clear throw a TypeError before it removes anything when get returns a promise', () => {
+    const remove = vi.fn()
+    const asynchronousStorage = {
+      get: () => Promise.resolve({}),
+      set: () => undefined,
+      remove,
+      onChanged: { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false },
+    }
+    const [, clear] = createPersistedState('reading', asynchronousStorage as never)
+
+    expect(clear).toThrow(
+      expect.objectContaining({ name: 'TypeError', message: expect.stringContaining('createAsyncPersistedState') }),
+    )
+    expect(remove).not.toHaveBeenCalled()
+  })
+
   test('makes clear throw a TypeError and claims a rejection of the promise remove returned', () => {
     const rejection = Promise.reject(new Error('backend unavailable'))
     const then = vi.spyOn(rejection, 'then')

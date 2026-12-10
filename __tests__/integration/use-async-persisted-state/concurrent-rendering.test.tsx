@@ -174,11 +174,13 @@ describe('a key change made while a transition update is still pending', () => {
       })
     })
 
-    await flushPendingWork()
+    // The write lands, and the definition delivers it, so the screen shows the stored value while the transition
+    // stays held back. Once it shows, the delivery's check has read the entry, so the counts below hold only the
+    // key change's work.
+    await waitFor(() => expect(screen.getByTestId('value').textContent).toBe('{"n":9}'))
 
     // The transition has to be held back, or the key change below is not made while it is pending.
     expect(suspendedRenders).toBeGreaterThan(0)
-    expect(screen.getByTestId('value').textContent).toBe('{"n":1}')
 
     holdReads()
 

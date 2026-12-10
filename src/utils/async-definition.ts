@@ -8,6 +8,7 @@ import { holdsValueTakenSince, type KeyRecord, type Rollback, type UnscopedKeyRe
 import getNewItem from './get-new-item'
 import { decodePersistedValue, INITIAL_SOURCE, resolveStoredUpdate, type PersistedValue } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
+import { createEntryFeed, type EntryFeed } from './entry-feed'
 import type { SkipReason } from './use-storage-handler'
 
 export type VisitRun = { isActive: boolean }
@@ -29,6 +30,11 @@ export type SkipCounts = { [reason in SkipReason]: number }
  *   made during render does not rerun the load or renew the subscription. `createKeyRecord` in
  *   `async-definition.ts` writes them. The load and the report check in `use-async-persisted-state.ts` and
  *   `afterFailedWrite` in `async-definition.ts` read both, and the subscription reads `parseEntry`.
+ * - `feed`: the entry feed of the definition that made the record. A definition made during render keeps the visit
+ *   scope, so the hook keeps the record and its subscription. Each render still brings a new definition with its own
+ *   feed. A write for the record therefore goes through the record's feed, not the feed of the definition that
+ *   writes. `createKeyRecord` in `async-definition.ts` writes it. The subscription in `use-async-persisted-state.ts`
+ *   listens to its `changes`, and the writes in `async-definition.ts` deliver through it.
  * - `latestValue`, `valueSource`: what the record holds. `createKeyRecord` writes the starting pair, and
  *   `takeValue` and `undoTake` in `use-key-record-state.ts` change it. `setValue` there reads `latestValue` as
  *   the base of a set that does not wait, and `takeSet` keeps both, so a failed set can put them back.
@@ -57,6 +63,7 @@ export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
   readonly readEntry: () => Promise<string | undefined>
   readonly parseEntry: ParseEntry
+  readonly feed: EntryFeed
   writeCount: number
   readonly skippedReportCounts: SkipCounts
   waitingCount: number
@@ -107,13 +114,22 @@ export function createAsyncDefinition(
   // One parser per definition, so the hooks that share the entry parse it once. Records carry it, for the reason
   // `AsyncKeyRecord` gives.
   const parseEntry = createEntryParser()
+  const feed = createEntryFeed(storage, entryKey)
 
   // Storing is read-merge-write on one shared entry, so overlapping writers would drop each other's keys.
   let entryWrites: Promise<unknown> = Promise.resolve()
 
+  const removeEntry = (): Promise<void> => storage.remove(entryKey)
+
   const clear = (): Promise<void> => {
     // In the same chain as writes, or a queued write lands after the removal and restores what was cleared.
-    const removal = entryWrites.then(() => storage.remove(entryKey))
+    const removal = entryWrites.then(async () => {
+      // A backend that reports its own writes reports no removal of an absent entry, so the feed delivers none either.
+      // The removal is still issued, as the caller asked. `docs/storage-api.md` names the race this read opens.
+      if ((await readStoredEntry()) === undefined) return removeEntry()
+
+      return feed.writeAsync(undefined, removeEntry)
+    })
 
     entryWrites = removal.catch(() => undefined)
 
@@ -126,10 +142,13 @@ export function createAsyncDefinition(
     return items[entryKey]
   }
 
-  const queueEntryWrite = (toNewItem: (entry: string | undefined) => string): Promise<void> => {
+  // `recordFeed` is the feed of the record the write is for, for the reason `AsyncKeyRecord` gives at `feed`.
+  const queueEntryWrite = (recordFeed: EntryFeed, toNewItem: (entry: string | undefined) => string): Promise<void> => {
     // Not `readEntry`: that waits for the writes ahead of it, and this write is part of that chain.
     const write = entryWrites.then(async () => {
-      await storage.set({ [entryKey]: toNewItem(await readStoredEntry()) })
+      const item = toNewItem(await readStoredEntry())
+
+      await recordFeed.writeAsync(item, () => storage.set({ [entryKey]: item }))
     })
 
     // The chain must outlive a failed write; the rejection still reaches the caller through `write`.
@@ -151,6 +170,7 @@ export function createAsyncDefinition(
     return {
       readEntry,
       parseEntry,
+      feed,
       initialValue: resolvedInitialValue,
       latestValue: resolvedInitialValue,
       valueSource: { current: INITIAL_SOURCE },
@@ -166,12 +186,12 @@ export function createAsyncDefinition(
   const persist = <T>(target: AsyncKeyRecord<T>, value: T): Promise<void> => {
     target.writeCount += 1
 
-    return queueEntryWrite(entry => getNewItem<T>(target.key, entry, value))
+    return queueEntryWrite(target.feed, entry => getNewItem<T>(target.key, entry, value))
   }
 
   // Queued behind earlier writes; no writeCount: the hook has committed another visit, so the reducer drops this record's reports.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
-    queueEntryWrite(entry =>
+    queueEntryWrite(record.feed, entry =>
       getNewItem<T>(
         record.key,
         entry,
@@ -188,7 +208,7 @@ export function createAsyncDefinition(
   ): Promise<void> => {
     target.waitingCount += 1
 
-    return queueEntryWrite(entry => {
+    return queueEntryWrite(target.feed, entry => {
       const newValue = resolveStoredUpdate<T>(target.key, () => target.initialValue, newState, entry)
 
       // Counted once it has a value, so a report checked meanwhile still applies if the updater throws.

@@ -21,11 +21,9 @@ import { setupSync } from './fixtures'
  * nothing held back, not by way of a fresh read of the key that only happens to show the same number.
  */
 describe('a write while a key change is held back', () => {
-  test('keeps the setter, the subscription, the storage reads and the caller value of a plain write', async () => {
-    // Silent, so the write is never reported back and the hook keeps the caller's own object.
+  test('keeps the setter, the subscription and the storage reads of a plain write', async () => {
     const { fakeStorage, get, definition } = setupSync({ alpha: { n: 5 }, beta: { n: 50 } })
     const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
-    let shownValue: { n: number } | undefined
     let committedSetter: UsePersistedState<{ n: number }>[1] = () => undefined
     let alphaRenderReads = 0
     const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
@@ -34,7 +32,6 @@ describe('a write while a key change is held back', () => {
 
       if (itemKey === 'alpha') {
         alphaRenderReads += get.mock.calls.length - readsBeforeHook
-        shownValue = value
         committedSetter = setValue
       }
 
@@ -46,14 +43,10 @@ describe('a write while a key change is held back', () => {
 
     alphaRenderReads = 0
 
-    const plainWrite = { n: 6 }
-
     act(() => {
-      committedSetter(plainWrite)
+      committedSetter({ n: 6 })
     })
 
-    // With nothing held back, a write shows the caller's own object, so the assertion below can hold.
-    expect(shownValue).toBe(plainWrite)
     expect(alphaRenderReads).toBe(0)
 
     const setterBeforeTransition = committedSetter
@@ -62,19 +55,16 @@ describe('a write while a key change is held back', () => {
 
     expect(screen.getByTestId('value').textContent).toBe('6')
 
-    const heldBackWrite = { n: 7 }
     const subscriptionsBeforeWrite = addListener.mock.calls.length
 
     act(() => {
-      setterBeforeTransition(heldBackWrite)
+      setterBeforeTransition({ n: 7 })
     })
 
-    // Reading the key again in place of the write shows the same number, but as a value decoded from
-    // storage instead of the caller's own object, after a read a plain write does not make while
-    // rendering, with a setter of a new identity, and with the subscription renewed for a key that
-    // never changed.
+    // Reading the key again in place of the write shows the same number, but after a read a plain write does not
+    // make while rendering, with a setter of a new identity, and with the subscription renewed for a key that never
+    // changed.
     expect(screen.getByTestId('value').textContent).toBe('7')
-    expect(shownValue).toBe(heldBackWrite)
     expect(alphaRenderReads).toBe(0)
     expect(committedSetter).toBe(setterBeforeTransition)
     expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
@@ -197,7 +187,7 @@ const UrgentRenderHolder = ({
  * transition update pending is the case that tells a key change committed as an ordinary update apart.
  */
 describe('a key change made while a transition update is still pending', () => {
-  test('keeps the setter, the subscription and the caller value of the new key, and rolls back a failed write', async () => {
+  test('keeps the setter and the subscription of the new key, and rolls back a failed write', async () => {
     const { fakeStorage, set, definition } = setupSync({ a: { n: 1 }, b: { n: 3 } })
     const addListener = vi.spyOn(fakeStorage.onChanged, 'addListener')
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
@@ -246,11 +236,12 @@ describe('a key change made while a transition update is still pending', () => {
     })
 
     // Replayed on a state that still holds `a`, a write for `b` is dropped and `b` is read again: the
-    // number matches, but as a decoded copy, with a new setter and a renewed subscription.
-    expect(shownValue).toBe(written)
+    // number matches, but with a new setter and a renewed subscription.
+    expect(shownValue).toEqual(written)
     expect(setValue).toBe(setterForB)
     expect(addListener.mock.calls.length).toBe(subscriptionsBeforeWrite)
 
+    const heldBeforeFailedWrite = shownValue
     const thrownWrite = { n: 5 }
 
     set.mockImplementationOnce(() => {
@@ -261,8 +252,8 @@ describe('a key change made while a transition update is still pending', () => {
       expect(() => setterForB(thrownWrite)).toThrow('quota exceeded')
     })
 
-    // A rollback puts back the object the hook held, which is `written`, not a decoded copy.
-    expect(shownValue).toBe(written)
+    // A rollback puts back the object the hook held: the copy of `written` that the definition delivered.
+    expect(shownValue).toBe(heldBeforeFailedWrite)
   })
 
   test('keeps a value a held-back transition set for the new key out of an urgent render', async () => {
