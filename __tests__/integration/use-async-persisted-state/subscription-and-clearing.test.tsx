@@ -1,10 +1,18 @@
-import { clearPersistedState, useAsyncPersistedState } from '../../../src'
+import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../../../src'
+import { local as chromeLocal } from '../../../src/storages/chrome-storage'
 import React from 'react'
 import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
 import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
-import { setupAsync, visit } from './fixtures'
+import { createFakeAsyncStorage, setupAsync, visit } from './fixtures'
+
+// The adapter registers its one extension listener when it is imported. `clearMocks` erases the record of that call
+// before each case, so the listener is read here, before the first case.
+const fireExtensionChange = vi.mocked(chrome.storage.onChanged.addListener).mock.calls.at(-1)?.[0] as (
+  changes: { [key: string]: { newValue?: unknown } },
+  areaName: string,
+) => void
 
 describe('clearing', () => {
   test('is not undone by a write already on its way to storage', async () => {
@@ -178,41 +186,6 @@ describe('a write or removal through the definition, on an adapter that does not
     expect(readEntry()).toEqual({ a: 1 })
   })
 
-  test("skips a rollback whose read a sibling's later write overtook", async () => {
-    const failure = new Error('set failed')
-    const { entryKey, stored, rejectNextSet, releaseReads, readEntry, definition } = setupAsync(
-      { a: 5 },
-      { ownChanges: 'unreported' },
-    )
-    const a = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-    const b = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-    // Another writer stores 6 without a report. Hook `a`'s set fails, and the read that rolls it back reads 6 and is
-    // held.
-    stored[entryKey] = JSON.stringify({ a: 6 })
-    rejectNextSet(failure, 'hold')
-
-    const failedWrite = startWrite(() => a.result.current[1](7))
-
-    await flushPendingWork()
-    await act(async () => {
-      await b.result.current[1](20)
-    })
-    await act(async () => {
-      releaseReads()
-      await expect(failedWrite).rejects.toBe(failure)
-    })
-
-    expect(a.result.current[0]).toBe(20)
-
-    await act(async () => {
-      await a.result.current[1](previous => previous + 1)
-    })
-
-    expect(readEntry()).toEqual({ a: 21 })
-  })
-
   test('makes a clear reject with what a hook throws while resetting, after the removal', async () => {
     const resetError = new Error('reset failed')
     let shouldThrow = false
@@ -271,7 +244,8 @@ describe('an outside report of the entry an own write leaves, while that write i
   })
 })
 
-// The hook reads the entry once to check each change it receives, so its reads count the deliveries.
+// A hook reads the entry to check a change only when another definition or writer made it. Its definition's own writes
+// and removals reach it without a check, so the reads below are the write's and the clear's own.
 describe('a write or removal through the definition, on an adapter that reports its own writes', () => {
   test('reaches the hook once when the adapter reports it inside the call', async () => {
     const { get, definition } = setupAsync({ a: 5 })
@@ -286,17 +260,37 @@ describe('a write or removal through the definition, on an adapter that reports 
     })
     await flushPendingWork()
 
-    // The write reads the entry once, and the hook reads it once to check the delivered write.
-    expect(get.mock.calls.length - readsBefore).toBe(2)
+    // The write reads the entry once. The backend reports it before the write lands, and the feed passes that report
+    // on as the definition's own write, which the hook takes without a check.
+    expect(get.mock.calls.length - readsBefore).toBe(1)
+    expect(result.current[0]).toBe(6)
 
     await act(async () => {
       await clearPersistedState(definition)
     })
     await flushPendingWork()
 
-    // A clear reads the entry before it removes it, and the hook checks the removal once.
-    expect(get.mock.calls.length - readsBefore).toBe(4)
+    // A clear reads the entry before it removes it, and the hook takes the removal without a check.
+    expect(get.mock.calls.length - readsBefore).toBe(2)
     expect(result.current[0]).toBe(0)
+  })
+
+  test('never runs an updater on its own result when the adapter reports the write before it lands', async () => {
+    const { readEntry, definition } = setupAsync({ a: 10 })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const increment = vi.fn((previous: number) => previous + 1)
+
+    await flushPendingWork()
+
+    await act(async () => {
+      await result.current[1](increment)
+    })
+    await flushPendingWork()
+
+    // The report confirms 11 while the set is still pending, so a replay of the updater would compute 12.
+    expect(increment).not.toHaveBeenCalledWith(11)
+    expect(readEntry()).toEqual({ a: 11 })
+    expect(result.current[0]).toBe(11)
   })
 
   test('leaves the hook alone when a clear finds the entry holding nothing', async () => {
@@ -318,47 +312,6 @@ describe('a write or removal through the definition, on an adapter that reports 
     expect(result.current[0]).toBe(shownBefore)
   })
 
-  test("lets the adapter's later report through to a hook whose check of the delivered write failed", async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-
-    const { get, deliverChanges, definition } = setupAsync({ a: 1 }, { ownChanges: 'queued' })
-    const writer = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-    const sibling = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-
-    expect(sibling.result.current[0]).toBe(1)
-
-    // From here, the first read is the write's own, and it passes. The next two are the checks of the delivered write,
-    // and they fail.
-    const read = get.getMockImplementation()
-    let readCount = 0
-
-    get.mockImplementation(async keys => {
-      readCount += 1
-
-      if (readCount === 2 || readCount === 3) throw new Error('read failed')
-      if (!read) throw new Error('no get implementation')
-
-      return read(keys)
-    })
-
-    await act(async () => {
-      await writer.result.current[1](2)
-    })
-    await flushPendingWork()
-
-    expect(consoleError).toHaveBeenCalledTimes(2)
-    expect(sibling.result.current[0]).toBe(1)
-
-    await act(async () => {
-      deliverChanges()
-    })
-    await flushPendingWork()
-
-    expect(sibling.result.current[0]).toBe(2)
-  })
-
   test('reaches the hook once when the adapter reports it after the call settles', async () => {
     const { get, deliverChanges, definition } = setupAsync({ a: 5 }, { ownChanges: 'queued' })
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
@@ -375,8 +328,10 @@ describe('a write or removal through the definition, on an adapter that reports 
     })
     await flushPendingWork()
 
-    // The write reads the entry once, and the hook reads it once to check the delivered write.
-    expect(get.mock.calls.length - readsBefore).toBe(2)
+    // The write reads the entry once. The hook confirmed its own write when it landed, so it checks neither the delivered
+    // write nor the backend's report of it.
+    expect(get.mock.calls.length - readsBefore).toBe(1)
+    expect(result.current[0]).toBe(6)
 
     await act(async () => {
       await clearPersistedState(definition)
@@ -384,8 +339,9 @@ describe('a write or removal through the definition, on an adapter that reports 
     })
     await flushPendingWork()
 
-    // A clear reads the entry before it removes it, and the hook checks the removal once.
-    expect(get.mock.calls.length - readsBefore).toBe(4)
+    // A clear reads the entry before it removes it. The hook takes its definition's removal without a check, and skips
+    // the backend's later report of it.
+    expect(get.mock.calls.length - readsBefore).toBe(2)
     expect(result.current[0]).toBe(0)
   })
 })
@@ -571,5 +527,92 @@ describe('a removal another writer makes', () => {
     await flushPendingWork()
 
     expect(result.current[0]).toBe('second')
+  })
+})
+
+describe('an updater called from a storage listener when the entry changes', () => {
+  const entryKey = 'persisted_state_hook:count'
+  const countOf = (entry: string | undefined): unknown => (entry === undefined ? undefined : JSON.parse(entry).count)
+
+  /** Calls `setCount(c => c + 1)` the first time it sees the stored count at 5. */
+  function incrementOnFive(getSetter: () => ((update: (previous: number) => number) => Promise<void>) | undefined) {
+    let hasUpdated = false
+
+    return (changes: { [key: string]: { newValue?: unknown } }): void => {
+      const entry = changes[entryKey]?.newValue
+
+      if (hasUpdated || typeof entry !== 'string' || countOf(entry) !== 5) return
+
+      hasUpdated = true
+      void getSetter()?.(previous => previous + 1)
+    }
+  }
+
+  test('starts from the reported value when the listener runs after the hook', async () => {
+    const fake = createFakeAsyncStorage({ entries: { [entryKey]: JSON.stringify({ count: 1 }) }, timing: 'microtask' })
+    const definition = definePersistedState('count', fake.asyncStorage)
+    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
+    const { result } = renderHook(() => {
+      const hook = useAsyncPersistedState<number>(definition, 'count', 0)
+
+      setCount = hook[1]
+
+      return hook
+    })
+
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(1)
+
+    // Subscribed after the hook, so the hook's own listener has started checking the report when this one runs.
+    fake.asyncStorage.onChanged.addListener(incrementOnFive(() => setCount))
+
+    await act(async () => {
+      fake.writeExternally({ [entryKey]: JSON.stringify({ count: 5 }) })
+    })
+    await flushPendingWork()
+
+    expect(countOf(fake.stored[entryKey])).toBe(6)
+    expect(result.current[0]).toBe(6)
+  })
+
+  test('starts from the reported value on the bundled extension adapter, whatever the listener order', async () => {
+    await chrome.storage.local.set({ [entryKey]: JSON.stringify({ count: 1 }) })
+
+    const definition = definePersistedState('count', chromeLocal)
+    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
+    const listener = incrementOnFive(() => setCount)
+
+    // Subscribed before the hook. The adapter hands a change to hook listeners before other listeners.
+    chromeLocal.onChanged.addListener(listener)
+
+    try {
+      const { result } = renderHook(() => {
+        const hook = useAsyncPersistedState<number>(definition, 'count', 0)
+
+        setCount = hook[1]
+
+        return hook
+      })
+
+      await flushPendingWork()
+
+      expect(result.current[0]).toBe(1)
+
+      await act(async () => {
+        const newValue = JSON.stringify({ count: 5 })
+
+        await chrome.storage.local.set({ [entryKey]: newValue })
+        fireExtensionChange({ [entryKey]: { newValue } }, 'local')
+      })
+      await flushPendingWork()
+
+      const stored = (await chrome.storage.local.get(entryKey))[entryKey] as string
+
+      expect(countOf(stored)).toBe(6)
+      expect(result.current[0]).toBe(6)
+    } finally {
+      chromeLocal.onChanged.removeListener(listener)
+    }
   })
 })

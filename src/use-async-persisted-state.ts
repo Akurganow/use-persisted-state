@@ -4,9 +4,9 @@ import { useCallback, useEffect } from 'react'
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@types/hook'
 
 import { requireAsyncDefinition } from './utils/definition'
-import type { SkipCounts, VisitRun } from './utils/async-definition'
+import { type AsyncKeyRecord, confirmValue, type SkipCounts, type VisitRun } from './utils/async-definition'
 import useStorageHandler, { type SkipReason } from './utils/use-storage-handler'
-import useKeyRecordState, { holdsValueTakenSince, markOf } from './utils/use-key-record-state'
+import useKeyRecordState from './utils/use-key-record-state'
 import type { ParseEntry } from './utils/parse-persisted-entry'
 import {
   isSameStoredSource,
@@ -69,7 +69,7 @@ export default function useAsyncPersistedState<T>(
 ): UseAsyncPersistedState<T> {
   const { entryKey, storage, visitScope, createKeyRecord, persistence } = requireAsyncDefinition(definition)
 
-  const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
+  const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState<AsyncKeyRecord<T>>(
     key,
     visitScope,
     () => createKeyRecord<T>(initialValue),
@@ -86,29 +86,33 @@ export default function useAsyncPersistedState<T>(
 
   // A report can arrive after newer writes have landed, so it applies only while storage still holds it.
   // shortcut: report checks assume the backend answers reads in call order; number the checks if one does not.
-  // A set with a value drops a report under check. If its write fails, the rollback read shows what storage holds.
-  // If that read fails too, the hook shows the value it held before the set.
+  // A report that passes becomes the confirmed value, and the sets still pending replay on it. A write of the
+  // definition needs no check: the feed delivers it in the write's queue turn, before any newer write can land.
   const applyReportedValue = useCallback(
-    (reportedValue: T, source: ValueSource): void => {
-      const { run, writeCount } = visitRecord
+    (reportedValue: T, source: ValueSource, isOwnWrite?: boolean): void => {
+      if (isOwnWrite) {
+        applyVisitValue(confirmValue(visitRecord, reportedValue), source)
+
+        return
+      }
+
+      const { run, landedCount } = visitRecord
       const skipsBefore = { ...visitRecord.skippedReportCounts }
 
-      visitRecord.readEntry().then(
+      visitRecord.readEntryInTurn().then(
         entry => {
-          if (!run?.isActive || visitRecord.writeCount !== writeCount) return
+          if (!run?.isActive || visitRecord.landedCount !== landedCount) return
           if (isOvertakenBySkip(skipsBefore, visitRecord.skippedReportCounts, source)) return
           // Storage has moved on, and the change that moved it brings its own report.
           if (!holdsReportedState(visitRecord.key, entry, source, visitRecord.parseEntry)) return
           // The handler's skip saw the source at arrival; another check may have applied the item since.
           if (isSameStoredSource(visitRecord.valueSource.current, source)) return
 
-          applyVisitValue(reportedValue, source)
+          applyVisitValue(confirmValue(visitRecord, reportedValue), source)
         },
         (err: unknown) => {
           // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
           console.error("use-persisted-state: Can't read value from storage", err)
-          // So the backend's later report of a delivered write can reach this hook again, as `forgetEcho` explains.
-          visitRecord.feed.forgetEcho()
         },
       )
     },
@@ -137,20 +141,21 @@ export default function useAsyncPersistedState<T>(
       parseEntry: visitRecord.parseEntry,
       onSkippedReport: countSkippedReport,
       changes: visitRecord.feed.changes,
+      isOwnWrite: visitRecord.feed.isOwnWrite,
     },
   )
 
   useEffect(() => {
     const run: VisitRun = { isActive: true }
-    const mark = markOf(visitRecord)
+    const confirmedAtStart = visitRecord.confirmedCount
 
     visitRecord.run = run
 
     const loadPersistedValue = async (): Promise<void> => {
       try {
-        // A value taken after the load began is newer than what it read. One whose write failed and was undone
-        // is not: it left no value, so the load still applies.
-        const isStale = (): boolean => !run.isActive || holdsValueTakenSince(visitRecord, mark)
+        // A value confirmed after the load began, by a landed write or a checked report, is newer than what it read. A
+        // set still pending replays on what the load read.
+        const isStale = (): boolean => !run.isActive || visitRecord.confirmedCount !== confirmedAtStart
         let persisted: PersistedValue<T>
         let skipsBefore: SkipCounts
 
@@ -173,7 +178,7 @@ export default function useAsyncPersistedState<T>(
           )
         } while (isOvertakenBySkip(skipsBefore, visitRecord.skippedReportCounts, persisted.source))
 
-        applyVisitValue(persisted.value, persisted.source)
+        applyVisitValue(confirmValue(visitRecord, persisted.value), persisted.source)
       } catch (err) {
         // Nothing awaits this load, so an unclaimed rejection would surface as an uncaught error.
         console.error("use-persisted-state: Can't read value from storage", err)

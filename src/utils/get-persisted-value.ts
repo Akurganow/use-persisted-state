@@ -52,34 +52,10 @@ export interface PersistedValue<T> {
   source: ValueSource
 }
 
-// Resolves `initialValue` even when the entry holds the key: the README says the hook calls an `initialValue`
-// function whenever it starts on a key.
-function pickPersistedValue<T>(key: string, initialValue: T | (() => T), persisted: PersistedEntry): PersistedValue<T> {
-  const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
-
-  const stored = readStoredItem(persisted, key)
-
-  if (stored !== undefined) return stored as PersistedValue<T>
-
-  return { value: resolvedInitialValue, source: INITIAL_SOURCE }
-}
-
 /**
- * Decodes a hook's value by key presence, so a persisted `null` is not mistaken for an absence.
- * An entry that does not parse, or parses to something other than an object, throws.
- */
-export function decodePersistedValue<T>(
-  key: string,
-  initialValue: T | (() => T),
-  persist: string | undefined,
-  parseEntry: ParseEntry,
-): PersistedValue<T> {
-  return pickPersistedValue<T>(key, initialValue, parseEntry(persist))
-}
-
-/**
- * Resolves a hook's starting value as `decodePersistedValue` does. A broken entry gives `initialValue`, and
- * the entry is logged on `console.error`. The default parser serves callers of the `lib/utils` path.
+ * Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. A broken
+ * entry gives `initialValue`, and the entry is logged on `console.error`. The default parser serves callers of the
+ * `lib/utils` path.
  */
 export function readPersistedValue<T>(
   key: string,
@@ -99,7 +75,14 @@ export function readPersistedValue<T>(
     persisted = {}
   }
 
-  return pickPersistedValue<T>(key, initialValue, persisted)
+  // Resolved even when the entry holds the key: the README says the hook calls an `initialValue` function whenever it
+  // starts on a key.
+  const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
+  const stored = readStoredItem(persisted, key)
+
+  if (stored !== undefined) return stored as PersistedValue<T>
+
+  return { value: resolvedInitialValue, source: INITIAL_SOURCE }
 }
 
 /** The value alone, for callers of the `lib/utils/get-persisted-value` path, which stays resolvable. */

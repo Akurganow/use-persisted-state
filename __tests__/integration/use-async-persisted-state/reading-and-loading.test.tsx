@@ -140,10 +140,10 @@ const MountSetterParent = ({ definition }: { definition: AsyncPersistedStateDefi
 
 describe('a value set in the commit that starts the load', () => {
   test.each([
-    ['an adapter that reports its own writes', 'immediate', false, 3],
-    ['an adapter that reports its own writes, under StrictMode', 'immediate', true, 6],
-    ['an adapter that does not report its own writes', 'unreported', false, 3],
-    ['an adapter that does not report its own writes, under StrictMode', 'unreported', true, 6],
+    ['an adapter that reports its own writes', 'immediate', false, 2],
+    ['an adapter that reports its own writes, under StrictMode', 'immediate', true, 4],
+    ['an adapter that does not report its own writes', 'unreported', false, 2],
+    ['an adapter that does not report its own writes, under StrictMode', 'unreported', true, 4],
   ] as const)('survives the load (%s)', async (_, ownChanges, reactStrictMode, readsInAll) => {
     const { get, readEntry, holdReads, heldReadCount, releaseAndSettle, definition } = setupAsync(undefined, {
       ownChanges,
@@ -157,9 +157,9 @@ describe('a value set in the commit that starts the load', () => {
     // be held too, so the count would be 2.
     expect(heldReadCount()).toBe(1)
 
-    // Each load reads only after the write ahead of it lands, and the write's delivery and StrictMode add reads. The
-    // definition delivers its own write when the adapter does not, so both adapters read as often. Wait for the exact
-    // total, then settle the last one.
+    // Each load reads only after the write ahead of it lands, and StrictMode adds reads. The hook takes its definition's
+    // own write without a check, whether the definition delivers it or the adapter reports it, so both adapters read as
+    // often. Wait for the exact total, then settle the last one.
     await releaseAndSettle()
     await waitFor(() => expect(get).toHaveBeenCalledTimes(readsInAll), { interval: 1 })
     await flushPendingWork()

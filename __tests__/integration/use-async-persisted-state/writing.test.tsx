@@ -244,4 +244,28 @@ describe('hooks that share one entry', () => {
 
     expect(readEntry()).toEqual({ a: { n: 1 }, b: 2 })
   })
+
+  test.each([
+    ['an adapter that reports its own writes', 'immediate'],
+    ['an adapter that does not report its own writes', 'unreported'],
+  ] as const)("start an updater from a sibling's write that the caller awaited (%s)", async (_name, ownChanges) => {
+    const { readEntry, definition } = setupAsync({ a: 5 }, { ownChanges, timing: 'microtask' })
+    const { result } = renderHook(() => ({
+      first: useAsyncPersistedState<number>(definition, 'a', 0),
+      second: useAsyncPersistedState<number>(definition, 'a', 0),
+    }))
+
+    await flushPendingWork()
+
+    // The second hook checks the delivered 20 when this updater is called, and the updater's write waits for that check.
+    await act(async () => {
+      await result.current.first[1](20)
+      await result.current.second[1](previous => previous + 1)
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: 21 })
+    expect(result.current.first[0]).toBe(21)
+    expect(result.current.second[0]).toBe(21)
+  })
 })

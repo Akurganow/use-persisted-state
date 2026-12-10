@@ -199,15 +199,14 @@ describe('write failures', () => {
     expect(stored[entryKey]).toBe('{"gamma":"accepted"}')
   })
 
-  test('shows what storage holds once a write fails, with no report to bring it', async () => {
+  test('shows its confirmed value once a write fails, not a change nobody reported', async () => {
     const failure = new Error('set failed')
-    const { entryKey, set, stored, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
+    const { entryKey, set, stored, readEntry, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
     await flushPendingWork()
 
-    // Another writer changes the entry without a report.
-    // The hook still shows 5, and only a read can tell it 6.
+    // Another writer changes the entry without a report. Only a read could tell the hook 6.
     stored[entryKey] = JSON.stringify({ a: 6 })
     set.mockRejectedValueOnce(failure)
 
@@ -215,7 +214,8 @@ describe('write failures', () => {
       await expect(result.current[1](7)).rejects.toBe(failure)
     })
 
-    expect(result.current[0]).toBe(6)
+    expect(result.current[0]).toBe(5)
+    expect(readEntry()).toEqual({ a: 6 })
   })
 
   test('shows the object it decoded when a failed write left the stored item as it was', async () => {
@@ -229,7 +229,7 @@ describe('write failures', () => {
 
     expect(decoded).toEqual({ n: 5 })
 
-    // Another key changes without a report, so the rollback read parses the entry again and decodes a new object.
+    // Another key changes without a report, so a read of the entry would decode a new object.
     stored[entryKey] = JSON.stringify({ a: { n: 5 }, b: 1 })
     set.mockRejectedValueOnce(failure)
 
@@ -264,163 +264,62 @@ describe('write failures', () => {
     expect(readEntry()).toEqual({ a: 11 })
   })
 
-  test('keeps a value set while the read behind the failed write also fails', async () => {
-    const writeFailure = new Error('set failed')
-    const readFailure = new Error('read failed')
-    const { entryKey, get, set, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-
-    // The first two reads are one per write. The rollback read behind both is the third, and it fails.
-    // `rejectNextSet` would fail the second write's own read instead, because it arms the next read of any kind.
-    get
-      .mockResolvedValueOnce({ [entryKey]: '{"a":5}' })
-      .mockResolvedValueOnce({ [entryKey]: '{"a":5}' })
-      .mockRejectedValueOnce(readFailure)
-    set.mockRejectedValueOnce(writeFailure)
-
-    await act(async () => {
-      const failedWrite = result.current[1](7)
-      const laterWrite = result.current[1](8)
-
-      await expect(failedWrite).rejects.toBeInstanceOf(AggregateError)
-      await laterWrite
-    })
-
-    // Putting back the value held before the failed set would wipe out the later one.
-    expect(result.current[0]).toBe(8)
-  })
-
-  test('reads behind the writes another hook of the definition has queued', async () => {
-    const failure = new Error('set failed')
-    const { set, readEntry, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
-    const first = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-    const second = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-    set.mockRejectedValueOnce(failure)
-
-    // The second hook's write is queued behind the first's, which fails.
-    // Nothing reports it to the first hook.
-    await act(async () => {
-      const failedWrite = first.result.current[1](7)
-      const queuedWrite = second.result.current[1](9)
-
-      await expect(failedWrite).rejects.toBe(failure)
-      await queuedWrite
-    })
-
-    expect(first.result.current[0]).toBe(9)
-    expect(readEntry()).toEqual({ a: 9 })
-  })
-
   test.each([
     ['a value', 7],
     ['an updater, which waits for the load', (previous: number) => previous + 1],
-  ])('shows what storage holds once the write of %s fails while the load is held', async (_name, newState) => {
+  ])(
+    'shows the initial value once the write of %s fails while the load is held, then the load',
+    async (_name, newState) => {
+      const failure = new Error('set failed')
+      const { set, readEntry, releaseAndSettle, definition } = setupAsync(
+        { a: 10 },
+        { deferredReads: 1, ownChanges: 'unreported' },
+      )
+      const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+      await flushPendingWork()
+      set.mockRejectedValueOnce(failure)
+
+      await act(async () => {
+        await expect(result.current[1](newState)).rejects.toBe(failure)
+      })
+
+      // Nothing confirmed a value, so the failed set leaves the hook on its initial value.
+      expect(result.current[0]).toBe(0)
+
+      await releaseAndSettle()
+
+      // A failed write confirms nothing, so the held load still applies.
+      expect(result.current[0]).toBe(10)
+      expect(readEntry()).toEqual({ a: 10 })
+    },
+  )
+
+  test('replays the sets made after a failed write on its confirmed value', async () => {
     const failure = new Error('set failed')
-    const { set, readEntry, releaseAndSettle, definition } = setupAsync(
-      { a: 10 },
-      { deferredReads: 1, ownChanges: 'unreported' },
-    )
+    const { entryKey, stored, set, readEntry, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
     await flushPendingWork()
+
+    // Another writer changes the entry without a report, so a read after the failure would start the updater from 50.
+    stored[entryKey] = JSON.stringify({ a: 50 })
     set.mockRejectedValueOnce(failure)
 
     await act(async () => {
-      await expect(result.current[1](newState)).rejects.toBe(failure)
-    })
+      const failedWrite = result.current[1](7)
+      const laterWrite = result.current[1](previous => previous + 1)
 
-    expect(result.current[0]).toBe(10)
-
-    await releaseAndSettle()
-
-    // The held load lands last. It does not override the rollback, which took a value after the load began.
-    expect(result.current[0]).toBe(10)
-    expect(readEntry()).toEqual({ a: 10 })
-  })
-
-  test('rejects with both errors and shows the value held before the set when the rollback read fails too', async () => {
-    const writeFailure = new Error('set failed')
-    const readFailure = new Error('read failed')
-    const { rejectNextSet, definition } = setupAsync({ a: 5 })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-    rejectNextSet(writeFailure, readFailure)
-
-    let rejection: unknown
-
-    await act(async () => {
-      rejection = await result.current[1](7).catch((error: unknown) => error)
-    })
-
-    expect(rejection).toBeInstanceOf(AggregateError)
-    expect((rejection as AggregateError).errors).toHaveLength(2)
-    expect((rejection as AggregateError).errors[0]).toBe(writeFailure)
-    expect((rejection as AggregateError).errors[1]).toBe(readFailure)
-    expect(result.current[0]).toBe(5)
-  })
-
-  test('lets a load still in flight apply when the write and the rollback read both fail', async () => {
-    const writeFailure = new Error('set failed')
-    const readFailure = new Error('read failed')
-    const { rejectNextSet, releaseAndSettle, definition } = setupAsync(
-      { a: 10 },
-      { deferredReads: 1, ownChanges: 'unreported' },
-    )
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-    rejectNextSet(writeFailure, readFailure)
-
-    await act(async () => {
-      await expect(result.current[1](7)).rejects.toBeInstanceOf(AggregateError)
-    })
-
-    expect(result.current[0]).toBe(0)
-
-    await releaseAndSettle()
-
-    // Putting back the earlier value took no new value, so the load is not overtaken.
-    expect(result.current[0]).toBe(10)
-  })
-
-  test('keeps a value set while the rollback read is held', async () => {
-    const failure = new Error('set failed')
-    const { entryKey, stored, rejectNextSet, heldReadCount, releaseReads, readEntry, definition } = setupAsync(
-      { a: 5 },
-      { ownChanges: 'unreported' },
-    )
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-
-    // Another writer changes the entry without a report. The held read will return 6, not what the later set stores.
-    stored[entryKey] = JSON.stringify({ a: 6 })
-    rejectNextSet(failure, 'hold')
-
-    const failedWrite = startWrite(() => result.current[1](7))
-
-    await flushPendingWork()
-
-    expect(heldReadCount()).toBe(1)
-
-    const laterWrite = startWrite(() => result.current[1](8))
-
-    await act(async () => {
-      releaseReads()
       await expect(failedWrite).rejects.toBe(failure)
       await laterWrite
     })
 
-    expect(result.current[0]).toBe(8)
-    expect(readEntry()).toEqual({ a: 8 })
+    // The updater no longer starts from the failed 7, and the change nobody reported is no base for it.
+    expect(result.current[0]).toBe(6)
+    expect(readEntry()).toEqual({ a: 6 })
   })
 
-  test('rejects with the write error and shows the held value when the rollback read finds a corrupt entry', async () => {
+  test('rejects with the write error and shows its confirmed value when the failed write left a corrupt entry', async () => {
     const failure = new Error('set failed')
     const { entryKey, stored, set, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -428,7 +327,7 @@ describe('write failures', () => {
 
     await flushPendingWork()
 
-    // The write's own read finds a good entry. The write then corrupts it and fails, so the rollback read cannot parse it.
+    // The write's own read finds a good entry. The write then corrupts it and fails, and nothing reads the entry after.
     set.mockImplementationOnce(async () => {
       stored[entryKey] = '{"a":5'
 
@@ -443,25 +342,23 @@ describe('write failures', () => {
     expect(consoleError).not.toHaveBeenCalled()
   })
 
-  test('keeps the object a rollback showed when another hook writes', async () => {
+  test('keeps the object it shows after a failed write when another hook writes', async () => {
     const failure = new Error('set failed')
-    const { entryKey, stored, set, definition } = setupAsync({ a: { n: 5 } })
+    const { set, definition } = setupAsync({ a: { n: 5 } })
     const hookA = renderHook(() => useAsyncPersistedState<{ n: number }>(definition, 'a', { n: 0 }))
     const hookB = renderHook(() => useAsyncPersistedState<number>(definition, 'b', 0))
 
     await flushPendingWork()
 
-    // Another writer changes the entry without a report, so the rollback shows 6.
-    stored[entryKey] = JSON.stringify({ a: { n: 6 } })
+    const loaded = hookA.result.current[0]
+
     set.mockRejectedValueOnce(failure)
 
     await act(async () => {
       await expect(hookA.result.current[1]({ n: 7 })).rejects.toBe(failure)
     })
 
-    const shownByRollback = hookA.result.current[0]
-
-    expect(shownByRollback).toEqual({ n: 6 })
+    expect(hookA.result.current[0]).toBe(loaded)
 
     // This backend reports its own writes, and the report of an unchanged item must not give the hook a new object.
     await act(async () => {
@@ -469,7 +366,7 @@ describe('write failures', () => {
     })
     await flushPendingWork()
 
-    expect(hookA.result.current[0]).toBe(shownByRollback)
+    expect(hookA.result.current[0]).toBe(loaded)
   })
 
   test('shows the initial value the hook now has when a failed write follows a removal', async () => {
@@ -502,61 +399,63 @@ describe('write failures', () => {
     expect(result.current[0]).toBe('y')
   })
 
-  test.each([
-    ['cannot parse the entry', '{"a":5'],
-    ['finds the item held before the set', undefined],
-    ['finds another item', '{"a":9}'],
-  ])(
-    'keeps what a later visit of the key shows when the rollback read of an earlier visit %s',
-    async (_name, entryAtRollbackRead) => {
-      const failure = new Error('set failed')
-      const { entryKey, set, stored, holdReads, heldRead, releaseAllBut, releaseReads, readEntry, definition } =
-        setupAsync({ a: 5 }, { ownChanges: 'unreported' })
-      const hook = renderHook(({ itemKey }) => useAsyncPersistedState<number>(definition, itemKey, 0), {
-        initialProps: { itemKey: 'a' },
+  test('keeps what a later visit of the key shows when a write of an earlier visit fails late', async () => {
+    const failure = new Error('set failed')
+    const { entryKey, set, stored, holdReads, releaseReads, readEntry, definition } = setupAsync(
+      { a: 5 },
+      { ownChanges: 'unreported' },
+    )
+    const hook = renderHook(({ itemKey }) => useAsyncPersistedState<number>(definition, itemKey, 0), {
+      initialProps: { itemKey: 'a' },
+    })
+    let failWrite = (): void => undefined
+
+    await flushPendingWork()
+
+    set.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => {
+        failWrite = resolve
       })
 
-      await flushPendingWork()
+      throw failure
+    })
 
-      // The rollback read takes its snapshot when the set fails, then stays held until the key is visited again.
-      set.mockImplementationOnce(async () => {
-        if (entryAtRollbackRead !== undefined) stored[entryKey] = entryAtRollbackRead
+    const failedWrite = startWrite(() => hook.result.current[1](7)).catch((error: unknown) => error)
 
-        holdReads()
+    await flushPendingWork()
 
-        throw failure
-      })
+    // The loads of the next visits read behind the failing write. They stay held after it, so the screen shows what
+    // the failure leaves on the later visit of `a`.
+    stored[entryKey] = JSON.stringify({ a: 6 })
+    holdReads()
+    await visit(hook, 'b')
+    await visit(hook, 'a')
 
-      const failedWrite = startWrite(() => hook.result.current[1](7)).catch((error: unknown) => error)
+    expect(hook.result.current[0]).toBe(0)
 
-      await flushPendingWork()
+    await act(async () => {
+      failWrite()
+      expect(await failedWrite).toBe(failure)
+    })
 
-      const rollbackRead = heldRead(0)
+    // The earlier visit's confirmed 5 must not reach the later visit, which has the same key.
+    expect(hook.result.current[0]).toBe(0)
 
-      stored[entryKey] = JSON.stringify({ a: 6 })
-      await visit(hook, 'b')
-      await visit(hook, 'a')
-      releaseAllBut(rollbackRead)
-      await flushPendingWork()
+    await act(async () => {
+      releaseReads()
+    })
+    await flushPendingWork()
 
-      expect(hook.result.current[0]).toBe(6)
+    expect(hook.result.current[0]).toBe(6)
 
-      await act(async () => {
-        releaseReads()
-        expect(await failedWrite).toBe(failure)
-      })
+    await act(async () => {
+      await hook.result.current[1](previous => previous + 1)
+    })
 
-      expect(hook.result.current[0]).toBe(6)
+    expect(readEntry()).toEqual({ a: 7 })
+  })
 
-      await act(async () => {
-        await hook.result.current[1](previous => previous + 1)
-      })
-
-      expect(readEntry()).toEqual({ a: 7 })
-    },
-  )
-
-  test('shows what storage holds on reveal, and starts the next updater there, when <Activity> hid the hook during a waiting set', async () => {
+  test('keeps the next updater waiting for a value on reveal when <Activity> hid the hook during a failed waiting set', async () => {
     const failure = new Error('set failed')
     const { set, holdReads, releaseReads, readEntry, definition } = setupAsync(
       { a: 10 },
@@ -564,7 +463,7 @@ describe('write failures', () => {
     )
     const { held, hide, show } = renderInActivity(definition)
 
-    // The load is held, so the hook has taken no value and an updater waits.
+    // The load is held, so the hook has no value and an updater waits for one.
     await flushPendingWork()
     hide()
     set.mockRejectedValueOnce(failure)
@@ -573,16 +472,16 @@ describe('write failures', () => {
       await expect(held.setter(previous => previous + 1)).rejects.toBe(failure)
     })
 
-    // Showing the hook starts a load. That load stays held, so only the rollback makes the next updater start from 10.
+    // Showing the hook starts a load, which stays held. The failed write confirmed nothing, so the hook still has no
+    // value, and the next updater waits as the first one did.
     holdReads()
     show()
 
-    // The rollback reached the hidden hook, so the screen and the next updater's base agree before the load lands.
-    expect(held.shown).toBe(10)
+    expect(held.shown).toBe(0)
 
     const write = startWrite(() => held.setter(previous => previous + 1))
 
-    expect(held.shown).toBe(11)
+    expect(held.shown).toBe(0)
 
     await act(async () => {
       releaseReads()
@@ -593,7 +492,7 @@ describe('write failures', () => {
     expect(readEntry()).toEqual({ a: 11 })
   })
 
-  test('shows the value held before a failed set when <Activity> hid the hook during two waiting sets', async () => {
+  test('shows the landed set when a later one fails, after <Activity> hid the hook during two waiting sets', async () => {
     const { set, rejectNextSet, holdReads, releaseReads, readEntry, definition } = setupAsync(
       { a: 10 },
       { deferredReads: 1, ownChanges: 'unreported' },
@@ -603,21 +502,23 @@ describe('write failures', () => {
 
     if (!writeAsUsual) throw new Error('the fake has no set implementation')
 
-    // The load is held, so both updaters wait. The first write lands 11. The second write fails, and so does its read.
+    // The load is held, so both updaters wait. The first write lands 11, and the second write fails.
     await flushPendingWork()
     hide()
     set.mockImplementationOnce(writeAsUsual)
-    rejectNextSet(new Error('set failed'), new Error('read failed'))
+    const failure = new Error('set failed')
+
+    rejectNextSet(failure)
 
     const first = startWrite(() => held.setter(previous => previous + 1))
     const second = startWrite(() => held.setter(previous => previous + 1))
 
     await act(async () => {
       await first
-      await expect(second).rejects.toBeInstanceOf(AggregateError)
+      await expect(second).rejects.toBe(failure)
     })
 
-    // Showing the hook starts a load. That load stays held, so only the rollback can show the first set's value.
+    // Showing the hook starts a load, which stays held. The landed write confirmed 11 while the hook was hidden.
     holdReads()
     show()
 
@@ -635,7 +536,7 @@ describe('write failures', () => {
     expect(readEntry()).toEqual({ a: 12 })
   })
 
-  test('shows what storage holds when the hook is shown again after <Activity> hid it during a failed set', async () => {
+  test('shows its confirmed value when the hook is shown again after <Activity> hid it during a failed set', async () => {
     const failure = new Error('set failed')
     const { entryKey, set, stored, holdReads, releaseAndSettle, releaseReads, definition } = setupAsync(
       { a: 10 },
@@ -662,11 +563,12 @@ describe('write failures', () => {
       await expect(write).rejects.toBe(failure)
     })
 
-    // Showing the hook starts a load. That load stays held, so only the rollback can correct the failed value.
+    // Showing the hook starts a load, which stays held. The failure reached the hidden hook, so it no longer shows 7, and
+    // the change nobody reported is not confirmed.
     holdReads()
     show()
 
-    expect(held.shown).toBe(6)
+    expect(held.shown).toBe(10)
 
     await releaseAndSettle()
   })

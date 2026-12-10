@@ -4,9 +4,8 @@ import { createChangeNotifier, markHookListener } from './change-notifier'
 /**
  * The changes of one definition's entry, for that definition's hooks. A backend may skip reports of its own writes
  * (`docs/storage-api.md`), so the feed delivers each write and removal the definition makes itself. When the backend
- * reports that write as well, the feed passes the change to the hooks once. Two exceptions: when two own writes land
- * before the backend reports the first, the hooks show the first value again, then the second; and after `forgetEcho`,
- * the backend's report of the last delivered write reaches the hooks a second time, which they skip as unchanged.
+ * reports that write as well, the feed passes the change to the hooks once. The exception: when two own writes land
+ * before the backend reports the first, the hooks show the first value again, then the second.
  */
 export interface EntryFeed {
   /** What the definition's hooks subscribe to. It passes on only the changes of the definition's entry. */
@@ -23,12 +22,11 @@ export interface EntryFeed {
   /** As `writeSync`, for a backend call that settles later: the feed delivers after the call resolves. */
   writeAsync: (written: string | undefined, write: () => Promise<void>) => Promise<void>
   /**
-   * Lets the next report of the entry through, even when it carries the value the feed delivered last. The async hook
-   * calls it whenever a check read fails, so the backend's later report of a delivered write can reach the hook again.
-   * When the failed check was about another change, the report still passes, and the hooks that hold its value skip it
-   * as unchanged. When the feed dropped the report before the read failed, the hook waits for the next change.
+   * Whether `change` is one the feed delivered for a write or removal of its own definition, or the backend's report of
+   * such a write that arrived while the write was under way. Either reaches the hooks during that write's turn in the
+   * definition's queue, so no newer write of the definition has landed yet.
    */
-  forgetEcho: () => void
+  isOwnWrite: (change: StorageChange) => boolean
 }
 
 /** An own write under way. A report of its value that reaches the hooks makes its delivery unnecessary. */
@@ -55,8 +53,8 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   // A notifier keeps write order: a change delivered while another one is being delivered waits for it.
   const hooks = createChangeNotifier()
   const pendingWrites = new Set<PendingWrite>()
-  // The last own write the feed delivered. The next report of the entry, the last hook leaving, `forgetEcho` and the
-  // next delivery each clear or replace it. Boxed, because `undefined` is a removal.
+  // The last own write the feed delivered. The next report of the entry, the last hook leaving and the next delivery
+  // each clear or replace it. Boxed, because `undefined` is a removal.
   // A report of that value is taken for the backend's echo of the write and dropped. Should another writer have stored
   // the same value, dropping the report is harmless: while the slot is set, it holds the value the hooks show.
   // One slot, not a list of every write awaiting its echo. An older entry of a list is not what the hooks show. On a
@@ -64,6 +62,8 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   // would stay stale for good. The cost of one slot: when two own writes land before the first echo, the hooks show the
   // first value again, then the second.
   let awaitingEcho: { readonly written: string | undefined } | undefined
+  // The changes `isOwnWrite` names. Weak, so a delivered change goes once no listener holds it.
+  const ownWrites = new WeakSet<StorageChange>()
 
   const onStorageChanged: StorageChangeListener = changes => {
     if (!Object.hasOwn(changes, entryKey)) return
@@ -77,8 +77,14 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
     if (isEcho) return
 
     // Only a report that reaches the hooks makes a pending write's delivery unnecessary. A dropped one did not deliver
-    // that write's value, even when an earlier own write left the same entry.
-    for (const pending of pendingWrites) if (pending.written === reported) pending.isReported = true
+    // that write's value, even when an earlier own write left the same entry. Such a report stands in for the write's
+    // delivery, so it counts as an own write too: it arrives during the write's turn.
+    for (const pending of pendingWrites) {
+      if (pending.written !== reported) continue
+
+      pending.isReported = true
+      ownWrites.add(change)
+    }
 
     hooks.fire({ [entryKey]: change })
   }
@@ -92,9 +98,13 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
 
     awaitingEcho = { written: pending.written }
 
+    const change = toChange(pending.written)
+
+    ownWrites.add(change)
+
     // A clear passes on what the hooks throw while they reset. A set's delivery never throws, by the invariant at
     // `createStorageHandler`; should it break, the synchronous setter would roll back a write that has landed.
-    hooks.fire({ [entryKey]: toChange(pending.written) })
+    hooks.fire({ [entryKey]: change })
   }
 
   const begin = (written: string | undefined): PendingWrite => {
@@ -147,8 +157,6 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
 
       deliverOwnWrite(pending)
     },
-    forgetEcho() {
-      awaitingEcho = undefined
-    },
+    isOwnWrite: change => ownWrites.has(change),
   }
 }

@@ -322,7 +322,7 @@ describe('changes a backend reports after the write that caused them', () => {
     expect(result.current[0]).toBe(8)
   })
 
-  test('decodes its item once when two reports that leave it unchanged are checked together', async () => {
+  test('decodes its item once when two reports that bring the same item are checked together', async () => {
     const { entryKey, get, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync(undefined, {
       ownChanges: 'unreported',
     })
@@ -339,12 +339,7 @@ describe('changes a backend reports after the write that caused them', () => {
 
     await flushPendingWork()
 
-    // Unreported, so the hook keeps holding the value it set rather than one decoded from storage,
-    // and the listener lets every report through to the check.
-    await act(async () => {
-      await result.current[1]({ n: 1 })
-    })
-
+    // The hook holds its initial value, so the listener lets both reports through to the check.
     const readsBefore = get.mock.calls.length
 
     holdReads()
@@ -393,7 +388,7 @@ describe('changes a backend reports after the write that caused them', () => {
     expect(result.current[0]).toBe(0)
   })
 
-  test('applies the report of its latest write, as the backend stored it', async () => {
+  test('shows its latest write as the backend stored it once the write lands', async () => {
     const { deliverAndSettle, definition } = setupAsync(undefined, { ownChanges: 'queued' })
     const { result } = renderHook(() => useAsyncPersistedState<number | null>(definition, 'c', 0))
 
@@ -404,7 +399,8 @@ describe('changes a backend reports after the write that caused them', () => {
       await result.current[1](Number.NaN)
     })
 
-    expect(result.current[0]).toBeNaN()
+    // JSON stores `NaN` as `null`, and a landed write confirms the stored item.
+    expect(result.current[0]).toBeNull()
 
     await deliverAndSettle()
 

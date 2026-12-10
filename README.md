@@ -108,14 +108,12 @@ Both work like `useState`: they return the current state and a setter that accep
 - Setters update React state optimistically before persistence. A synchronous setter throws and an asynchronous setter rejects if reading, parsing, serializing, or writing the shared entry fails. Parsing and serialization failures leave the stored entry unchanged. With a bundled web storage adapter, a synchronous setter also throws what a change listener throws, after every listener has run. Several listener errors arrive as an `AggregateError`. With such an adapter, a setter called inside a change listener of the same storage throws none of the listener errors. The call that started the delivery throws them, such as the outer setter or another document's `storage` event. The [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md#listener-signature) describes the order in which writes made inside a listener reach listeners, and the limit of 100 on them.
 - A failed write rolls its update back:
   - When a synchronous setter's write fails, the hook shows the value it held before the set, and the setter throws.
-  - When an asynchronous setter's write fails, the hook reads the entry again behind the definition's queued writes and shows what storage holds. Only then does the setter reject, so a failed write costs one read before the rejection.
-  - If that read fails, or finds an entry that does not parse, the hook shows the value it held before the set. A load still in flight then applies. With an earlier set still in flight, that value is the earlier set's value, which storage may never have held. The hook then shows it until the next set, load or storage report.
-  - A failed read makes the setter reject with an `AggregateError` that holds the write error first and the read error second. An entry that does not parse makes the setter reject with the write error alone.
-  - No rollback happens when a newer value has reached the hook since the set. The report of a write that landed before a change listener threw is such a value.
-  - An updater given after a failed set starts from the value the hook then shows. If the asynchronous hook has no value for its key after the rollback, the updater waits for storage.
+  - A synchronous setter does not roll back when a newer value has reached the hook since the set. The report of a write that landed before a change listener threw is such a value.
+  - When an asynchronous setter's write fails, the hook drops that set and shows its confirmed value with its other pending sets replayed on it, as described under [`useAsyncPersistedState` only](#useasyncpersistedstate-only). It reads nothing, and the setter rejects with the write error. A change in storage that no report brought stays unseen until the next load or report. A load still in flight still applies, because a failed write confirms nothing.
+  - An updater given after a failed set starts from the value the hook then shows. If the asynchronous hook still has no value for its key, the updater waits for one.
 - A setter acts for the key it was returned for: it writes that key, and while the hook shows another key, the set does not show its value.
 - A set made during a render React discards, such as one a suspended transition holds back, writes storage but may not show.
-- A setter kept from a render React discarded writes storage. Called before the first microtask after that render, it still acts as during it. A `usePersistedState` updater then starts from that render's read, and after a discarded mount React warns in development that the component has not mounted. An asynchronous updater waits for storage while the hook has no value for its key, so it does not warn.
+- A setter kept from a render React discarded writes storage. Called before the first microtask after that render, it still acts as during it. A `usePersistedState` updater then starts from that render's read, and after a discarded mount React warns in development that the component has not mounted. A `useAsyncPersistedState` updater starts from what storage holds when its write runs, even after that render set a plain value through the setter. It shows nothing, so it does not warn.
 
 #### `usePersistedState` only
 
@@ -133,14 +131,19 @@ Both work like `useState`: they return the current state and a setter that accep
 
 - **Await an asynchronous setter, or give it a `catch`.** It returns a promise, and a rejected one nobody handles ends the process on Node.
 - The hook resolves an `initialValue` function when it starts on a key and when a removal resets the key. Its load and its updaters reuse the value resolved at the start.
-- The hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the definition's pending writes, so a value set before it, even in the same commit, is part of what it reads; a value set while it is in flight wins over it. A value set before the load comes back from it as a copy decoded from storage, not as the object passed to the setter. If that value's write failed, the hook shows what storage holds.
+- The hook renders `initialValue` first and updates once the stored value has loaded. The load reads behind the definition's pending writes, so a value set before it, even in the same commit, is part of what it reads. A set made while it is in flight replays on the loaded value: a plain value wins over it, and an updater starts from it. A set's value comes back as a copy decoded from storage once its write lands, not as the object passed to the setter.
 - When `key` changes, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.
 - A hook given a definition of another storage or another name behaves as on a key change. It shows `initialValue` until the new entry's value has loaded.
 - An updater given to a setter kept for a key the hook does not show waits until the definition's earlier writes have landed. It then starts from what storage holds, or from the `initialValue` given with that key.
-- An updater given before the hook has a value for its key waits for storage. The hook has no value for its key at mount, after a key change, or after it gets a definition of another storage or name. A failed set made before the hook had a value leaves it without one when the rollback puts back the value held before the set. The updater starts from what storage holds, or from `initialValue` when storage holds nothing.
-- A set that waits is the exception to the optimistic update: it is shown when its queued write runs.
+- The hook keeps a confirmed value: the last value it knows storage to hold. The load confirms one, and so do a storage report that passed its check and a write through any hook of the definition that landed. A change in storage that nobody reported is never confirmed.
+- What the hook shows is its confirmed value with the sets still pending replayed on it, in call order. A set is pending from the call until its write lands or fails. When a value is confirmed, the hook replays the pending sets on it, so a set made while a report is checked or the load is in flight applies on top of that value.
+- Once the hook has a value, an updater is shown at once on the value the hook shows. Its write starts from the confirmed value at its turn in the definition's write queue, with the sets made before it through this hook replayed on it. So an updater never starts from a change nobody reported.
+- A write queued after a storage report's check waits until that check has read the entry and applied. An updater passed from a change listener that runs after the hook's own listener therefore starts from the change. A bundled adapter reports a change to its hooks before the listeners you add to it. A listener on a custom adapter can run before the hook receives a change. An updater passed from a listener that runs first starts from the value before that change, so pass the new value itself.
+- **Updaters must be pure**, as React asks of `useState` updaters. The hook can call an updater more than once per set: once to show it, again on each value confirmed while its write is pending, and once when its write runs.
+- An updater given before the hook has a value for its key waits for one, and is not shown until then. The hook has no value for its key at mount, after a key change, or after it gets a definition of another storage or name. A plain value set through the hook gives it one, and so do the load and the landing of a write of this hook. A failed set made before the hook had a value leaves it without one. An updater whose write runs before the hook has a value starts from what storage holds, or from `initialValue` when storage holds nothing.
+- An updater that waits is the exception to the optimistic update: it is shown once the hook has a value.
 - Sets made while such an update waits apply in call order.
-- A set that waits is not shown if reading storage fails, and its promise rejects. One whose queued write runs before the hook's effects have run, or while `<Activity>` hides the hook, resolves but shows only once a later load reads it. A later failed set whose rollback puts that value back shows it too.
+- A write that lands is shown, even before the hook's effects have run and while `<Activity>` hides the hook. An updater that waits is not shown if its write fails, such as when reading storage fails, and its promise rejects.
 
 ### `clearPersistedState(definition)`
 
@@ -247,7 +250,8 @@ function Counter() {
 - `clear()` becomes `clearPersistedState(definition)`.
 - Given an asynchronous storage, the hook of the named `createPersistedState` now throws a `TypeError` at its first read. It used to read the backend as synchronous and lose the entry's other keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)). Use `definePersistedState` and `useAsyncPersistedState` instead.
 - The `local-storage` and `session-storage` adapters are [inert](#storage-adapters) without a `window`, even where the runtime defines `localStorage` or `sessionStorage`, as Node 26 does for `sessionStorage` ([#999](https://github.com/Akurganow/use-persisted-state/issues/999)). Run tests that need them in a DOM environment such as jsdom.
-- A failed write no longer leaves its value on screen. A synchronous hook shows the value it held before the set. An asynchronous hook reads the entry again and shows what storage holds before its setter rejects. When that read fails too, the setter rejects with an `AggregateError`. In that case, with an earlier set still in flight, the hook shows that earlier set's value, which storage may never have held ([#1011](https://github.com/Akurganow/use-persisted-state/issues/1011), [#1014](https://github.com/Akurganow/use-persisted-state/issues/1014)). To keep the user's input after a failed write, catch the setter's error and keep that input in your own state.
+- A failed write no longer leaves its value on screen. A synchronous hook shows the value it held before the set. An asynchronous hook drops the set and shows its confirmed value with its other pending sets replayed on it, and its setter rejects with the write error ([#1011](https://github.com/Akurganow/use-persisted-state/issues/1011), [#1014](https://github.com/Akurganow/use-persisted-state/issues/1014), [#1071](https://github.com/Akurganow/use-persisted-state/issues/1071)). To keep the user's input after a failed write, catch the setter's error and keep that input in your own state.
+- An asynchronous updater can run more than once per set, so it must be pure. Once the hook has a value, it starts from the hook's confirmed value at its turn in the write queue, and a write queued after a storage report's check waits for that check ([#1071](https://github.com/Akurganow/use-persisted-state/issues/1071), [#1068](https://github.com/Akurganow/use-persisted-state/issues/1068)).
 - The setter of `UsePersistedState` returns `void`. Code that awaits a setter types its hook with `UseAsyncPersistedState`, whose setter returns `Promise<void>`. `initialValue` is typed as a value or a function that returns it.
 
 ## Clear storage
@@ -420,9 +424,9 @@ the ones queued behind it. Separate definitions and writers outside the library 
 
 An asynchronous backend can report a change after newer writes have already landed — extension
 storage reports each write on its own schedule, possibly after the write's promise has settled. So
-before an asynchronous hook applies a reported change to its key, it reads the entry again behind the
-definition's pending writes and applies the change only if storage still holds it and the hook has not
-set a newer value since. A report that storage has moved past is dropped; the change that moved it is
+before an asynchronous hook applies a change to its key that another definition or writer made, it reads the entry again behind the
+definition's pending writes and applies the change only if storage still holds it and no write of the
+hook has landed since. Sets the hook made meanwhile replay on the change. A report that storage has moved past is dropped; the change that moved it is
 reported in turn. A hook therefore never steps back to a value its own newer write or anyone else's
 has replaced, and a removal, too, resets a hook only while its key is still absent.
 
@@ -431,7 +435,7 @@ stored item a change leaves as it was, keeps the value it holds, with the same i
 or memo keyed on it does not run again. A hook whose own key changed, including through its own
 write, takes the stored value, decoded from storage. The definition delivers each of its writes to its
 hooks, whether or not the backend reports it. So a hook that sets a value shows the object passed to
-the setter only until that delivery, and then a copy decoded from storage.
+the setter only until the write lands, and then a copy decoded from storage.
 
 Hooks of one definition share the objects they read from storage until the entry changes. A sibling
 hook on the same key, and a hook mounted later, receive the same object. Never mutate a value a hook
@@ -454,8 +458,8 @@ never rebuilt, and every other hook's key stays exactly where it is:
 - an initial read reports the entry on `console.error` and the hook mounts on its initial value;
 - a storage change carrying such an entry is reported and ignored, leaving the hook where it is. The exception is a
   change that arrives while an asynchronous hook's load is in flight. The load then reads the entry again, and the
-  hook takes its initial value unless a set gave it a newer one. Showing a hook again in `<Activity>` starts a load;
-- a setter writes nothing and rolls back to the value the hook held before the set. It then throws on
+  hook takes its initial value unless a newer value was confirmed meanwhile. Sets still pending replay on it. Showing a hook again in `<Activity>` starts a load;
+- a setter writes nothing and rolls back, as after any failed write. It then throws on
   a synchronous backend or rejects on an asynchronous one, so the failure is yours to handle.
   Nothing is logged for a failed write.
 

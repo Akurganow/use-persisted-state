@@ -15,7 +15,11 @@ export type SkipReason = 'unchanged' | 'absent' | 'unparseable'
 // A stored `null` is a value, so absence needs a status of its own rather than a `null` value.
 type StoredValue<T> = { status: 'stored'; value: T; source: ValueSource } | { status: Exclude<SkipReason, 'unchanged'> }
 
-type ApplyValue<T> = (value: T, source: ValueSource) => void
+/**
+ * `isOwnWrite` tells a change the definition delivered for its own write from a report, as `EntryFeed` explains. It is
+ * given only to a hook that passes `options.isOwnWrite`, so `lib/utils` callers keep their two arguments.
+ */
+type ApplyValue<T> = (value: T, source: ValueSource, isOwnWrite?: boolean) => void
 
 function readStoredValue<T>(key: string, entry: string, parseEntry: ParseEntry): StoredValue<T> {
   let parsed: PersistedEntry
@@ -71,6 +75,7 @@ function createStorageHandler<T>(
   valueSource: React.RefObject<ValueSource> | undefined,
   parseEntry: ParseEntry,
   onSkippedReport: ((reason: SkipReason) => void) | undefined,
+  isOwnWrite: ((change: StorageChange) => boolean) | undefined,
 ) {
   // Invariant the entry feed relies on: a change with a `newValue` never throws here. The parse runs inside a catch.
   // The sync hook's `applyValue` only records state. The async hook's starts a read whose rejection it catches, and its
@@ -80,14 +85,18 @@ function createStorageHandler<T>(
     for (const [key, change] of Object.entries(changes)) {
       if (key !== entryKey) continue
 
+      const applyChangeValue: ApplyValue<T> = isOwnWrite
+        ? (value, source) => applyValue(value, source, isOwnWrite(change))
+        : applyValue
+
       if (change.newValue === null || change.newValue === undefined) {
         // Applied every time: the listener cannot prove the current React state
         // already matches, so comparing `oldValue` would skip resets that are needed.
-        applyInitialValue(applyValue, latestInitialValue)
+        applyInitialValue(applyChangeValue, latestInitialValue)
         continue
       }
 
-      const outcome = applyStoredEntry<T>(itemKey, change.newValue, applyValue, valueSource, parseEntry)
+      const outcome = applyStoredEntry<T>(itemKey, change.newValue, applyChangeValue, valueSource, parseEntry)
 
       if (outcome !== 'applied') onSkippedReport?.(outcome)
     }
@@ -130,6 +139,8 @@ interface StorageHandlerOptions {
    * as `lib/utils` callers expect.
    */
   changes?: StorageChangeEvent
+  /** The feed's test for a change it delivered for its own definition's write, passed on to `applyValue`. */
+  isOwnWrite?: (change: StorageChange) => boolean
 }
 
 /**
@@ -153,7 +164,7 @@ export default function useStorageHandler<T>(
   options: StorageHandlerOptions = {},
 ): void {
   // Destructured so the effect depends on the members, not on the object callers pass anew on every render.
-  const { parseEntry = parsePersistedEntry, onSkippedReport, changes = storage.onChanged } = options
+  const { parseEntry = parsePersistedEntry, onSkippedReport, changes = storage.onChanged, isOwnWrite } = options
   const latestInitialValue = useRef(initialValue)
 
   // An abandoned render must not change the fallback observed by the active listener.
@@ -177,6 +188,7 @@ export default function useStorageHandler<T>(
       valueSource,
       parseEntry,
       onSkippedReport,
+      isOwnWrite,
     )
 
     // Without `changes`, a bundled adapter's notifier delivers to a marked listener before its other listeners. A
@@ -185,5 +197,5 @@ export default function useStorageHandler<T>(
     changes.addListener(handleStorage)
 
     return () => changes.removeListener(handleStorage)
-  }, [key, changes, entryKey, applyValue, valueSource, readEntry, parseEntry, onSkippedReport])
+  }, [key, changes, entryKey, applyValue, valueSource, readEntry, parseEntry, onSkippedReport, isOwnWrite])
 }
