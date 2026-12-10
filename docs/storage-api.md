@@ -82,7 +82,8 @@ A listener may throw: a hook's listener throws when its functional initial value
 Call every listener even after one throws, then rethrow, so the other hooks on the entry stay in step. An
 adapter that stops at the first throw leaves the hooks after it showing a value storage no longer holds.
 The bundled adapters rethrow a single error as it is and several as an `AggregateError` in delivery
-order.
+order. The hooks of one definition count as one listener. Several hook errors form one
+`AggregateError`, which sits inside the outer one when other listeners threw too.
 
 Deliver changes to listeners in the order the writes happened. A write that a listener makes reaches the
 other listeners after the change being delivered. An adapter that delivers that write at once makes it
@@ -95,6 +96,13 @@ that started the delivery throws the errors of every change it delivered, in del
 from another document, that call is the browser's `storage` event, so the errors reach the global error
 handler. The write made inside the listener throws none of those listener errors. It still throws an
 error from the write itself, such as a quota error.
+
+A write or clear made through a definition inside such a listener reaches that definition's listening
+hooks at once, because the definition delivers its own writes. The other listeners take it in queue
+order. A clear made that way throws what the definition's hooks threw while they reset, which happens
+when a functional initial value throws. A write does not make them throw, because the library's hook
+listeners never throw on a stored value. The errors of every other listener still go to the call that
+started the delivery.
 
 These adapters report every `set`, even one that leaves the value as it was. Without a limit, a listener
 that writes on every change would never let a delivery end. Once listeners have written more than 100
@@ -114,12 +122,41 @@ On an `AsyncStorage`, a change that would reach a hook is checked before it is a
 `get` for the entry once more, after every write and removal the definition has queued, and applies the
 change only if the entry still holds it — the same item, or for a removal no item for the hook's key —
 and the hook has not set a newer value meanwhile. A report the entry has moved past is dropped. This
-needs no particular order between a write's promise and its report, nor that a backend report its own
-writes at all, but it does rely on every change that remains in storage being reported eventually. A
-`get` that rejects during this check is reported on `console.error`, and the change is not applied: the
-hook keeps its value until a later change is reported, because applying a change it could not check
-might step back past a newer write. An entry that will not parse when read back confirms no change;
-its own report is the one that logs it.
+needs no particular order between a write's promise and its report, but it does rely on every change
+by anyone else that remains in storage being reported eventually. A `get` that rejects during this
+check is reported on `console.error`, and the change is not applied: the hook keeps its value until a
+later change is reported, because applying a change it could not check might step back past a newer
+write. An entry that will not parse when read back confirms no change; its own report is the one that
+logs it.
+
+A backend need not report its own writes, on either kind of storage. Changes from anyone else, another
+definition included, still reach a hook only through a report.
+
+A definition delivers the writes and removals it makes to its own hooks:
+
+- It delivers each one after the backend call returns or resolves.
+- It delivers nothing when the call throws or rejects, when no hook listens, or when a backend report
+  of the same value reached the hooks during the call.
+- It drops the backend's next report of the entry when that report carries the value it delivered. It
+  keeps only the last value it delivered, which is the value the hooks show. After an asynchronous
+  hook's check read fails, it lets the next report through, so the backend's report of a delivered
+  write can still reach that hook. If the report came before the read failed, the hook waits for the
+  next change.
+- A `clearPersistedState` that finds the entry empty delivers no removal, because a backend that reports
+  its own writes reports none. It still issues the removal. On an `AsyncStorage`, another writer can
+  fill the entry between that read and the removal. The removal then deletes that other write, and a
+  backend that does not report its own writes leaves the hooks showing the deleted value.
+- On a storage that keeps nothing, such as an inert bundled web storage adapter, a set still reaches the
+  hooks, but a clear resets none of them, because the storage reads back nothing.
+- A hook's listener that throws while the removal is delivered makes `clearPersistedState` throw, or
+  reject for an asynchronous definition, after the removal has landed. A clear made while the hooks
+  receive a change throws none of their errors: the call that started that delivery throws them.
+
+Two own writes that land before the backend reports the first one make the hooks show the first value
+again, then the second. This happens on a synchronous backend that reports after `set` returns. It also
+happens on the bundled web storage adapters when a listener calls a setter twice during one delivery,
+because those adapters hold back the reports of both writes until the delivery ends. React then renders
+the hooks once, with the second value.
 
 A synchronous `Storage` is read once more as the library subscribes, immediately before
 `addListener`, because the first read happens during render and anything changed before the

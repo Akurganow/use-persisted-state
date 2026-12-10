@@ -107,6 +107,8 @@ export default function useAsyncPersistedState<T>(
         (err: unknown) => {
           // Nothing awaits a report, so an unclaimed rejection would surface as an uncaught error.
           console.error("use-persisted-state: Can't read value from storage", err)
+          // So the backend's later report of a delivered write can reach this hook again, as `forgetEcho` explains.
+          visitRecord.feed.forgetEcho()
         },
       )
     },
@@ -134,6 +136,7 @@ export default function useAsyncPersistedState<T>(
     {
       parseEntry: visitRecord.parseEntry,
       onSkippedReport: countSkippedReport,
+      changes: visitRecord.feed.changes,
     },
   )
 

@@ -5,6 +5,7 @@ import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
 import type { StorageChange } from '../../../src/@types/storage'
 import { catchThrown } from '../../helpers/outcomes'
+import { setupSync } from './fixtures'
 
 const LateReportHolder = ({ definition, itemKey }: { definition: PersistedStateDefinition; itemKey: string }) => {
   const [count] = usePersistedState(definition, itemKey, 0)
@@ -127,9 +128,24 @@ describe('clearing', () => {
     expect(result.current[0]).toBe('second')
   })
 
+  test('leaves the hook alone when the entry holds nothing', () => {
+    const initialValue = vi.fn(() => ({ draft: '' }))
+    const { result } = renderHook(() => usePersistedState(definition, 'draft', initialValue))
+    const shownBefore = result.current[0]
+    const callsBefore = initialValue.mock.calls.length
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
+    expect(initialValue).toHaveBeenCalledTimes(callsBefore)
+    expect(result.current[0]).toBe(shownBefore)
+  })
+
   // Both hooks sit in one component, so React subscribes them in declaration order. The throwing hook must
-  // come first: a loop that stops at the first error skips only the listeners after the one that threw.
-  test('resets a sibling hook when another hook on the entry throws while resetting', () => {
+  // come first: a loop that stops at the first error skips only the listeners after the one that threw. The hooks of
+  // one definition count as one listener, so a single hook error must arrive unwrapped.
+  test('resets a sibling hook when another hook on the entry throws while resetting, and throws that error as it is', () => {
     const resetError = new Error('reset failed')
     let shouldThrow = false
 
@@ -162,6 +178,129 @@ describe('clearing', () => {
 
     expect(thrown).toBe(resetError)
     expect(result.current.second[0]).toBe('sibling')
+  })
+
+  // The hooks of one definition count as one listener, so their errors stay grouped beside another listener's error.
+  test("groups the errors of several resetting hooks into one AggregateError beside another listener's error", () => {
+    const firstError = new Error('first reset failed')
+    const secondError = new Error('second reset failed')
+    const listenerError = new Error('listener failed')
+    let shouldThrow = false
+    const throwingInitialValue = (error: Error) => (): string => {
+      if (shouldThrow) throw error
+
+      return 'initial'
+    }
+    const failingListener = (): void => {
+      if (shouldThrow) throw listenerError
+    }
+
+    storage.onChanged.addListener(failingListener)
+
+    try {
+      const { result } = renderHook(() => ({
+        first: usePersistedState(definition, 'draft', throwingInitialValue(firstError)),
+        second: usePersistedState(definition, 'draft', throwingInitialValue(secondError)),
+      }))
+
+      act(() => {
+        result.current.first[1]('stored')
+      })
+
+      shouldThrow = true
+
+      let thrown: unknown
+
+      act(() => {
+        thrown = catchThrown(() => clearPersistedState(definition))
+      })
+
+      expect(thrown).toBeInstanceOf(AggregateError)
+
+      const [hookErrors, otherError] = (thrown as AggregateError).errors
+
+      expect((thrown as AggregateError).errors).toHaveLength(2)
+      expect(hookErrors).toBeInstanceOf(AggregateError)
+      expect((hookErrors as AggregateError).errors).toEqual([firstError, secondError])
+      expect(otherError).toBe(listenerError)
+    } finally {
+      storage.onChanged.removeListener(failingListener)
+    }
+  })
+})
+
+describe('a write or removal through the definition, on an adapter that does not report its own writes', () => {
+  test("reaches a sibling hook, whose next updater starts from the sibling's write", () => {
+    const { readEntry, definition } = setupSync({ a: 5 })
+    const a = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+    const b = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+
+    act(() => {
+      a.result.current[1](7)
+    })
+    act(() => {
+      b.result.current[1](20)
+    })
+    act(() => {
+      a.result.current[1](previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ a: 21 })
+  })
+
+  test('resets the hook when a clear removes the entry', () => {
+    const { definition } = setupSync({ a: 5 })
+    const { result } = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+
+    act(() => {
+      clearPersistedState(definition)
+    })
+
+    expect(result.current[0]).toBe(0)
+  })
+
+  test('throws what a hook throws while resetting, after the removal, and still resets its sibling', () => {
+    const resetError = new Error('reset failed')
+    let shouldThrow = false
+    const initialValue = (): number => {
+      if (shouldThrow) throw resetError
+
+      return 0
+    }
+    const { entryKey, stored, definition } = setupSync({ a: 5 })
+    const { result } = renderHook(() => ({
+      first: usePersistedState(definition, 'a', initialValue),
+      second: usePersistedState(definition, 'a', -1),
+    }))
+
+    shouldThrow = true
+
+    let thrown: unknown
+
+    act(() => {
+      thrown = catchThrown(() => clearPersistedState(definition))
+    })
+
+    expect(thrown).toBe(resetError)
+    expect(stored[entryKey]).toBeUndefined()
+    expect(result.current.second[0]).toBe(-1)
+  })
+})
+
+// Each definition's feed listens to the whole storage, so it must pass over another entry's change.
+describe('a change to another entry of the same storage', () => {
+  test("leaves the hook alone and does not fail the other definition's write", () => {
+    const first = definePersistedState('feed_first', storage)
+    const second = definePersistedState('feed_second', storage)
+    const firstHook = renderHook(() => usePersistedState(first, 'k', 'initial'))
+    const secondHook = renderHook(() => usePersistedState(second, 'k', 'initial'))
+
+    act(() => {
+      secondHook.result.current[1]('second')
+    })
+
+    expect(firstHook.result.current[0]).toBe('initial')
+    expect(secondHook.result.current[0]).toBe('second')
   })
 })
 
@@ -362,6 +501,46 @@ describe('a listener that writes while a change is delivered', () => {
       expect(result.current[0]).toBe(6)
     } finally {
       storage.onChanged.removeListener(incrementOnFive)
+    }
+  })
+
+  test("makes a clear inside the listener throw what the definition's hooks throw while they reset", () => {
+    const clearEntryKey = 'persisted_state_hook:writerClear'
+    const clearDefinition = definePersistedState('writerClear', storage)
+    const resetError = new Error('reset failed')
+    let shouldThrow = false
+    const initialValue = (): number => {
+      if (shouldThrow) throw resetError
+
+      return 0
+    }
+    let clearError: unknown
+    const clearOnWrite = (changes: { [key: string]: StorageChange }): void => {
+      const isRemoval = changes[clearEntryKey]?.newValue === undefined || changes[clearEntryKey]?.newValue === null
+
+      if (isRemoval) return
+
+      shouldThrow = true
+      clearError = catchThrown(() => clearPersistedState(clearDefinition))
+    }
+
+    storage.onChanged.addListener(clearOnWrite)
+
+    try {
+      const { result } = renderHook(() => usePersistedState(clearDefinition, 'count', initialValue))
+      let setError: unknown
+
+      act(() => {
+        setError = catchThrown(() => result.current[1](1))
+      })
+
+      // The definition hands the removal to its hooks at once, so the clear throws the reset error. The listener
+      // catches it, so the set that started the delivery throws nothing.
+      expect(clearError).toBe(resetError)
+      expect(setError).toBeUndefined()
+      expect(localStorage.getItem(clearEntryKey)).toBeNull()
+    } finally {
+      storage.onChanged.removeListener(clearOnWrite)
     }
   })
 })

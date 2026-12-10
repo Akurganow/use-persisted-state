@@ -2,13 +2,14 @@ import type React from 'react'
 import isFunction from '@plq/is/is-function'
 import isPromise from '@plq/is/is-promise'
 
-import type { Storage } from '../@types/storage'
+import type { Storage, StorageChangeEvent } from '../@types/storage'
 
 import { toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, Rollback, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
+import { createEntryFeed } from './entry-feed'
 
 interface SyncPersistence {
   persist: <T>(target: KeyRecord<T>, value: T) => void
@@ -25,6 +26,8 @@ export interface SyncDefinition {
   readonly visitScope: VisitScope
   readonly readEntry: () => string | undefined
   readonly parseEntry: ParseEntry
+  /** The definition's own writes and removals, and the backend's reports of its entry, for its hooks. */
+  readonly changes: StorageChangeEvent
   readonly createKeyRecord: <T>(key: string, initialValue: T | (() => T)) => UnscopedKeyRecord<KeyRecord<T>>
   readonly persistence: SyncPersistence
   readonly clear: () => void
@@ -46,11 +49,9 @@ function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike
 export function createSyncDefinition(name: string, storage: Storage, scopeOverride?: VisitScope): SyncDefinition {
   const entryKey = toEntryKey(name)
   const visitScope = scopeOverride ?? { visitStorage: storage, visitEntry: entryKey }
-  const clear = (): void => {
-    const removal: unknown = storage.remove(entryKey)
-
-    if (isPromise(removal)) throwAsynchronousStorage('remove', removal)
-  }
+  // Every write goes through this feed. A definition made during render renews the hook's subscription to the feed of
+  // that render's definition, whose persistence the setter then uses too.
+  const feed = createEntryFeed(storage, entryKey)
 
   // One parser per definition, so the hooks that share the entry parse it once. Hooks read it from the definition,
   // beside `readEntry`. When a component makes its definition during render, `readEntry` renews the subscription
@@ -71,6 +72,19 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     return items[entryKey]
   }
 
+  const removeEntry = (): void => {
+    const removal: unknown = storage.remove(entryKey)
+
+    if (isPromise(removal)) throwAsynchronousStorage('remove', removal)
+  }
+
+  const clear = (): void => {
+    // A backend that reports its own writes reports no removal of an absent entry, so the feed delivers none either.
+    // The removal is still issued, as the caller asked.
+    if (readEntry() === undefined) removeEntry()
+    else feed.writeSync(undefined, removeEntry)
+  }
+
   // `initialValue` is kept as given, so a write for an uncommitted key resolves it afresh.
   const createKeyRecord = <T>(key: string, initialValue: T | (() => T)): UnscopedKeyRecord<KeyRecord<T>> => {
     const persisted = readPersistedValue<T>(key, initialValue, readEntry(), parseEntry)
@@ -86,7 +100,9 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
 
   // Read after any updater ran, so a write the updater made to another key survives.
   const persist = <T>(target: KeyRecord<T>, value: T): void => {
-    storage.set({ [entryKey]: getNewItem<T>(target.key, readEntry(), value) })
+    const item = getNewItem<T>(target.key, readEntry(), value)
+
+    feed.writeSync(item, () => storage.set({ [entryKey]: item }))
   }
 
   // Only an updater needs what storage holds.
@@ -111,6 +127,7 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     visitScope,
     readEntry,
     parseEntry,
+    changes: feed.changes,
     createKeyRecord,
     persistence: { persist, persistUncommitted, resolveFromStorage, afterFailedWrite },
     clear,

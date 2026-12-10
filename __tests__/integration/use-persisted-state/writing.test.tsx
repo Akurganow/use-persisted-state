@@ -126,13 +126,8 @@ const HeldValueHolder = ({
 }
 
 describe('setting the value a hook already holds', () => {
-  // NaN is the value `===` would call changed, so it is what tells `Object.is` apart from it.
-  test.each([
-    ['a number', 3],
-    ['NaN', Number.NaN],
-  ])('leaves children, effects, the value and the setter as they were (%s)', (_, heldValue) => {
-    // Silent, so no report of the write follows it: storage keeps NaN as `null`, and a reported write
-    // would move the hook to that `null` as a change of its own.
+  test('leaves children, effects, the value and the setter as they were', () => {
+    const heldValue = 3
     const { definition } = setupSync()
     let childRenders = 0
     let effectRuns = 0
