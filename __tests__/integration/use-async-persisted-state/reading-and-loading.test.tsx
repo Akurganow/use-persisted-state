@@ -372,7 +372,9 @@ describe('a load whose read predates a skipped report', () => {
   })
 
   test('reads as often as skips keep overtaking what it read', async () => {
-    const { entryKey, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({ k: 'before' })
+    const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
+      k: 'before',
+    })
     const { hide, show } = renderInActivity(definition)
 
     await flushPendingWork()
@@ -393,6 +395,11 @@ describe('a load whose read predates a skipped report', () => {
     })
     await flushPendingWork()
     // The return to 'before' is skipped as unchanged, so a third read is needed to find it.
+    await releaseAndSettle(1)
+
+    // The hook already shows 'before', so only the third read tells a retry from a dropped load.
+    expect(heldReadCount()).toBe(1)
+
     await releaseAndSettle()
     await flushPendingWork()
 
