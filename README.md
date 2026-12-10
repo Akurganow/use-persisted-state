@@ -114,7 +114,8 @@ Both work like `useState`: they return the current state and a setter that accep
   - No rollback happens when a newer value has reached the hook since the set. The report of a write that landed before a change listener threw is such a value.
   - An updater given after a failed set starts from the value the hook then shows. If the asynchronous hook has no value for its key after the rollback, the updater waits for storage.
 - A setter acts for the key it was returned for: it writes that key, and while the hook shows another key, the set does not show its value.
-- A set made during a render React discards, such as one a suspended transition holds back, writes storage but may not show ([#992](https://github.com/Akurganow/use-persisted-state/issues/992)).
+- A set made during a render React discards, such as one a suspended transition holds back, writes storage but may not show.
+- A setter kept from a render React discarded writes storage. Called before the first microtask after that render, it still acts as during it. A `usePersistedState` updater then starts from that render's read, and after a discarded mount React warns in development that the component has not mounted. An asynchronous updater waits for storage while the hook has no value for its key, so it does not warn.
 
 #### `usePersistedState` only
 
@@ -124,6 +125,8 @@ Both work like `useState`: they return the current state and a setter that accep
 - A render React discards, such as one a suspended transition holds back, changes nothing that the hook shows. A setter the consumer calls during that render still writes storage at once, and the write stays.
 - An updater for the key the hook shows starts from the last value set through this hook's setters or reported by storage. That value runs ahead of the screen while a transition holds an update back.
 - An updater for a key the hook does not show starts from what storage holds. When storage holds nothing, it starts from the `initialValue` given with that key.
+- A setter for a new key can be called inside a transition that stays held back while the key change is pending. A later urgent render then shows the set value, while `useState` shows the value from before the transition. This happens in the commit that changes the key, and while `<Activity>` hides the hook ([#995](https://github.com/Akurganow/use-persisted-state/issues/995)).
+- A setter called while rendering writes storage at once. The bundled web storage adapters then notify every other hook on the entry before the setter returns. When another mounted component uses the same key, React warns in development that one component updated another while rendering. React's `useSyncExternalStore` warns the same way. In that case, set the value from an effect or an event handler instead ([#997](https://github.com/Akurganow/use-persisted-state/issues/997)).
 
 #### `useAsyncPersistedState` only
 

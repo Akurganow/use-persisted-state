@@ -1,13 +1,16 @@
 import { useAsyncPersistedState } from '../../../src'
 import React, { Suspense, startTransition, useLayoutEffect, useState } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { createRoot } from 'react-dom/client'
 import type { AsyncPersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
 import {
   Suspender,
   type SuspenseGate,
   createSuspenseGate,
   flushPendingWork,
+  notMountedWarnings,
   renderWithHeldBackKeyChange,
+  renderWithHeldBackMount,
 } from '../../helpers/render-harness'
 import { setupAsync } from './fixtures'
 
@@ -322,5 +325,198 @@ describe('a setter called from a layout effect in the commit that changes the ke
 
     // The hook shows `b` from this commit on, so the setter for `a` acts for a key it does not show.
     expect(readEntry()).toEqual({ a: 31, b: 20 })
+  })
+})
+
+let setterFromDiscardedMount: ((value: number) => Promise<void>) | undefined
+
+// React logs the warning once per component name, so this component serves no other test that asserts it.
+const DiscardedMountConsumer = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
+  const [count, setCount] = useAsyncPersistedState<number>(definition, 'beta', 0)
+
+  setterFromDiscardedMount ??= setCount
+
+  return <span data-testid="value">{count}</span>
+}
+
+describe('a setter kept from a mount React discarded', () => {
+  beforeEach(() => {
+    setterFromDiscardedMount = undefined
+  })
+
+  test('writes a plain value without a warning that the component has not mounted', async () => {
+    const consoleError = vi.spyOn(console, 'error')
+    const { readEntry, definition } = setupAsync({ beta: 50 })
+    const { holdBackMount, commitMount } = renderWithHeldBackMount(<DiscardedMountConsumer definition={definition} />)
+
+    await holdBackMount()
+    await commitMount()
+
+    await act(async () => {
+      await setterFromDiscardedMount?.(77)
+    })
+
+    expect(readEntry()).toEqual({ beta: 77 })
+    expect(notMountedWarnings(consoleError)).toEqual([])
+  })
+})
+
+const MountSetter = ({ definition, committed }: { definition: AsyncPersistedStateDefinition; committed: number[] }) => {
+  const [count, setCount] = useAsyncPersistedState<number>(definition, 'beta', 0)
+  const [hasSet, setHasSet] = useState(false)
+
+  if (!hasSet) {
+    setHasSet(true)
+    void setCount(60)
+  }
+
+  useLayoutEffect(() => {
+    committed.push(count)
+  })
+
+  return null
+}
+
+describe('a setter called while rendering the mount', () => {
+  test('commits only the value it sets', async () => {
+    const { readEntry, definition } = setupAsync({ beta: 50 })
+    const committed: number[] = []
+
+    render(<MountSetter definition={definition} committed={committed} />)
+    // The write waits behind the load's read, so the number of round trips before it lands is not fixed.
+    await waitFor(() => expect(readEntry()).toEqual({ beta: 60 }), { interval: 1 })
+    await flushPendingWork()
+
+    expect(committed).toEqual([60])
+  })
+})
+
+/** Keeps the render busy long enough that React yields to other tasks before it renders the next sibling. */
+const SlowSibling = () => {
+  const until = performance.now() + 10
+
+  while (performance.now() < until) {
+    // Busy on purpose: a time-sliced render yields only between components.
+  }
+
+  return null
+}
+
+let hasSetWhileRendering = false
+let setRejection: unknown
+
+/** Sets 3 once per test while rendering, keeps the rejection in `setRejection`, and records commits in `committed`. */
+function useSetWhileRendering(definition: AsyncPersistedStateDefinition, committed?: number[]): number {
+  const [count, setCount] = useAsyncPersistedState<number>(definition, 'beta', 0)
+
+  if (!hasSetWhileRendering) {
+    hasSetWhileRendering = true
+    setCount(3).catch((error: unknown) => {
+      // The test makes this write fail; it asserts the rejection itself.
+      setRejection = error
+    })
+  }
+
+  useLayoutEffect(() => {
+    committed?.push(count)
+  })
+
+  return count
+}
+
+// React logs a warning once per component name, so each test renders its own component.
+const SlicedMountSetter = ({
+  definition,
+  committed,
+}: {
+  definition: AsyncPersistedStateDefinition
+  committed: number[]
+}) => {
+  useSetWhileRendering(definition, committed)
+
+  return null
+}
+
+const DiscardedMountSetter = ({ definition }: { definition: AsyncPersistedStateDefinition }) => (
+  <span data-testid="value">{useSetWhileRendering(definition)}</span>
+)
+
+describe('a failed write made while rendering the mount', () => {
+  beforeEach(() => {
+    hasSetWhileRendering = false
+    setRejection = undefined
+  })
+
+  test('rolls the screen back when React commits the mount in a later time slice', async () => {
+    // Outside `act`, so React slices the transition across tasks as it does in a browser. React yields about every
+    // 5 ms, so each slow sibling ends a slice.
+    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const wasActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
+    // Answered in microtasks, so the write fails and its rollback reads storage between two slices, before the commit.
+    const { set, get, holdReads, definition } = setupAsync(
+      { beta: 9 },
+      { ownChanges: 'unreported', timing: 'microtask' },
+    )
+    const committed: number[] = []
+    const root = createRoot(document.createElement('div'))
+    let hasFailed = false
+    let committedAtRollbackRead: number[] | undefined
+    const read = get.getMockImplementation()
+
+    set.mockImplementationOnce(async () => {
+      hasFailed = true
+
+      throw new Error('quota exceeded')
+    })
+    get.mockImplementation(async keys => {
+      // The read right after the failure is the rollback's, never held, so a commit that came first fails below.
+      if (hasFailed && committedAtRollbackRead === undefined) committedAtRollbackRead = [...committed]
+      // The load reads in a passive effect, after the first commit. Holding it keeps it from correcting the screen.
+      else if (hasFailed && committed.length > 0) holdReads()
+
+      return read?.(keys) ?? {}
+    })
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = false
+
+    try {
+      startTransition(() => {
+        root.render(
+          <>
+            <SlicedMountSetter definition={definition} committed={committed} />
+            <SlowSibling />
+            <SlowSibling />
+            <SlowSibling />
+          </>,
+        )
+      })
+
+      await vi.waitFor(() => expect(committed).toEqual([3, 9]), { timeout: 1000, interval: 5 })
+
+      // The rollback read storage before the mount committed, so no committed record could show its value then.
+      expect(committedAtRollbackRead).toEqual([])
+      expect(setRejection).toEqual(new Error('quota exceeded'))
+    } finally {
+      root.unmount()
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = wasActEnvironment
+    }
+  })
+
+  test('never reaches a mount React discarded', async () => {
+    const consoleError = vi.spyOn(console, 'error')
+    const { rejectNextSet, definition } = setupAsync({ beta: 9 }, { ownChanges: 'unreported', timing: 'microtask' })
+
+    rejectNextSet(new Error('quota exceeded'))
+
+    const { holdBackMount, commitMount } = renderWithHeldBackMount(<DiscardedMountSetter definition={definition} />)
+
+    // The discarded render made the set, and its rollback found no committed record to show it on.
+    await holdBackMount()
+
+    expect(setRejection).toEqual(new Error('quota exceeded'))
+
+    await commitMount()
+    await waitFor(() => expect(screen.getByTestId('value').textContent).toBe('9'), { interval: 1 })
+
+    expect(notMountedWarnings(consoleError)).toEqual([])
   })
 })
