@@ -294,6 +294,7 @@ describe('a plain value set before the load', () => {
 
 describe("an updater called while an earlier updater's write is under way, before the load", () => {
   test('waits for a value, and is not shown on the initial value', async () => {
+    // Fails if the hook counts the first updater's computed value as a value to start from: it shows 1 between the calls.
     const { holdWrites, releaseWrites, releaseAndSettle, readEntry, definition } = setupAsync(
       { a: 5 },
       { deferredReads: 1 },

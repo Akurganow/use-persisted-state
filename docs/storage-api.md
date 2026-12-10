@@ -127,9 +127,10 @@ more, after every write and removal the definition has queued. It applies the ch
 it: the same item, or for a removal no item for the hook's key. It then replays its pending sets on the change. The
 check's `get` takes a turn in the definition's write queue, so a write queued after the check waits until the check
 has applied. A load waits for a check only when a write was queued after that check. A report the entry has moved
-past is dropped. A report of the item the hook already holds changes nothing and starts no check, unless a write or
-removal of the definition is under way. Such a write replaces the item, and another writer may store the item again
-before the write settles, so that report is checked like any other.
+past is dropped. A report of the item the hook already holds changes nothing and starts no check, with one exception.
+A write or removal of the definition may change that item, and it is under way from the start of its backend call
+until the call returns. Its landing reaches the hook without a check, so a report of the held item in that window may
+come from another writer that stored the item again after the write. The hook checks that report like any other.
 
 This needs no particular order between a write's promise and its report. It does rely on every change by anyone else
 that remains in storage being reported eventually. A `get` that rejects during this check is reported on

@@ -74,7 +74,7 @@ function createStorageHandler<T>(
   latestInitialValue: React.RefObject<T | (() => T)>,
   valueSource: React.RefObject<ValueSource> | undefined,
   parseEntry: ParseEntry,
-  onSkippedReport: ((reason: SkipReason, change: StorageChange) => void) | undefined,
+  onSkippedReport: ((reason: SkipReason) => void) | undefined,
   isOwnWrite: ((change: StorageChange) => boolean) | undefined,
 ) {
   // Invariant the entry feed relies on: a change with a `newValue` never throws here. The parse runs inside a catch.
@@ -100,7 +100,7 @@ function createStorageHandler<T>(
 
       const outcome = applyStoredEntry<T>(itemKey, change.newValue, applyChangeValue, valueSource, parseEntry)
 
-      if (outcome !== 'applied') onSkippedReport?.(outcome, change)
+      if (outcome !== 'applied') onSkippedReport?.(outcome)
     }
   }
 }
@@ -132,10 +132,10 @@ interface StorageHandlerOptions {
   /** The definition's parser, so hooks that share an entry parse it once. */
   parseEntry?: ParseEntry
   /**
-   * Called with the reason and the change for each reported change of the entry that the subscription does not hand
-   * to `applyValue`. A removal never calls it, because the subscription always applies one.
+   * Called with the reason for each reported change of the entry that the subscription does not hand to `applyValue`.
+   * A removal never calls it, because the subscription always applies one.
    */
-  onSkippedReport?: (reason: SkipReason, change: StorageChange) => void
+  onSkippedReport?: (reason: SkipReason) => void
   /**
    * The definition's entry feed, which the hooks subscribe to. Without it the subscription goes to `storage.onChanged`,
    * as `lib/utils` callers expect.
@@ -154,7 +154,7 @@ interface StorageHandlerOptions {
  * the `changes` event that delivers the definition's own writes.
  * The asynchronous hook uses `onSkippedReport` to drop a report check that a skipped report overtook. It also uses
  * it to make its load read again when such a report overtook what the load read, and to check a report of the item it
- * holds while a write of its definition is under way.
+ * holds while a write of its definition that changes that item is under way.
  */
 export default function useStorageHandler<T>(
   key: string,

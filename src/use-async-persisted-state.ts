@@ -2,7 +2,6 @@ import type React from 'react'
 import { useCallback, useEffect } from 'react'
 
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@types/hook'
-import type { StorageChange } from './@types/storage'
 
 import { requireAsyncDefinition } from './utils/definition'
 import { type AsyncKeyRecord, confirmValue, type SkipCounts, type VisitRun } from './utils/async-definition'
@@ -43,8 +42,8 @@ function holdsReportedState(
 
 /**
  * Whether a report the subscription skipped shows that storage moved past `source`, what a report check reported or
- * a load read. `before` holds the counts taken when that check or read started. A skipped report starts no check of
- * its own, unless a write of the definition is under way, and the read may predate it.
+ * a load read. `before` holds the counts taken when that check or read started. The read may predate the skipped
+ * report, and that report starts no check of its own, with one exception at `isHeldItemChanging`.
  */
 function isOvertakenBySkip(before: SkipCounts, now: SkipCounts, source: ValueSource): boolean {
   // An 'unchanged' skip found the item the hook holds. A pending check reported another item, and a load may have read
@@ -72,6 +71,17 @@ function passesCheck<T>(
 
   // The handler's skip saw the source at arrival; another check may have applied the item since.
   return !isSameStoredSource(record.valueSource.current, source)
+}
+
+/**
+ * Whether a write or removal of the definition under way changes the item the record holds. The landing of that write
+ * reaches the hook without a check. So a report of the held item that arrives meanwhile may be another writer that
+ * stored the item again after the write, and the hook checks it.
+ */
+function isHeldItemChanging<T>(record: AsyncKeyRecord<T>): boolean {
+  const held = record.valueSource.current
+
+  return record.feed.writesUnderWay().some(written => !holdsReportedState(record.key, written, held, record.parseEntry))
 }
 
 /**
@@ -137,17 +147,16 @@ export default function useAsyncPersistedState<T>(
     [visitRecord, applyVisitValue],
   )
 
-  const countSkippedReport = useCallback(
-    (reason: SkipReason, change: StorageChange): void => {
+  const handleSkippedReport = useCallback(
+    (reason: SkipReason): void => {
       visitRecord.skippedReportCounts[reason] += 1
 
-      const { confirmed, feed } = visitRecord
+      const { confirmed } = visitRecord
 
-      // A write or removal of the definition under way replaces the confirmed item, and its landing is confirmed
-      // without a check. A report of the confirmed item during that write may come from another writer that stored it
-      // after the write, so it is checked like any report, behind the write, instead of skipped. A report of the write
-      // itself needs no check.
-      if (reason === 'unchanged' && confirmed && feed.hasWriteUnderWay() && !feed.isOwnWrite(change)) {
+      // An unchanged report carries the item the hook holds, which is the confirmed value's item. So it is checked as a
+      // report of the confirmed value with that item's source. The check reads after the write has landed and moved
+      // what the hook holds. It applies when storage still holds the reported item.
+      if (reason === 'unchanged' && confirmed && isHeldItemChanging(visitRecord)) {
         applyReportedValue(confirmed.value, visitRecord.valueSource.current)
       }
     },
@@ -167,7 +176,7 @@ export default function useAsyncPersistedState<T>(
     undefined,
     {
       parseEntry: visitRecord.parseEntry,
-      onSkippedReport: countSkippedReport,
+      onSkippedReport: handleSkippedReport,
       changes: visitRecord.feed.changes,
       isOwnWrite: visitRecord.feed.isOwnWrite,
     },

@@ -287,7 +287,7 @@ describe('an outside report of the entry an own write leaves, while that write i
 // A hook reads the entry to check a change only when another definition or writer made it. Its definition's own writes
 // and removals reach it without a check, so the reads below are the write's and the clear's own.
 describe('a write or removal through the definition, on an adapter that reports its own writes', () => {
-  test('reaches the hook once when the adapter reports it inside the call', async () => {
+  test('takes a write and a removal without a check when the adapter reports them inside the call', async () => {
     const { get, definition } = setupAsync({ a: 5 })
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
@@ -337,7 +337,7 @@ describe('a write or removal through the definition, on an adapter that reports 
   // The fake settles in microtasks. With this fake, a report at depth 2 lands between the write settling and its
   // delivery. Depths 1 and 3 border it, so a shift by one microtask still leaves a depth in that window.
   test.each([1, 2, 3])(
-    'reaches the hook once when the adapter reports the change %i microtasks after the call',
+    'takes a removal without a check when the adapter reports it %i microtasks after the call',
     async depth => {
       const { get, definition } = setupAsync({ a: 5 }, { ownChanges: depth, timing: 'microtask' })
       const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
@@ -383,7 +383,7 @@ describe('a write or removal through the definition, on an adapter that reports 
     expect(result.current[0]).toBe(shownBefore)
   })
 
-  test('reaches the hook once when the adapter reports it after the call settles', async () => {
+  test('takes a removal without a check when the adapter reports it after the call settles', async () => {
     const { get, deliverChanges, definition } = setupAsync({ a: 5 }, { ownChanges: 'queued' })
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
@@ -663,36 +663,52 @@ describe('another writer that changes the entry before an own write settles, on 
   })
 })
 
+/** What a case of the test below needs to start an own call that takes effect at once and settles once `held` does. */
+interface HeldCall {
+  fixture: ReturnType<typeof setupAsync>
+  held: Promise<void>
+  setValue: (value: number) => Promise<void>
+}
+
 describe('another writer that stores the item the hook holds while an own write or removal is under way', () => {
   test.each([
-    ['a set', (_definition: AsyncPersistedStateDefinition, set: (value: number) => Promise<void>) => set(6)],
-    ['a clear', (definition: AsyncPersistedStateDefinition) => clearPersistedState(definition)],
+    [
+      'a set',
+      ({ fixture, held, setValue }: HeldCall) => {
+        fixture.set.mockImplementationOnce(async items => {
+          Object.assign(fixture.stored, items)
+          await held
+        })
+
+        return setValue(6)
+      },
+    ],
+    [
+      'a clear',
+      ({ fixture, held }: HeldCall) => {
+        fixture.remove.mockImplementationOnce(async () => {
+          delete fixture.stored[fixture.entryKey]
+          await held
+        })
+
+        return clearPersistedState(fixture.definition)
+      },
+    ],
   ] as const)(
     "takes the other writer's value once %s settles, on an adapter that does not report its own writes",
-    async (_, change) => {
-      const { stored, entryKey, set, remove, writeExternally, definition } = setupAsync(
-        { a: 9 },
-        { ownChanges: 'unreported' },
-      )
+    async (_, startHeldCall) => {
+      // Fails if the hook skips the other writer's report as unchanged and then confirms its own call: it shows 6 or 0.
+      const fixture = setupAsync({ a: 9 }, { ownChanges: 'unreported' })
+      const { stored, entryKey, writeExternally, definition } = fixture
       const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
       let settle: () => void = () => undefined
       const held = new Promise<void>(resolve => {
         settle = resolve
       })
 
-      // The own call takes effect at once and settles only when the case says so.
-      set.mockImplementationOnce(async items => {
-        Object.assign(stored, items)
-        await held
-      })
-      remove.mockImplementationOnce(async () => {
-        delete stored[entryKey]
-        await held
-      })
-
       await flushPendingWork()
 
-      const ownChange = startWrite(() => change(definition, result.current[1]))
+      const ownChange = startWrite(() => startHeldCall({ fixture, held, setValue: result.current[1] }))
 
       await flushPendingWork()
       // Stores the 9 the hook confirmed, after the own call took effect.
@@ -708,6 +724,41 @@ describe('another writer that stores the item the hook holds while an own write 
       expect(result.current[0]).toBe(9)
     },
   )
+})
+
+describe('another writer that removes the item the hook holds while an own write is under way', () => {
+  test('starts no check, as with any report that lacks the item', async () => {
+    // Fails if every skipped report starts a check while an own write is under way: the write reads, then the check.
+    const { stored, entryKey, set, get, writeExternally, definition } = setupAsync(
+      { a: 9 },
+      { ownChanges: 'unreported' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    let settle: () => void = () => undefined
+    const held = new Promise<void>(resolve => {
+      settle = resolve
+    })
+
+    set.mockImplementationOnce(async items => {
+      Object.assign(stored, items)
+      await held
+    })
+    await flushPendingWork()
+
+    const readsBefore = get.mock.calls.length
+    const write = startWrite(() => result.current[1](6))
+
+    await flushPendingWork()
+    writeExternally({ [entryKey]: JSON.stringify({ b: 1 }) })
+
+    await act(async () => {
+      settle()
+      await write
+    })
+    await flushPendingWork()
+
+    expect(get.mock.calls.length - readsBefore).toBe(1)
+  })
 })
 
 describe('an updater called from a storage listener when the entry changes', () => {

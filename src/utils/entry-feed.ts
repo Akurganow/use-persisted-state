@@ -40,8 +40,11 @@ export interface EntryFeed {
    * the identity of the change object, which the notifier passes to every listener as it is.
    */
   isOwnWrite: (change: StorageChange) => boolean
-  /** Whether a write or removal of the definition has started and not yet returned. */
-  hasWriteUnderWay: () => boolean
+  /**
+   * The entries that the definition's writes and removals under way leave, `undefined` for a removal. A write is under
+   * way from the start of its backend call until the call returns.
+   */
+  writesUnderWay: () => (string | undefined)[]
 }
 
 /** An own write under way. A report of its value that reaches the hooks makes its delivery unnecessary. */
@@ -229,6 +232,6 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
       })
     },
     isOwnWrite: change => ownWrites.has(change),
-    hasWriteUnderWay: () => pendingWrites.size > 0,
+    writesUnderWay: () => [...pendingWrites].map(pending => pending.written),
   }
 }
