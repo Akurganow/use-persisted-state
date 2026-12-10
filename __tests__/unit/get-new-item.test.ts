@@ -18,4 +18,9 @@ describe('get-new-item', () => {
   test('keeps a sibling __proto__ key through a merge', () => {
     expect(getNewItem('alpha', '{"__proto__":"kept","alpha":"one"}', 'two')).toBe('{"__proto__":"kept","alpha":"two"}')
   })
+
+  // `JSON.stringify` serializes what an own `toJSON` function returns in place of the entry, which loses the siblings.
+  test('omits a function stored under the key toJSON and keeps the sibling keys', () => {
+    expect(getNewItem('toJSON', '{"sib":"kept","toJSON":5}', () => 0)).toBe('{"sib":"kept"}')
+  })
 })

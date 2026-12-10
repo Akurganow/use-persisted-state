@@ -487,6 +487,10 @@ tells a `null` you stored apart from a `null` that JSON produced.
 - **`NaN`, `Infinity`, `-Infinity`** — these are written as `null`. The definition delivers that
   `null` to every hook that uses it, including the writer, whether or not the backend reports the
   write. Any reader after a reload also reads back `null`.
+- **A function** — JSON omits that hook key, as it omits `undefined`, and sibling keys survive. A
+  function reaches storage only from an updater that returns it. The key `toJSON` is no exception:
+  the library leaves a function under it out of the entry, so `JSON.stringify` cannot serialize what
+  it returns in place of the whole entry.
 
 ## Contributing
 
