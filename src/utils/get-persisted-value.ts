@@ -13,9 +13,33 @@ export const INITIAL_SOURCE: ValueSource = { from: 'initial' }
 
 export const CALLER_SOURCE: ValueSource = { from: 'caller' }
 
-/** The source of a value read from storage; its serialization is the item's identity. */
-export function storedSource(value: unknown): ValueSource {
-  return { from: 'storage', serialized: JSON.stringify(value) }
+// All hooks of a definition share one parsed entry object. Weak, so the cached sources go with that entry once the
+// parser replaces it.
+const sourcesByEntry = new WeakMap<PersistedEntry, Map<string, ValueSource>>()
+
+/**
+ * Reads the item stored under `key` in `entry`, or `undefined` when `entry` has no such own key. Hooks that read one
+ * entry object get one source object for the item. A value mutated in place, which the README forbids, keeps the source
+ * of the unmutated item. That source no longer describes the value.
+ */
+export function readStoredItem(entry: PersistedEntry, key: string): PersistedValue<unknown> | undefined {
+  if (!hasOwnPersistedKey(entry, key)) return undefined
+
+  let itemSources = sourcesByEntry.get(entry)
+
+  if (itemSources === undefined) {
+    itemSources = new Map()
+    sourcesByEntry.set(entry, itemSources)
+  }
+
+  let source = itemSources.get(key)
+
+  if (source === undefined) {
+    source = { from: 'storage', serialized: JSON.stringify(entry[key]) }
+    itemSources.set(key, source)
+  }
+
+  return { value: entry[key], source }
 }
 
 /** Whether both describe one stored item, so applying `reported` would only change the value's identity. */
@@ -33,11 +57,9 @@ export interface PersistedValue<T> {
 function pickPersistedValue<T>(key: string, initialValue: T | (() => T), persisted: PersistedEntry): PersistedValue<T> {
   const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
 
-  if (hasOwnPersistedKey(persisted, key)) {
-    const value = persisted[key]
+  const stored = readStoredItem(persisted, key)
 
-    return { value: value as T, source: storedSource(value) }
-  }
+  if (stored !== undefined) return stored as PersistedValue<T>
 
   return { value: resolvedInitialValue, source: INITIAL_SOURCE }
 }

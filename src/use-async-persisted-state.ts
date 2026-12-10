@@ -7,8 +7,8 @@ import { requireAsyncDefinition } from './utils/definition'
 import type { VisitRun } from './utils/async-definition'
 import useStorageHandler from './utils/use-storage-handler'
 import useKeyRecordState, { holdsValueTakenSince, markOf } from './utils/use-key-record-state'
-import { hasOwnPersistedKey, type ParseEntry } from './utils/parse-persisted-entry'
-import { isSameStoredSource, readPersistedValue, storedSource, type ValueSource } from './utils/get-persisted-value'
+import type { ParseEntry } from './utils/parse-persisted-entry'
+import { isSameStoredSource, readPersistedValue, readStoredItem, type ValueSource } from './utils/get-persisted-value'
 
 /** Whether `entry` still holds what a storage report described for `key`. */
 function holdsReportedState(
@@ -26,10 +26,12 @@ function holdsReportedState(
     return false
   }
 
-  // A removal is reported with the initial source.
-  if (!hasOwnPersistedKey(parsed, key)) return reported.from === 'initial'
+  const stored = readStoredItem(parsed, key)
 
-  return isSameStoredSource(storedSource(parsed[key]), reported)
+  // A removal is reported with the initial source.
+  if (stored === undefined) return reported.from === 'initial'
+
+  return isSameStoredSource(stored.source, reported)
 }
 
 /**

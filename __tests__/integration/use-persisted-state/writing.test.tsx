@@ -5,6 +5,7 @@ import React, { memo, useEffect } from 'react'
 import { renderHook, render, act } from '@testing-library/react'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
 import { setupSync } from './fixtures'
+import { countItemSerializations } from '../../helpers/count-item-serializations'
 
 describe('hook defined correctly', () => {
   const definition = definePersistedState('test', storage)
@@ -238,6 +239,29 @@ describe('hooks that share one entry', () => {
     expect(parsesOf(before)).toBe(2)
     expect(parsesOf(after)).toBe(1)
     expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(5).fill('after'))
+  })
+
+  test('serialize an item once on mount and once per change, however many hooks hold its key', () => {
+    const serializeDefinition = definePersistedState('sharedSerialize', storage)
+    const serializeEntryKey = 'persisted_state_hook:sharedSerialize'
+
+    localStorage.setItem(serializeEntryKey, JSON.stringify({ shared: { marker: 'item', count: 1 } }))
+
+    const stringify = vi.spyOn(JSON, 'stringify')
+    const hooks = Array.from({ length: 3 }, () =>
+      renderHook(() => usePersistedState(serializeDefinition, 'shared', { marker: 'item', count: 0 })),
+    )
+
+    expect(countItemSerializations(stringify)).toBe(1)
+
+    stringify.mockClear()
+
+    act(() => {
+      hooks[0].result.current[1]({ marker: 'item', count: 2 })
+    })
+
+    expect(countItemSerializations(stringify)).toBe(1)
+    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(3).fill({ marker: 'item', count: 2 }))
   })
 
   test('keep a value a hook mutates in place out of the entry a sibling writes', () => {

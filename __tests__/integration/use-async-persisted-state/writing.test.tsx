@@ -4,6 +4,7 @@ import { renderHook, act, waitFor } from '@testing-library/react'
 import type { AsyncStorage } from '../../../src/@types/storage'
 import { flushPendingWork } from '../../helpers/render-harness'
 import { setupAsync, visit } from './fixtures'
+import { countItemSerializations } from '../../helpers/count-item-serializations'
 
 describe('hook defined correctly', () => {
   const definition = definePersistedState('test', storage)
@@ -169,6 +170,28 @@ describe('hooks that share one entry', () => {
     expect(parsesOf(before)).toBe(2)
     expect(parsesOf(after)).toBe(1)
     expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(5).fill('after'))
+  })
+
+  test('serialize an item once on mount and once per change, however many hooks hold its key', async () => {
+    const { definition } = setupAsync({ shared: { marker: 'item', count: 1 } })
+    const stringify = vi.spyOn(JSON, 'stringify')
+    const hooks = Array.from({ length: 3 }, () =>
+      renderHook(() => useAsyncPersistedState(definition, 'shared', { marker: 'item', count: 0 })),
+    )
+
+    await flushPendingWork()
+
+    expect(countItemSerializations(stringify)).toBe(1)
+
+    stringify.mockClear()
+
+    await act(async () => {
+      await hooks[0].result.current[1]({ marker: 'item', count: 2 })
+    })
+    await flushPendingWork()
+
+    expect(countItemSerializations(stringify)).toBe(1)
+    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(3).fill({ marker: 'item', count: 2 }))
   })
 
   test('keep a value a hook mutates in place out of the entry a sibling writes', async () => {

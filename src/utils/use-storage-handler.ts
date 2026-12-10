@@ -2,8 +2,8 @@ import type React from 'react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { AsyncStorage, Storage, StorageChange } from '../@types/storage'
 import isFunction from '@plq/is/is-function'
-import parsePersistedEntry, { hasOwnPersistedKey, type ParseEntry, type PersistedEntry } from './parse-persisted-entry'
-import { INITIAL_SOURCE, isSameStoredSource, storedSource, type ValueSource } from './get-persisted-value'
+import parsePersistedEntry, { type ParseEntry, type PersistedEntry } from './parse-persisted-entry'
+import { INITIAL_SOURCE, isSameStoredSource, readStoredItem, type ValueSource } from './get-persisted-value'
 
 // A stored `null` is a value, so absence needs a status of its own rather than a `null` value.
 type StoredValue<T> = { status: 'stored'; value: T; source: ValueSource } | { status: 'unavailable' }
@@ -21,11 +21,11 @@ function readStoredValue<T>(key: string, entry: string, parseEntry: ParseEntry):
     return { status: 'unavailable' }
   }
 
-  if (!hasOwnPersistedKey(parsed, key)) return { status: 'unavailable' }
+  const stored = readStoredItem(parsed, key)
 
-  const value = parsed[key]
+  if (stored === undefined) return { status: 'unavailable' }
 
-  return { status: 'stored', value: value as T, source: storedSource(value) }
+  return { status: 'stored', value: stored.value as T, source: stored.source }
 }
 
 function applyInitialValue<T>(applyValue: ApplyValue<T>, latestInitialValue: React.RefObject<T | (() => T)>): void {

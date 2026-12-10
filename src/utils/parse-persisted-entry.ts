@@ -33,7 +33,7 @@ export type ParseEntry = (entry: string | undefined) => PersistedEntry
  * same entry on mount and on each change, so they parse it once. The object stays shared until the raw entry changes,
  * so no caller may mutate it. Copy a parsed entry only by spread or a computed key, as `PersistedEntry` says. A parse
  * that throws caches nothing, and an absent entry is never cached. The parser holds its last entry for as long as the
- * definition lives.
+ * definition lives, which keeps data cached against that entry alive too.
  *
  * Writes do not use it. A write parses the entry it merges into with `parsePersistedEntry`, since a hook may have
  * mutated a shared object.
