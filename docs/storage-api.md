@@ -113,8 +113,10 @@ listeners, each group in subscription order. A `usePersistedState` updater passe
 starts from the change being delivered. The library marks its own hook listeners. Only the bundled
 notifier reads that mark, and the mark is not public. A custom adapter delivers in an order it chooses.
 A `usePersistedState` updater passed from a listener that runs before the hook's listener starts from the
-value before the change. A `useAsyncPersistedState` updater starts from the change in either order, because its
-write's read serves as the check of a report still waiting for one.
+value before the change. A `useAsyncPersistedState` updater starts from the change in either order, as long as the
+adapter delivers the change to the hook's listener before the updater's write takes its turn: the write's read then
+serves as the check of the report waiting for one. An adapter that delivers the hook's listener in a later task can
+let the write read storage first, and the write then starts from the value before the change.
 
 The extension adapters fire their listeners only from the browser's own `onChanged` event, never inside
 their own `set` or `remove`, so a write inside their listeners does not nest a delivery.

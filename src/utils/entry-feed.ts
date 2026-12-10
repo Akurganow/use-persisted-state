@@ -139,6 +139,17 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
   // the storage's other listeners.
   markHookListener(onStorageChanged)
 
+  // The caller of a failed write must handle the backend's error, so a hook's error does not replace it. Only a
+  // removal makes the library's hooks throw: a reset that runs a functional initial value, after a write that did
+  // not happen. So that error is logged.
+  const passAfterFailure = (written: string | undefined, report: StorageChange): void => {
+    try {
+      pass(written, report)
+    } catch (deliveryError) {
+      console.error('use-persisted-state: A hook threw on a report held on a write that failed', deliveryError)
+    }
+  }
+
   const deliverOwnWrite = (pending: PendingWrite): void => {
     if ((pending.report && !pending.isAsync) || !hooks.hasListeners()) return
 
@@ -198,7 +209,7 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
 
       // The write stored nothing the feed can vouch for. A report held on it may be another writer's, or a late report
       // of an earlier own write, so the hooks check it like any report.
-      if (pending.report && hooks.hasListeners()) pass(pending.written, pending.report)
+      if (pending.report && hooks.hasListeners()) passAfterFailure(pending.written, pending.report)
 
       throw error
     }

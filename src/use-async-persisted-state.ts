@@ -149,10 +149,15 @@ export default function useAsyncPersistedState<T>(
       // include every skip from the write's read on, so they can only turn the confirmation down.
       const skipsAtReport = { ...visitRecord.skippedReportCounts }
       const waiting: WaitingReport = stored => confirmIfPasses(stored, skipsAtReport)
-      const stopWaiting = (): void => {
+      // Says whether the report was still waiting. A write's read that confirmed it has removed it already.
+      const stopWaiting = (): boolean => {
         const index = waitingReports.indexOf(waiting)
 
-        if (index !== -1) waitingReports.splice(index, 1)
+        if (index === -1) return false
+
+        waitingReports.splice(index, 1)
+
+        return true
       }
 
       waitingReports.push(waiting)
@@ -162,8 +167,9 @@ export default function useAsyncPersistedState<T>(
           // finds the change that report was about, such as an own write that landed while the check waited.
           () => ({ ...visitRecord.skippedReportCounts }),
           (entry, skipsBefore) => {
-            stopWaiting()
-            confirmIfPasses(entry, skipsBefore)
+            // Applied once: a removal's initial source never matches what the hook holds, so applying it again could
+            // replace what the write stored.
+            if (stopWaiting()) confirmIfPasses(entry, skipsBefore)
           },
         )
         .catch((err: unknown) => {

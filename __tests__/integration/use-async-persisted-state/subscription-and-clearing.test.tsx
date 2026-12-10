@@ -413,6 +413,62 @@ describe('a late report of an older own write that matches a newer own write, wh
   })
 })
 
+describe("a removal report that waits for its check while an updater's write is queued", () => {
+  test("is applied once, at the write's read, so its later check keeps what the write stored", async () => {
+    // Fails if the report's queued check applies it again after the write's read confirmed it: the hook shows the
+    // initial 0 instead of the `undefined` the write stored, and the next updater starts from 0.
+    const entryKey = 'persisted_state_hook:waiting-removal'
+    const fake = createFakeAsyncStorage({ entries: { [entryKey]: '{"a":3}' }, ownChanges: 'unreported' })
+    const listeners: StorageChangeListener[] = []
+    const storage: AsyncStorage = {
+      ...fake.asyncStorage,
+      onChanged: {
+        addListener: listener => {
+          listeners.push(listener)
+        },
+        removeListener: listener => {
+          listeners.splice(listeners.indexOf(listener), 1)
+        },
+        hasListener: listener => listeners.includes(listener),
+      },
+    }
+    const definition = definePersistedState('waiting-removal', storage)
+    const { result } = renderHook(() => useAsyncPersistedState<number | undefined>(definition, 'a', 0))
+    let seen: number | undefined = -1
+
+    await flushPendingWork()
+
+    // The removal is reported after the setter is called and before its write takes its turn.
+    const write = startWrite(() => {
+      const setting = result.current[1](() => undefined)
+
+      delete fake.stored[entryKey]
+
+      for (const listener of [...listeners]) listener({ [entryKey]: { oldValue: '{"a":3}' } })
+
+      return setting
+    })
+
+    await act(async () => {
+      await write
+    })
+    await flushPendingWork()
+
+    expect(fake.stored[entryKey]).toBe('{}')
+    expect(result.current[0]).toBeUndefined()
+
+    await act(async () => {
+      await result.current[1](previous => {
+        seen = previous
+
+        return 7
+      })
+    })
+
+    expect(seen).toBeUndefined()
+  })
+})
+
 describe('an adapter that reuses one change object for every report', () => {
   test("checks another writer's late report, though the same object carried the hook's own write before", async () => {
     // Fails if the own-write mark sits on the adapter's object: the late report of 5 is taken as an own write and

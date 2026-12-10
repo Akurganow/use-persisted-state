@@ -160,6 +160,49 @@ describe('write failures', () => {
     expect(result.current[0]).toBe(6)
   })
 
+  test("rejects a failed clear with the backend's error when a hook throws on the report held on it", async () => {
+    // Fails if the hooks' error from the held report replaces the backend's: the clear rejects with `reset failed`.
+    const failure = new Error('remove failed')
+    const { remove, deliverChanges, definition } = setupAsync({ a: 5 }, { ownChanges: 'queued' })
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let shouldThrow = false
+    const initialValue = (): number => {
+      if (shouldThrow) throw new Error('reset failed')
+
+      return 0
+    }
+    let fail: () => void = () => undefined
+
+    renderHook(() => useAsyncPersistedState<number>(definition, 'a', initialValue))
+    await flushPendingWork()
+    // The first clear lands, and the adapter holds back its report.
+    await act(async () => {
+      await clearPersistedState(definition)
+    })
+    await flushPendingWork()
+
+    remove.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => {
+        fail = resolve
+      })
+
+      throw failure
+    })
+    shouldThrow = true
+
+    const clearing = startWrite(() => clearPersistedState(definition)).catch((error: unknown) => error)
+
+    await flushPendingWork()
+    // The first clear's report arrives while the second is under way, so the feed holds it on the second.
+    deliverChanges(1)
+    await act(async () => {
+      fail()
+      expect(await clearing).toBe(failure)
+    })
+
+    expect(consoleError).toHaveBeenCalledWith(expect.any(String), new Error('reset failed'))
+  })
+
   test('rejects on serialization failure, preserves the entry, rolls back, and recovers the queue', async () => {
     const persistedEntry = '{"alpha":"one"}'
     const { entryKey, set, stored, definition } = setupAsync({ alpha: 'one' })
