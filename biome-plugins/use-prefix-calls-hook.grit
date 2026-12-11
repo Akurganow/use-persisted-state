@@ -5,8 +5,7 @@ language js(typescript, jsx)
 // A hook called only inside a nested function counts as a call here. Biome's useHookAtTopLevel rule reports such a
 // nested hook call.
 // A hook call is `use`, `useX`, `Namespace.use` or `Namespace.useX` with a PascalCase namespace, as in React's own hooks
-// lint rule,
-// so `app.use()` and `vi.useFakeTimers()` do not count.
+// lint rule, so `app.use()` and `vi.useFakeTimers()` do not count.
 or {
   JsFunctionDeclaration(id=$name, body=$body),
   JsFunctionExportDefaultDeclaration(id=$name, body=$body),
