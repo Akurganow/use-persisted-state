@@ -2,9 +2,10 @@ import type React from 'react'
 import isFunction from '@plq/is/is-function'
 import isPromise from '@plq/is/is-promise'
 
+import type { PersistedStateDefinition } from '../@types/hook'
 import type { Storage, StorageChangeEvent } from '../@types/storage'
 
-import { toEntryKey, type VisitScope } from './definition'
+import { readKind, type SyncDeclaration, toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
@@ -19,7 +20,6 @@ interface SyncPersistence {
 
 /** What the hooks and `clear` need of a synchronous storage; built once, so its identity stays fixed. */
 export interface SyncDefinition {
-  readonly kind: 'sync'
   readonly entryKey: string
   readonly storage: Storage
   readonly visitScope: VisitScope
@@ -110,7 +110,6 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
   }
 
   return {
-    kind: 'sync',
     entryKey,
     storage,
     visitScope,
@@ -121,4 +120,33 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
     persistence: { persist, persistUncommitted, resolveFromStorage },
     clear,
   }
+}
+
+/** The internal definition of `declaration`, built on first use and kept on it for every later use. */
+export function buildSyncDefinitionOnce(declaration: SyncDeclaration): SyncDefinition {
+  // Every call after the first costs one field read and one comparison, and allocates nothing.
+  const { built } = declaration
+
+  if (built) return built
+
+  const created = createSyncDefinition(declaration.name, declaration.storage)
+
+  declaration.built = created
+
+  return created
+}
+
+/** For a hook of a synchronous storage. */
+export function requireSyncDefinition(definition: PersistedStateDefinition): SyncDefinition {
+  const kind = readKind(definition)
+
+  if (kind !== 'sync') {
+    throw new TypeError(
+      kind === 'async'
+        ? 'use-persisted-state: usePersistedState got a definition of an asynchronous storage. Use useAsyncPersistedState with it.'
+        : 'use-persisted-state: usePersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
+    )
+  }
+
+  return buildSyncDefinitionOnce(definition as unknown as SyncDeclaration)
 }

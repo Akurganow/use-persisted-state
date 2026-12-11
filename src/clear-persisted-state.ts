@@ -1,6 +1,8 @@
 import type { AsyncPersistedStateDefinition, PersistedStateDefinition } from './@types/hook'
 
-import { requireDefinition } from './utils/definition'
+import { buildAsyncDefinitionOnce } from './utils/async-definition'
+import { requireDeclaration } from './utils/definition'
+import { buildSyncDefinitionOnce } from './utils/sync-definition'
 
 /**
  * Removes the entry that holds every key of a synchronous definition, whether or not the entry holds something. Hooks
@@ -49,5 +51,9 @@ export default function clearPersistedState(
 export default function clearPersistedState(
   definition: PersistedStateDefinition | AsyncPersistedStateDefinition,
 ): void | Promise<void> {
-  return requireDefinition(definition).clear()
+  const declaration = requireDeclaration(definition)
+
+  return declaration.kind === 'sync'
+    ? buildSyncDefinitionOnce(declaration).clear()
+    : buildAsyncDefinitionOnce(declaration).clear()
 }

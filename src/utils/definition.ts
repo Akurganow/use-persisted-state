@@ -1,4 +1,5 @@
 import type { AsyncPersistedStateDefinition, PersistedStateDefinition } from '../@types/hook'
+import type { AsyncStorage, Storage } from '../@types/storage'
 
 import type { AsyncDefinition } from './async-definition'
 import type { SyncDefinition } from './sync-definition'
@@ -23,55 +24,46 @@ export function toEntryKey(name: string): string {
   return `persisted_state_hook:${name}`
 }
 
-// The public definitions are opaque brands with no runtime value; these casts, and the `require` functions
-// below, are the only places that turn one into the internal definition, or the reverse.
-
-export function toPublicSyncDefinition(definition: SyncDefinition): PersistedStateDefinition {
-  return definition as unknown as PersistedStateDefinition
+/**
+ * A declaration is the runtime object behind a public definition of a synchronous storage. `definePersistedState`
+ * leaves `built` empty, so it loads the code of neither kind. The first hook or `clearPersistedState` call on the
+ * definition builds the internal definition into `built`. So the hooks and `clearPersistedState` share one write queue
+ * and one listener registry per definition. A deprecated factory makes its declaration with `built` already set.
+ */
+export interface SyncDeclaration {
+  readonly kind: 'sync'
+  readonly name: string
+  readonly storage: Storage
+  built: SyncDefinition | undefined
 }
 
-export function toPublicAsyncDefinition(definition: AsyncDefinition): AsyncPersistedStateDefinition {
-  return definition as unknown as AsyncPersistedStateDefinition
+/** As {@link SyncDeclaration}, for an asynchronous storage. */
+export interface AsyncDeclaration {
+  readonly kind: 'async'
+  readonly name: string
+  readonly storage: AsyncStorage
+  built: AsyncDefinition | undefined
 }
 
-// Each check is one field comparison per render. The kind is read before anything is called, so a value that is
-// not a definition at all fails with a message of its own.
-const readKind = (definition: unknown): unknown => (definition as { kind?: unknown } | null | undefined)?.kind
+// The public definition types are opaque brands, and a declaration is the object behind one. These casts and the
+// `require` functions, here and in the two definition modules, are the only places that turn one into the other.
 
-/** For a hook of a synchronous storage. */
-export function requireSyncDefinition(definition: PersistedStateDefinition): SyncDefinition {
-  const kind = readKind(definition)
-
-  if (kind !== 'sync') {
-    throw new TypeError(
-      kind === 'async'
-        ? 'use-persisted-state: usePersistedState got a definition of an asynchronous storage. Use useAsyncPersistedState with it.'
-        : 'use-persisted-state: usePersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
-    )
-  }
-
-  return definition as unknown as SyncDefinition
+export function toPublicSyncDefinition(declaration: SyncDeclaration): PersistedStateDefinition {
+  return declaration as unknown as PersistedStateDefinition
 }
 
-/** For a hook of an asynchronous storage. */
-export function requireAsyncDefinition(definition: AsyncPersistedStateDefinition): AsyncDefinition {
-  const kind = readKind(definition)
-
-  if (kind !== 'async') {
-    throw new TypeError(
-      kind === 'sync'
-        ? 'use-persisted-state: useAsyncPersistedState got a definition of a synchronous storage. Use usePersistedState with it. If the storage is asynchronous, declare its get async, so definePersistedState detects it.'
-        : 'use-persisted-state: useAsyncPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
-    )
-  }
-
-  return definition as unknown as AsyncDefinition
+export function toPublicAsyncDefinition(declaration: AsyncDeclaration): AsyncPersistedStateDefinition {
+  return declaration as unknown as AsyncPersistedStateDefinition
 }
+
+// A kind check reads one field per render. It reads the kind before it calls anything, so a value that is not a
+// definition at all fails with a message of its own.
+export const readKind = (definition: unknown): unknown => (definition as { kind?: unknown } | null | undefined)?.kind
 
 /** For `clearPersistedState`, which takes either kind, so the check cannot name one. */
-export function requireDefinition(
+export function requireDeclaration(
   definition: PersistedStateDefinition | AsyncPersistedStateDefinition,
-): SyncDefinition | AsyncDefinition {
+): SyncDeclaration | AsyncDeclaration {
   const kind = readKind(definition)
 
   if (kind !== 'sync' && kind !== 'async') {
@@ -80,5 +72,5 @@ export function requireDefinition(
     )
   }
 
-  return definition as unknown as SyncDefinition | AsyncDefinition
+  return definition as unknown as SyncDeclaration | AsyncDeclaration
 }

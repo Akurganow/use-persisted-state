@@ -5,6 +5,24 @@
   "type": "commonjs",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
+  "sideEffects": [
+    "./esm/storages/browser-storage.cjs",
+    "./esm/storages/browser-storage.mjs",
+    "./esm/storages/chrome-storage.cjs",
+    "./esm/storages/chrome-storage.mjs",
+    "./esm/storages/local-storage.cjs",
+    "./esm/storages/local-storage.mjs",
+    "./esm/storages/session-storage.cjs",
+    "./esm/storages/session-storage.mjs",
+    "./lib/storages/browser-storage.js",
+    "./lib/storages/chrome-storage.js",
+    "./lib/storages/local-storage.js",
+    "./lib/storages/session-storage.js",
+    "./storages/browser-storage.js",
+    "./storages/chrome-storage.js",
+    "./storages/local-storage.js",
+    "./storages/session-storage.js"
+  ],
   "exports": {
     ".": {
       "import": {
@@ -96,6 +114,7 @@
     "check:package": "node scripts/check-package.mjs",
     "check:publint": "publint",
     "check:attw": "attw --pack . --exclude-entrypoints lib",
+    "check:side-effects": "node scripts/check-side-effects.mjs",
     "check:smoke": "node scripts/smoke.mjs",
     "check:types": "tsc -p tsconfig.package.json --noEmit",
     "prepublishOnly": "npm run build",

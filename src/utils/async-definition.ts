@@ -1,9 +1,10 @@
 import type React from 'react'
 import isFunction from '@plq/is/is-function'
 
+import type { AsyncPersistedStateDefinition } from '../@types/hook'
 import type { AsyncStorage } from '../@types/storage'
 
-import { toEntryKey, type VisitScope } from './definition'
+import { type AsyncDeclaration, readKind, toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import getNewValue from './get-new-value'
@@ -205,7 +206,6 @@ interface AsyncPersistence {
 
 /** What the hooks and `clear` need of an asynchronous storage; built once, so its identity and write chain stay fixed. */
 export interface AsyncDefinition {
-  readonly kind: 'async'
   readonly entryKey: string
   readonly storage: AsyncStorage
   readonly visitScope: VisitScope
@@ -421,7 +421,6 @@ export function createAsyncDefinition(
   }
 
   return {
-    kind: 'async',
     entryKey,
     storage,
     visitScope,
@@ -429,4 +428,33 @@ export function createAsyncDefinition(
     persistence: { persistUncommitted, enqueue },
     clear,
   }
+}
+
+/** The internal definition of `declaration`, built on first use and kept on it for every later use. */
+export function buildAsyncDefinitionOnce(declaration: AsyncDeclaration): AsyncDefinition {
+  // Every call after the first costs one field read and one comparison, and allocates nothing.
+  const { built } = declaration
+
+  if (built) return built
+
+  const created = createAsyncDefinition(declaration.name, declaration.storage)
+
+  declaration.built = created
+
+  return created
+}
+
+/** For a hook of an asynchronous storage. */
+export function requireAsyncDefinition(definition: AsyncPersistedStateDefinition): AsyncDefinition {
+  const kind = readKind(definition)
+
+  if (kind !== 'async') {
+    throw new TypeError(
+      kind === 'sync'
+        ? 'use-persisted-state: useAsyncPersistedState got a definition of a synchronous storage. Use usePersistedState with it. If the storage is asynchronous, declare its get async, so definePersistedState detects it.'
+        : 'use-persisted-state: useAsyncPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
+    )
+  }
+
+  return buildAsyncDefinitionOnce(definition as unknown as AsyncDeclaration)
 }
