@@ -203,6 +203,11 @@ public and compatibility paths from the packed package — never ran.
 | `check:publint` | Common `package.json` publishing mistakes. |
 | `check:attw` | That the types a consumer gets match the JavaScript they get, per resolver. |
 
+The smoke consumer installs `@plq/is` and the React peers from the lockfile in
+`scripts/smoke-consumer/`. `check:smoke` fails if the tarball install adds or changes a package.
+Update `scripts/smoke-consumer/package.json` and its lockfile when a dependency or peer range of this
+package moves.
+
 The smoke matrix is explicit, not exhaustive over wildcard exports. Add the exact path to
 `scripts/smoke-consumer.mjs` for every compatibility or deep-import specifier a change affects.
 Compare the base and changed revisions from clean checkouts: run `npm run build` followed by

@@ -1,7 +1,7 @@
 // Publish retries must skip an existing exact version.
 // Only E404 proves absence; every other lookup failure stops the release.
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -44,9 +44,18 @@ if (reportedCode !== 'E404') {
   process.exit(1)
 }
 
+// Publishing runs no build, so lib/ must already hold the build that the checks verified.
+if (!existsSync(join(packageRoot, 'lib', 'index.js'))) {
+  console.error(
+    `Cannot publish ${spec}: lib/index.js is missing, and publishing runs no build. lib/ must hold the build that the checks verified. In CI, the release job downloads it from the checks job.`,
+  )
+  process.exit(1)
+}
+
 console.log(`${spec} is not on the registry — publishing.`)
 
-const publish = spawnSync('npm publish', { cwd: packageRoot, stdio: 'inherit', shell: true })
+// Lifecycle scripts stay off: prepublishOnly would rebuild with the publish rights.
+const publish = spawnSync('npm publish --ignore-scripts', { cwd: packageRoot, stdio: 'inherit', shell: true })
 
 if (publish.error) {
   console.error(`Could not run npm publish for ${spec}: ${publish.error.message}`)
