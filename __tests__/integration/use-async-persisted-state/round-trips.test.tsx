@@ -2,6 +2,7 @@ import { clearPersistedState, useAsyncPersistedState } from '../../../src'
 import React from 'react'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
+import { startWrite } from '../../helpers/outcomes'
 import { setupAsync } from './fixtures'
 
 describe('storage round-trips', () => {
@@ -219,6 +220,41 @@ describe('changes a backend reports after the write that caused them', () => {
     await deliverAndSettle()
 
     expect(result.current[0]).toBe('initial')
+  })
+
+  test("keeps showing a plain value set while a report is checked, not the report's value", async () => {
+    // Fails if the check shows the report's value without replaying the pending set on it: it shows 20.
+    const { entryKey, heldRead, holdReads, releaseReads, writeExternally, readEntry, definition } = setupAsync(
+      { c: 10 },
+      { ownChanges: 'unreported' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
+
+    await flushPendingWork()
+    holdReads()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ c: 20 }) })
+    })
+
+    const write = startWrite(() => result.current[1](7))
+
+    // Lets the check's read start. `holdReads` holds it, and the write of 7 waits behind the check.
+    await flushPendingWork()
+
+    // `holdReads` also holds the write's own read once the check is done, so the write of 7 cannot land before the
+    // assertion below.
+    heldRead(0).release()
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(7)
+
+    await act(async () => {
+      releaseReads()
+      await write
+    })
+
+    expect(readEntry()).toEqual({ c: 7 })
   })
 
   test('keeps a checked report over the older snapshot of a mount load still in flight', async () => {

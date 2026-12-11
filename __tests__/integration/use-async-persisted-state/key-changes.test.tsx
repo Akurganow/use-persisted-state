@@ -351,6 +351,29 @@ describe('a setter kept while the key changes and changes back', () => {
     expect(readEntry()).toEqual({ a: 101 })
   })
 
+  test('falls back to the initial value given with its own key, not the one given with the key the hook shows', async () => {
+    // Fails if the setter falls back to the initial value the hook is given now: it stores a: 201. `mountRoundTripHook`
+    // gives one initial value to every key, so this test renders its own hook.
+    const { readEntry, definition } = setupAsync(undefined, { ownChanges: 'unreported' })
+    const hook = renderHook(
+      ({ itemKey, initialValue }) => useAsyncPersistedState<number>(definition, itemKey, initialValue),
+      { initialProps: { itemKey: 'a', initialValue: 100 } },
+    )
+
+    await flushPendingWork()
+
+    const keptSetter = hook.result.current[1]
+
+    hook.rerender({ itemKey: 'b', initialValue: 200 })
+    await flushPendingWork()
+
+    await act(async () => {
+      await keptSetter(previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ a: 101 })
+  })
+
   test('rejects for an entry it cannot read before calling the updater, leaving the entry', async () => {
     const { hook, entryKey, stored } = mountRoundTripHook({ a: 1 })
 

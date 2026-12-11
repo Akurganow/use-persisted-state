@@ -116,6 +116,33 @@ describe('pending loads', () => {
     expect(result.current[0]).toBe(6)
     expect(readEntry()).toEqual({ count: 6 })
   })
+
+  test('keeps showing a plain value set while the load is in flight, so it wins over the value the load lands', async () => {
+    // Fails if the load shows its value without replaying the pending set on it: it shows 5.
+    const { holdWrites, releaseWrites, releaseAndSettle, readEntry, definition } = setupAsync(
+      { count: 5 },
+      { deferredReads: 1, ownChanges: 'unreported' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'count', 0))
+
+    await flushPendingWork()
+    // Holds the next write, so the set below is still pending when the load lands.
+    holdWrites()
+
+    const write = startWrite(() => result.current[1](9))
+
+    // The load confirms 5 while the write of 9 is held, so 9 replays on the loaded value.
+    await releaseAndSettle()
+
+    expect(result.current[0]).toBe(9)
+
+    await act(async () => {
+      releaseWrites()
+      await write
+    })
+
+    expect(readEntry()).toEqual({ count: 9 })
+  })
 })
 
 const SetOnMount = ({ onMount }: { onMount: (value: number) => unknown }) => {

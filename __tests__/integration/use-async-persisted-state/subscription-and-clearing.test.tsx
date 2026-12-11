@@ -1145,6 +1145,118 @@ describe('an updater called from a storage listener when the entry changes', () 
     expect(result.current[0]).toBe(6)
   })
 
+  test('shows the updater only on the value before the change or on the change, when the listener runs before the hook', async () => {
+    // Fails if the hook shows the reported 5 before its check confirms it.
+    const fake = createFakeAsyncStorage({ entries: { [entryKey]: JSON.stringify({ count: 1 }) }, timing: 'microtask' })
+    const definition = definePersistedState('count', fake.asyncStorage)
+    const shown: number[] = []
+    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
+
+    fake.asyncStorage.onChanged.addListener(incrementOnFive(() => setCount))
+
+    const { result } = renderHook(() => {
+      const hook = useAsyncPersistedState<number>(definition, 'count', 0)
+
+      setCount = hook[1]
+      shown.push(hook[0])
+
+      return hook
+    })
+
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(1)
+
+    const shownBefore = shown.length
+
+    act(() => {
+      fake.writeExternally({ [entryKey]: JSON.stringify({ count: 5 }) })
+    })
+    await flushPendingWork()
+
+    // The README says the hook shows its confirmed value with the pending sets replayed on it. So it may show 2, the
+    // updater on 1, then 6, the updater on the confirmed 5, and no other value.
+    expect(shown.slice(shownBefore).filter(value => value !== 2 && value !== 6)).toEqual([])
+    expect(result.current[0]).toBe(6)
+  })
+
+  test("starts from the value before the change when the write's read finds that the entry no longer holds the change", async () => {
+    // Fails if the write's read confirms the report without checking the entry: it stores 6. Fails too if the write
+    // starts from what storage holds: it stores 51.
+    const fake = createFakeAsyncStorage({ entries: { [entryKey]: JSON.stringify({ count: 1 }) }, timing: 'microtask' })
+    const definition = definePersistedState('count', fake.asyncStorage)
+    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
+
+    fake.asyncStorage.onChanged.addListener(incrementOnFive(() => setCount))
+
+    const { result } = renderHook(() => {
+      const hook = useAsyncPersistedState<number>(definition, 'count', 0)
+
+      setCount = hook[1]
+
+      return hook
+    })
+
+    await flushPendingWork()
+
+    await act(async () => {
+      fake.writeExternally({ [entryKey]: JSON.stringify({ count: 5 }) })
+      // Another writer moves the entry without a report before the updater's write reads it.
+      fake.stored[entryKey] = JSON.stringify({ count: 50 })
+    })
+    await flushPendingWork()
+
+    expect(countOf(fake.stored[entryKey])).toBe(2)
+    expect(result.current[0]).toBe(2)
+  })
+
+  test('hands the change to the hook before a listener added earlier on the bundled chrome-storage extension adapter', async () => {
+    // Fails if the adapter delivers to the listeners in the order they were added.
+    await chrome.storage.local.set({ [entryKey]: JSON.stringify({ count: 1 }) })
+
+    const definition = definePersistedState('count', chromeLocal)
+    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
+    const listener = incrementOnFive(() => setCount)
+
+    chromeLocal.onChanged.addListener(listener)
+
+    try {
+      renderHook(() => {
+        const hook = useAsyncPersistedState<number>(definition, 'count', 0)
+
+        setCount = hook[1]
+
+        return hook
+      })
+
+      await flushPendingWork()
+
+      const get = vi.mocked(chrome.storage.local.get)
+      const set = vi.mocked(chrome.storage.local.set)
+      const readsBefore = get.mock.calls.length
+
+      await act(async () => {
+        const newValue = JSON.stringify({ count: 5 })
+
+        await chrome.storage.local.set({ [entryKey]: newValue })
+        fireExtensionChange({ [entryKey]: { newValue } }, 'local')
+      })
+      await flushPendingWork()
+
+      const updaterWriteOrder = set.mock.invocationCallOrder.at(-1) ?? 0
+      const readsBeforeUpdaterWrite = get.mock.invocationCallOrder
+        .slice(readsBefore)
+        .filter(order => order < updaterWriteOrder)
+
+      // Both orders end at 6, so only the reads show the order. The hook's report check reads first, then the updater's
+      // write reads. Had the listener run first, the updater's write would have taken its turn before the check. Then
+      // only the write's own read would come before the updater's write.
+      expect(readsBeforeUpdaterWrite).toHaveLength(2)
+    } finally {
+      chromeLocal.onChanged.removeListener(listener)
+    }
+  })
+
   test('starts from the reported value on the bundled extension adapter, whatever the listener order', async () => {
     await chrome.storage.local.set({ [entryKey]: JSON.stringify({ count: 1 }) })
 
