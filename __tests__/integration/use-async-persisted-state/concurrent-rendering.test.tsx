@@ -2,7 +2,7 @@ import { useAsyncPersistedState } from '../../../src'
 import React, { Suspense, startTransition, useLayoutEffect, useState } from 'react'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { createRoot } from 'react-dom/client'
-import type { AsyncPersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
+import type { AsyncPersistedStateDefinition, UseAsyncPersistedState, UsePersistedState } from '../../../src/@types/hook'
 import {
   Suspender,
   type SuspenseGate,
@@ -376,9 +376,21 @@ const DiscardedMountConsumer = ({ definition }: { definition: AsyncPersistedStat
   return <span data-testid="value">{count}</span>
 }
 
+let updaterFromDiscardedMount: UseAsyncPersistedState<number>[1] | undefined
+
+// A component of its own, because React logs the not-mounted warning once per component name.
+const DiscardedMountUpdaterConsumer = ({ definition }: { definition: AsyncPersistedStateDefinition }) => {
+  const [count, setCount] = useAsyncPersistedState<number>(definition, 'beta', 0)
+
+  updaterFromDiscardedMount ??= setCount
+
+  return <span data-testid="value">{count}</span>
+}
+
 describe('a setter kept from a mount React discarded', () => {
   beforeEach(() => {
     setterFromDiscardedMount = undefined
+    updaterFromDiscardedMount = undefined
   })
 
   test('writes a plain value without a warning that the component has not mounted', async () => {
@@ -394,6 +406,29 @@ describe('a setter kept from a mount React discarded', () => {
     })
 
     expect(readEntry()).toEqual({ beta: 77 })
+    expect(notMountedWarnings(consoleError)).toEqual([])
+  })
+
+  test("starts an updater from what storage holds and logs no warning, when called after that render's first microtask", async () => {
+    // Fails if the setter still acts as during the render once that render has settled, so React warns. Fails too if
+    // the updater starts from the discarded mount's value: it stores 1.
+    const consoleError = vi.spyOn(console, 'error')
+    const { entryKey, stored, readEntry, definition } = setupAsync({ beta: 50 }, { ownChanges: 'unreported' })
+    const { holdBackMount, commitMount } = renderWithHeldBackMount(
+      <DiscardedMountUpdaterConsumer definition={definition} />,
+    )
+
+    await holdBackMount()
+    await commitMount()
+
+    // Written past the fake's reports, so only a read of storage finds 80.
+    stored[entryKey] = JSON.stringify({ beta: 80 })
+
+    await act(async () => {
+      await updaterFromDiscardedMount?.(previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ beta: 81 })
     expect(notMountedWarnings(consoleError)).toEqual([])
   })
 })

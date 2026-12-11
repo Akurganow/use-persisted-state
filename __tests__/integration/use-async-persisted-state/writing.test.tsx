@@ -40,6 +40,37 @@ describe('functional updates', () => {
     expect(result.current[0]).toBe(2)
     expect(readEntry()).toEqual({ count: 2 })
   })
+
+  test('calls an updater once to show it, once on each replay before its turn, and once at its turn', async () => {
+    // Fails if a replay calls the updater more than once: the log holds an extra call on 7.
+    const failure = new Error('set failed')
+    const { entryKey, set, writeExternally, readEntry, definition } = setupAsync(
+      { count: 10 },
+      { ownChanges: 'unreported' },
+    )
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'count', 0))
+    const updater = vi.fn((previous: number) => previous + 1)
+
+    await flushPendingWork()
+    set.mockRejectedValueOnce(failure)
+
+    await act(async () => {
+      // The report's check takes its turn first, so it confirms 20 while both sets are pending.
+      writeExternally({ [entryKey]: JSON.stringify({ count: 20 }) })
+
+      const failedWrite = result.current[1](7)
+      const updaterWrite = result.current[1](updater)
+
+      await expect(failedWrite).rejects.toBe(failure)
+      await updaterWrite
+    })
+
+    // The hook calls the updater on 7 to show it. The check confirms 20, and its replay applies the plain 7 still
+    // pending, then calls the updater on 7. The write of 7 fails, and its replay calls the updater on the confirmed 20.
+    // The updater's turn calls it on 20 and stores 21. The landing of its own write calls it no more.
+    expect(updater.mock.calls).toEqual([[7], [7], [20], [20]])
+    expect(readEntry()).toEqual({ count: 21 })
+  })
 })
 
 describe('setter identity', () => {
@@ -207,6 +238,41 @@ describe('a definition made on every render', () => {
     })
 
     expect(JSON.parse(fake.stored['persisted_state_hook:fresh'])).toEqual({ a: 8 })
+  })
+
+  test('lets writes from two renders overlap, so the later one drops the key the earlier one stored', async () => {
+    // Fails if the definitions of one name made in two renders share one write queue: the entry keeps both keys. The
+    // README documents this limitation, so a change that removes it changes the README too.
+    const fake = createFakeAsyncStorage({ timing: 'microtask' })
+    const { result, rerender } = renderHook(() => {
+      const definition = definePersistedState('fresh', fake.asyncStorage)
+
+      return {
+        setA: useAsyncPersistedState<number>(definition, 'a', 0)[1],
+        setB: useAsyncPersistedState<number>(definition, 'b', 0)[1],
+      }
+    })
+
+    await flushPendingWork()
+    fake.holdWrites()
+
+    // Each render makes a definition with its own write queue. Each write reads the entry before the other lands, so
+    // each merges its key into an entry without the other's key, and the write of `b` lands last.
+    const firstRenderWrite = startWrite(() => result.current.setA(1))
+
+    await flushPendingWork()
+    rerender()
+
+    const secondRenderWrite = startWrite(() => result.current.setB(2))
+
+    await flushPendingWork()
+    await act(async () => {
+      fake.releaseWrites()
+      await firstRenderWrite
+      await secondRenderWrite
+    })
+
+    expect(JSON.parse(fake.stored['persisted_state_hook:fresh'])).toEqual({ b: 2 })
   })
 })
 

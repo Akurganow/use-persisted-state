@@ -203,6 +203,28 @@ const OrderedHolder = ({
   )
 }
 
+/**
+ * Gives two `+1` updaters from its first layout effect. It records when each write settles and when its passive effect
+ * runs, so a test can check that both writes took their turn before the passive effects.
+ */
+const TwoLayoutUpdaters = ({ definition, order }: { definition: AsyncPersistedStateDefinition; order: string[] }) => {
+  const [count, setCount] = useAsyncPersistedState<number>(definition, 'a', 0)
+  const hasSet = React.useRef(false)
+
+  useLayoutEffect(() => {
+    if (hasSet.current) return
+
+    hasSet.current = true
+    void setCount(previous => previous + 1).then(() => order.push('first write settled'))
+    void setCount(previous => previous + 1).then(() => order.push('second write settled'))
+  }, [setCount, order])
+  useEffect(() => {
+    order.push('passive effect')
+  }, [order])
+
+  return <span>{count}</span>
+}
+
 // The scenario needs a backend that answers within microtasks: only then does the queued write settle before the
 // visit's passive effects run, so the fake answers in microtasks here and in a macrotask everywhere else.
 describe('an update whose queued write runs before its visit has run its effects', () => {
@@ -251,6 +273,43 @@ describe('an update whose queued write runs before its visit has run its effects
 
       expect(container.textContent).toBe('11')
       expect(fixture.readEntry()).toEqual({ a: 11 })
+    } finally {
+      root.unmount()
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = wasActEnvironment
+    }
+  })
+
+  test("starts a later updater's write from what storage holds, though an earlier write landed and confirmed a value", async () => {
+    // Fails if the write starts from the confirmed 11 before the passive effects have run: it stores 12.
+    // This test runs outside `act`, because `act` would flush the passive effects before the write queue settles.
+    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const wasActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT
+    const fixture = setupAsync({ a: 10 }, { ownChanges: 'unreported', timing: 'microtask' })
+    const landWrite = fixture.set.getMockImplementation()
+
+    if (!landWrite) throw new Error('the fake has no set implementation')
+
+    const order: string[] = []
+    const container = document.createElement('div')
+    const root = createRoot(container)
+
+    fixture.set.mockImplementationOnce(async items => {
+      await landWrite(items)
+      // Another writer moves `a` without a report right after the first write stores 11. The hook then confirms 11, and
+      // the second write takes its turn after that.
+      fixture.stored[fixture.entryKey] = JSON.stringify({ a: 50 })
+    })
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = false
+
+    try {
+      root.render(<TwoLayoutUpdaters definition={fixture.definition} order={order} />)
+
+      // The passive effect comes last, so both writes took their turn before the hook's passive effects ran.
+      await vi.waitFor(() => expect(order).toEqual(['first write settled', 'second write settled', 'passive effect']), {
+        interval: 1,
+      })
+
+      expect(fixture.readEntry()).toEqual({ a: 51 })
     } finally {
       root.unmount()
       actEnvironment.IS_REACT_ACT_ENVIRONMENT = wasActEnvironment

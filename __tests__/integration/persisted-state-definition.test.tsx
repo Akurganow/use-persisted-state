@@ -5,6 +5,7 @@ import type { AsyncStorage, Storage, StorageChangeListener } from '../../src'
 import { clearPersistedState, definePersistedState, useAsyncPersistedState, usePersistedState } from '../../src'
 import { local as asyncStorage } from '../../src/storages/browser-storage'
 import syncStorage from '../../src/storages/local-storage'
+import { startWrite } from '../helpers/outcomes'
 import { countRenders, createCountingStorage, settle } from '../helpers/render-loop'
 
 const SYNC_ENTRY = 'persisted_state_hook:sync-definition'
@@ -343,6 +344,38 @@ describe('a hook given a definition of another storage or another name', () => {
       expect(result.current[0]).toBe(101)
       expect(stored(second)).toEqual({ k: 101 })
       expect(stored(first)).toEqual({ k: 1 })
+    },
+  )
+
+  test.each(scenarios)(
+    'an asynchronous hook switched to $label has no value, so an updater given before the new load waits for it',
+    async ({ build }) => {
+      // Fails if the hook keeps its value across the switch: it shows 2, the updater on 1.
+      const { first, second } = build()
+
+      seed(first, 1)
+      seed(second, 100)
+
+      const firstDefinition = definePersistedState(first.name, first.memory.async)
+      const secondDefinition = definePersistedState(second.name, second.memory.async)
+      const { result, rerender } = renderHook(({ definition }) => useAsyncPersistedState(definition, 'k', 0), {
+        initialProps: { definition: firstDefinition },
+      })
+
+      await waitFor(() => expect(result.current[0]).toBe(1))
+
+      rerender({ definition: secondDefinition })
+
+      // No `await` sits between `rerender` and `startWrite`, so no microtask runs, and the new load has not landed.
+      const write = startWrite(() => result.current[1](previous => previous + 1))
+
+      // The updater waits, so the hook shows its initial 0.
+      expect(result.current[0]).toBe(0)
+
+      await act(() => write)
+
+      expect(result.current[0]).toBe(101)
+      expect(stored(second)).toEqual({ k: 101 })
     },
   )
 })
