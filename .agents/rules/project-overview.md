@@ -63,6 +63,15 @@ The release loop relies on these invariants:
   `before:github:release` hook publishes only after the release commit and tag reach `origin/main`.
 - `scripts/publish-release.mjs` is idempotent. It skips an existing exact version, treats only a 404
   as absent, and fails on every other registry lookup error.
+- The `checks` job of `release.yml` runs the checks and holds only `contents: read`. No
+  `.release-it.js` hook runs a check, because hooks run with the publish rights.
+- The `release` job publishes the `lib/` that the `checks` job built, with
+  `npm publish --ignore-scripts`, so nothing rebuilds with the publish rights. No check or build
+  runs with the publish rights. The split does not protect `lib/` itself, because the `checks` job's
+  dependencies can still change it.
+- release-it bumps the version with `npm version`, which runs the `preversion`, `version` and
+  `postversion` scripts with the publish rights. `package.json` defines none of them. Do not add
+  them.
 - The deploy key can bypass the branch ruleset and its pushes start workflows, so the release commit
   carries `[skip ci]` to prevent a release loop.
 - The workflow stays at `.github/workflows/release.yml`, the filename bound to npm trusted publishing.

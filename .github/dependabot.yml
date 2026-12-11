@@ -2,7 +2,12 @@ version: 2
 
 updates:
   - package-ecosystem: npm
-    directory: /
+    # scripts/smoke-consumer pins what the smoke check installs. When the root's
+    # @plq/is or React peer range and those pins stop matching, check:smoke fails
+    # until both match again.
+    directories:
+      - /
+      - /scripts/smoke-consumer
     schedule:
       interval: weekly
     # A package published less than two weeks ago is not offered. Compromised
@@ -41,7 +46,6 @@ updates:
         patterns:
           - release-it
           - '@release-it/*'
-          - dotenv-cli
     ignore:
       # The type check must not offer Node APIs that Node 24, the lowest Node in `engines`, lacks.
       - dependency-name: '@types/node'

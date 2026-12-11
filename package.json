@@ -100,7 +100,6 @@
     "check:types": "tsc -p tsconfig.package.json --noEmit",
     "prepublishOnly": "npm run build",
     "format": "biome format --write",
-    "release": "dotenv release-it",
     "demo": "vite",
     "demo:build": "vite build",
     "demo:preview": "vite preview"
@@ -141,7 +140,6 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "dotenv-cli": "^11.1.0",
     "jsdom": "^31.0.1",
     "publint": "^0.3.25",
     "react": "^19.3.1",
