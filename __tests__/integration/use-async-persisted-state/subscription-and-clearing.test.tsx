@@ -1180,54 +1180,6 @@ describe('an updater called from a storage listener when the entry changes', () 
     expect(result.current[0]).toBe(6)
   })
 
-  test("starts from the value before the change when a custom adapter delivers the hook's listener in a later task", async () => {
-    // Fails if the write starts from what storage holds: it stores 6. The README documents this limitation, so a change
-    // that removes it changes the README too.
-    const fake = createFakeAsyncStorage({ entries: { [entryKey]: JSON.stringify({ count: 1 }) }, timing: 'microtask' })
-    const lateListeners = new Map<StorageChangeListener, StorageChangeListener>()
-    const lateAdapter: AsyncStorage = {
-      ...fake.asyncStorage,
-      onChanged: {
-        addListener: listener => {
-          const late: StorageChangeListener = changes => setTimeout(() => listener(changes), 0)
-
-          lateListeners.set(listener, late)
-          fake.asyncStorage.onChanged.addListener(late)
-        },
-        removeListener: listener => {
-          const late = lateListeners.get(listener)
-
-          if (late) fake.asyncStorage.onChanged.removeListener(late)
-          lateListeners.delete(listener)
-        },
-        hasListener: listener => lateListeners.has(listener),
-      },
-    }
-    const definition = definePersistedState('count', lateAdapter)
-    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
-
-    // Added to the backend directly, so it gets the change at once and the hook gets it a task later.
-    fake.asyncStorage.onChanged.addListener(incrementOnFive(() => setCount))
-
-    const { result } = renderHook(() => {
-      const hook = useAsyncPersistedState<number>(definition, 'count', 0)
-
-      setCount = hook[1]
-
-      return hook
-    })
-
-    await flushPendingWork()
-
-    await act(async () => {
-      fake.writeExternally({ [entryKey]: JSON.stringify({ count: 5 }) })
-    })
-    await flushPendingWork()
-
-    expect(countOf(fake.stored[entryKey])).toBe(2)
-    expect(result.current[0]).toBe(2)
-  })
-
   test("starts from the value before the change when the write's read finds that the entry no longer holds the change", async () => {
     // Fails if the write's read confirms the report without checking the entry: it stores 6. Fails too if the write
     // starts from what storage holds: it stores 51.

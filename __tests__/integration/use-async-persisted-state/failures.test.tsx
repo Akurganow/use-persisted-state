@@ -315,7 +315,7 @@ describe('write failures', () => {
     expect(result.current[0]).toBe(decoded)
   })
 
-  test('starts the next updater from what storage held after a failed one', async () => {
+  test('shows the value from before a failed updater at once, and lands the next updater on it', async () => {
     const failure = new Error('set failed')
     const { set, readEntry, definition } = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))

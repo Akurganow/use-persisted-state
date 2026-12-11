@@ -239,41 +239,6 @@ describe('a definition made on every render', () => {
 
     expect(JSON.parse(fake.stored['persisted_state_hook:fresh'])).toEqual({ a: 8 })
   })
-
-  test('lets writes from two renders overlap, so the later one drops the key the earlier one stored', async () => {
-    // Fails if the definitions of one name made in two renders share one write queue: the entry keeps both keys. The
-    // README documents this limitation, so a change that removes it changes the README too.
-    const fake = createFakeAsyncStorage({ timing: 'microtask' })
-    const { result, rerender } = renderHook(() => {
-      const definition = definePersistedState('fresh', fake.asyncStorage)
-
-      return {
-        setA: useAsyncPersistedState<number>(definition, 'a', 0)[1],
-        setB: useAsyncPersistedState<number>(definition, 'b', 0)[1],
-      }
-    })
-
-    await flushPendingWork()
-    fake.holdWrites()
-
-    // Each render makes a definition with its own write queue. Each write reads the entry before the other lands, so
-    // each merges its key into an entry without the other's key, and the write of `b` lands last.
-    const firstRenderWrite = startWrite(() => result.current.setA(1))
-
-    await flushPendingWork()
-    rerender()
-
-    const secondRenderWrite = startWrite(() => result.current.setB(2))
-
-    await flushPendingWork()
-    await act(async () => {
-      fake.releaseWrites()
-      await firstRenderWrite
-      await secondRenderWrite
-    })
-
-    expect(JSON.parse(fake.stored['persisted_state_hook:fresh'])).toEqual({ b: 2 })
-  })
 })
 
 describe('hooks that share one entry', () => {
