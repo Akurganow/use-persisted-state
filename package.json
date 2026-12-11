@@ -91,7 +91,7 @@
     "test:functional": "vitest run --project functional",
     "test:e2e": "playwright test",
     "test:watch": "vitest",
-    "lint": "biome check",
+    "lint": "biome check --error-on-warnings",
     "lint:fix": "biome check --write",
     "check:package": "node scripts/check-package.mjs",
     "check:publint": "publint",

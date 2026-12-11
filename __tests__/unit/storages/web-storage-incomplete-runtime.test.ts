@@ -27,8 +27,6 @@ describe('web storage on a runtime with half the DOM event API', () => {
 
     const subscriptions = addEventListener.mock.calls.filter(([type]) => type === 'storage').length
 
-    addEventListener.mockRestore()
-
     expect(subscriptions).toBe(0)
 
     // Nothing was taken, so releasing the last listener has nothing to undo —

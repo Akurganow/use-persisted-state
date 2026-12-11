@@ -1,0 +1,21 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// Checks function declarations and functions assigned to a variable. Object and class methods are not checked.
+// A hook called only inside a nested function counts as a call here. Biome's useHookAtTopLevel rule reports such a
+// nested hook call.
+// A hook call is `use`, `useX`, or `Namespace.useX` with a PascalCase namespace, as in React's own hooks lint rule,
+// so `app.use()` and `vi.useFakeTimers()` do not count.
+or {
+  JsFunctionDeclaration(id=$name, body=$body),
+  JsFunctionExportDefaultDeclaration(id=$name, body=$body),
+  JsVariableDeclarator(id=$name, initializer=JsInitializerClause(expression=or {
+    JsArrowFunctionExpression(body=$body),
+    JsFunctionExpression(body=$body)
+  }))
+} where {
+  $name <: r"use[A-Z].*",
+  // GritQL binds each capturing group to a variable, so the groups here must be non-capturing.
+  $body <: not contains JsCallExpression(callee=$callee) where { $callee <: r"(?:[A-Z]\w*\.)?use(?:[A-Z]\w*)?" },
+  register_diagnostic(span=$name, message="use-prefix-calls-hook: this function has a `use` prefix but calls no hook. Rename the function, or call the hook it is meant to wrap. The prefix marks a real React hook: see Naming in .agents/rules/javascript-typescript-guidelines.md.")
+}

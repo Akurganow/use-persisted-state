@@ -1,0 +1,25 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// Each alternation is grouped: without the group, Biome also matches a longer name such as `chromeVersion`.
+pattern backend_name() { r"(?:localStorage|sessionStorage|chrome|browser)" }
+pattern global_object() { r"(?:globalThis|globalThis\.window)" }
+
+// Matches a reference by its name alone, because a pattern cannot see scope. A reference to a local variable with a
+// backend's name fires too, and the message asks for a rename. Property keys and type members are not matched, so an
+// option called `browser` stays legal. A bare `window.localStorage` is left to Biome's useGlobalThis rule, which
+// already rejects `window`. Computed keys, such as `browserWindow[area]`, and aliases of globalThis are not matched.
+or {
+  JsReferenceIdentifier() as $ref,
+  JsStaticMemberExpression(object=global_object(), member=$ref),
+  JsVariableDeclarator(id=$pattern, initializer=JsInitializerClause(expression=global_object())) where {
+    // Without this inner check, `contains` binds the first property only, and a backend name after it is missed.
+    $pattern <: contains or {
+      JsObjectBindingPatternProperty(member=$ref),
+      JsObjectBindingPatternShorthandProperty(identifier=$ref)
+    } where { $ref <: backend_name() }
+  }
+} where {
+  $ref <: backend_name(),
+  register_diagnostic(span=$ref, message="no-backend-global: core code uses the name of a storage backend. Dependency inversion keeps every backend in an adapter in src/storages/ (.agents/rules/code-design-best-practices.md). Reach this backend through its Storage or AsyncStorage adapter. If this is a local variable, rename it.")
+}

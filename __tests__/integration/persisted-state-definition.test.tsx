@@ -171,7 +171,7 @@ describe('clearPersistedState', () => {
       removal = clearPersistedState(definition)
       write = result.current[1](7)
     })
-    await waitFor(() => expect(finishRemoval).toBeDefined())
+    await waitFor(() => expect(finishRemoval).toBeTypeOf('function'))
     await act(async () => {
       finishRemoval?.()
       await Promise.all([removal, write])
