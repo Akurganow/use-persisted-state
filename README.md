@@ -163,7 +163,7 @@ A hook whose functional `initialValue` throws while it resets makes the call thr
 Create each definition once, at module scope, and create the storage object once too. Creating a definition or a storage on every render has these effects:
 
 - A synchronous definition created on every render makes the hook renew its storage subscription and read the entry again on every render.
-- An asynchronous definition created on every render starts a separate queue of writes on each render. Writes from different renders can then overlap and drop each other's keys. The report checks of a hook do not order those writes either, so an updater can start from a value a report has replaced.
+- An asynchronous definition created on every render starts a separate queue of writes on each render. Writes from different renders can then overlap and drop each other's keys.
 - Either kind gives the setter a new identity on every render.
 - On a storage that does not report its own writes, a definition created during render can leave hooks unaware of its writes and its clears. Each render's definition delivers only to the hooks that subscribed through it.
 - A storage object created on every render makes either hook throw "Maximum update depth exceeded" on its next render, or at mount under StrictMode.
