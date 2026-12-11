@@ -53,6 +53,7 @@ On Linux, add `--with-deps` to install their system libraries too.
 | `lib/` | Build output produced by `tsc` — never edit it by hand |
 | `esm/`, `storages/` | Hand-written wrappers over `lib/` — see [packaging](docs/packaging.md) |
 | `scripts/` | Package checks run by `npm run check:package` |
+| `biome-plugins/` | Lint plugins that catch defects reviews kept finding, with their fixtures — see [Lint plugins](#lint-plugins) |
 
 The supported API is the package root and the documented storage adapter entry points. Legacy
 `./lib/*` and compatibility `./src/*` paths remain resolvable; changes to them require the
@@ -76,6 +77,35 @@ untouched.
 | Build in watch mode | `npm run build:watch` |
 | Check what would be published | `npm run check:package` (needs `npm run build` first) |
 | Run the demo app | `npm run demo` |
+
+### Lint plugins
+
+`npm run lint` runs the GritQL plugins in `biome-plugins/` as lint rules. A pattern sees syntax only: it cannot
+read the file path or types. To limit a plugin to some paths, list them in its `includes` in `biome.json`. Biome
+has no test runner for plugins, so each plugin has a fixture that `npm run lint` checks. To add a plugin:
+
+1. Write `biome-plugins/<plugin-name>.grit`. The file name is the rule name in `lint/plugin/<plugin-name>`.
+   `npx biome inspect file <path>` prints the syntax tree of a file, which names the nodes a pattern can match.
+   Group an alternation in a regex, as in `r"(?:chrome|browser)"`. Without the group, a longer name such as
+   `chromeVersion` matches too.
+2. Start each diagnostic message with `<plugin-name>:`. Biome's diagnostic header shows only `plugin`.
+3. Register the plugin under `plugins` in `biome.json`. If you limit it with `includes`, add the fixture's path
+   to that `includes` list too.
+4. Write `biome-plugins/fixtures/<plugin-name>.ts` with a part that fires and a part that stays quiet.
+   Biome lints the fixture but nothing compiles or runs it.
+5. Put `// biome-ignore lint/plugin/<plugin-name>: <reason>` above each line that should fire.
+
+If the plugin stops firing on a suppressed line, Biome reports the suppression as unused. That report is a
+warning, and `npm run lint` runs `biome check --error-on-warnings`, so the warning fails it. Any other Biome
+warning fails `npm run lint` too, including a warning that a Biome upgrade adds. `npm run lint:fix` reports the
+warning and exits 0. If the plugin fires on the quiet part, its own error fails `npm run lint`.
+
+An unused suppression in a fixture means that the plugin did not fire on that line. Check these, from the configuration to the pattern:
+
+1. The plugin is registered under `plugins` in `biome.json`.
+2. The plugin's `includes`, if it has one, lists the fixture.
+3. The name after `lint/plugin/` matches the plugin's file name.
+4. The pattern still matches the line.
 
 ## Testing
 

@@ -23,9 +23,6 @@ describe('web storage DOM subscription', () => {
 
     const releases = removeEventListener.mock.calls.filter(([type]) => type === 'storage').length
 
-    addEventListener.mockRestore()
-    removeEventListener.mockRestore()
-
     expect(subscriptions).toBe(1)
     expect(releases).toBe(1)
   })
@@ -36,8 +33,6 @@ describe('web storage DOM subscription', () => {
     createWebStorage(localStorage)
 
     const subscriptions = addEventListener.mock.calls.filter(([type]) => type === 'storage').length
-
-    addEventListener.mockRestore()
 
     expect(subscriptions).toBe(0)
   })

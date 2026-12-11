@@ -6,8 +6,33 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["src/**", "__tests__/**", "demo/src/**", "esm/**", "storages/**", "scripts/**", "*.mjs", "*.js"]
+    "includes": [
+      "src/**",
+      "__tests__/**",
+      "demo/src/**",
+      "esm/**",
+      "storages/**",
+      "scripts/**",
+      "biome-plugins/**",
+      "*.mjs",
+      "*.js"
+    ]
   },
+  "plugins": [
+    {
+      "path": "./biome-plugins/no-backend-global.grit",
+      "includes": ["src/**", "!src/storages/**", "biome-plugins/fixtures/no-backend-global.ts"]
+    },
+    "./biome-plugins/use-prefix-calls-hook.grit",
+    {
+      "path": "./biome-plugins/no-to-be-defined.grit",
+      "includes": ["__tests__/**", "biome-plugins/fixtures/no-to-be-defined.ts"]
+    },
+    {
+      "path": "./biome-plugins/no-manual-mock-restore.grit",
+      "includes": ["__tests__/**", "biome-plugins/fixtures/no-manual-mock-restore.ts"]
+    }
+  ],
   "formatter": {
     "enabled": true,
     "indentStyle": "space",

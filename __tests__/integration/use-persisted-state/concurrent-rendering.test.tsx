@@ -904,7 +904,7 @@ describe('a setter that escaped a render React discarded', () => {
 
     await holdBackKeyChange()
 
-    expect(escapedSetter).toBeDefined()
+    expect(escapedSetter).toBeTypeOf('function')
 
     act(() => {
       escapedSetter?.(99)
