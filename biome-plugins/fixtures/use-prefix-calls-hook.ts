@@ -39,6 +39,13 @@ export function useResolved(promise: Promise<number>): number {
   return React.use(promise)
 }
 
+export function useSplitCallee(): number {
+  const [value] = React
+    // A comment and a line break inside the callee must not hide the hook call from the plugin.
+    .useState(0)
+  return value
+}
+
 export function useDoubleCounter(): number {
   return useCounter() * 2
 }
