@@ -1,6 +1,6 @@
 import type { PersistedStateDefinition, UsePersistedState } from './@types/hook'
 
-import { requireSyncDefinition } from './utils/definition'
+import { requireSyncDefinition } from './utils/sync-definition'
 import useStorageHandler from './utils/use-storage-handler'
 import useKeyRecordState from './utils/use-key-record-state'
 

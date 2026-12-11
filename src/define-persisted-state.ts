@@ -1,10 +1,8 @@
 import type { AsyncPersistedStateDefinition, PersistedStateDefinition } from './@types/hook'
 import type { AsyncStorage, Storage } from './@types/storage'
 
-import { createAsyncDefinition } from './utils/async-definition'
 import { toPublicAsyncDefinition, toPublicSyncDefinition } from './utils/definition'
 import isAsyncStorage from './utils/is-async-storage'
-import { createSyncDefinition } from './utils/sync-definition'
 
 /**
  * Binds a name to a synchronous storage. Pass the result to `usePersistedState` and to `clearPersistedState`.
@@ -33,9 +31,11 @@ export default function definePersistedState(
   name: string,
   storage: Storage | AsyncStorage,
 ): PersistedStateDefinition | AsyncPersistedStateDefinition {
+  // The first hook or clear that gets the definition builds the internal one, so this module loads the code of
+  // neither kind.
   if (isAsyncStorage(storage)) {
-    return toPublicAsyncDefinition(createAsyncDefinition(name, storage))
+    return toPublicAsyncDefinition({ kind: 'async', name, storage, built: undefined })
   }
 
-  return toPublicSyncDefinition(createSyncDefinition(name, storage))
+  return toPublicSyncDefinition({ kind: 'sync', name, storage, built: undefined })
 }

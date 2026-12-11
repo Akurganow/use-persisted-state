@@ -3,10 +3,10 @@ import { useCallback, useEffect } from 'react'
 
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@types/hook'
 
-import { requireAsyncDefinition } from './utils/definition'
 import {
   type AsyncKeyRecord,
   confirmValue,
+  requireAsyncDefinition,
   type SkipCounts,
   type VisitRun,
   type WaitingReport,

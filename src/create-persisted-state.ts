@@ -14,7 +14,8 @@ import usePersistedState from './use-persisted-state'
  */
 export default function createPersistedState(name: string, storage: Storage): [PersistedState, () => void] {
   const definition = createSyncDefinition(name, storage, KEY_ONLY_VISIT_SCOPE)
-  const publicDefinition = toPublicSyncDefinition(definition)
+  // Prebuilt with the key-only scope, which the declaration does not record, so the hook never builds its own.
+  const publicDefinition = toPublicSyncDefinition({ kind: 'sync', name, storage, built: definition })
   // biome-ignore lint/correctness/noComponentHookFactories: the deprecated API returns a hook; removed in 4.0.0 (#1018)
   const useBoundPersistedState: PersistedState = (key, initialValue) =>
     usePersistedState(publicDefinition, key, initialValue)

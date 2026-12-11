@@ -43,6 +43,10 @@ the core sees one uniform contract.
 
 Never leak a backend's quirks inward, and never widen a core type to accommodate one adapter.
 
+Only a storage adapter may act at import. Every other module only declares, requires and exports, so
+bundlers can leave out what a consumer does not use. A new adapter adds its files to `sideEffects` in
+`package.json`, as [packaging](../../docs/packaging.md#keeping-the-sideeffects-list-complete) describes.
+
 ### Clean code
 
 - Give each function a coherent responsibility; split it when that reduces reasoning and change cost.
