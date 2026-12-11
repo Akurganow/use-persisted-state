@@ -361,8 +361,9 @@ export function createAsyncDefinition(
    * Logs a set and queues its write. The set shows at once, unless it is an updater with no value to start from yet:
    * that one shows once the record has a value. When the write lands, the set leaves the log and the stored item
    * becomes the confirmed value. When it fails, the set leaves the log and the rest replays on the confirmed value,
-   * with no read. A confirmed value and a failed set each replay the log. An updater can run on each replay before its
-   * write takes its turn, and runs once at that turn, so it must be pure.
+   * with no read. A confirmed value and a failed set each replay the log. Before its write takes its turn, an updater
+   * runs on each replay that has a value to apply it to. At that turn it runs once, unless reading storage fails first.
+   * The updater must therefore be pure.
    */
   const enqueue = async <T>(
     target: AsyncKeyRecord<T>,
