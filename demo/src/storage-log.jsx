@@ -74,10 +74,12 @@ export function logStorage(name, storage) {
 
       if (typeof result?.then === 'function') {
         // These handlers only read the result for the log. The library gets the storage's own promise and handles its
-        // rejection, so the handlers ignore it.
+        // rejection. A hook's load reports a rejected read only to the console, so the log shows the rejection too.
         result.then(
           items => logItems(keys, items),
-          () => {},
+          error => {
+            for (const key of [keys].flat()) addLine(name, `get ${JSON.stringify(key)} → failed: ${error}`)
+          },
         )
       } else {
         logItems(keys, result)
@@ -164,7 +166,8 @@ export function StorageLog({ storageName }) {
         </li>
         <li>
           <code>failed</code>: the page had an uncaught error or an unhandled rejection, or the Async Storage example
-          caught a rejection.
+          caught a rejection. A <code>get</code> line of the Async Storage example ends with <code>failed</code> when
+          the read rejects.
         </li>
       </ul>
       <pre

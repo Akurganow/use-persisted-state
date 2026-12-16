@@ -10,8 +10,8 @@ import { logFailure, logStorage } from '../storage-log'
 
 let listeners = []
 
-// This set holds the keys that this storage last saw holding a value. A clear in another tab names no key, so these
-// keys are the only record of what the clear removed.
+// This set holds the keys that this storage saw holding a value and has not reported as removed. A clear in another
+// tab names no key, so these keys are the only record of what the clear removed.
 const presentKeys = new Set()
 
 function notePresence(key, value) {
@@ -78,10 +78,13 @@ const storage = {
       for (const key of [keys].flat()) {
         const item = localStorage.getItem(key)
 
-        notePresence(key, item)
+        // Only `null` means that nothing is stored. An empty string is a stored value. A read that finds nothing does
+        // not forget the key. Another tab may have cleared the storage area already, and the event of that clear has
+        // still to report the key.
+        if (item === null) continue
 
-        // Only `null` means that nothing is stored. An empty string is a stored value.
-        if (item !== null) result[key] = item
+        presentKeys.add(key)
+        result[key] = item
       }
 
       resolve(result)
@@ -113,12 +116,12 @@ const storage = {
       for (const key of [keys].flat()) {
         const oldValue = localStorage.getItem(key)
 
-        notePresence(key, null)
-
-        // A reported removal resets every hook on the key, so a key that held nothing is not reported.
+        // A reported removal resets every hook on the key, so a key that held nothing is not reported. The storage
+        // does not forget the key either, for the reason that `get` gives.
         if (oldValue === null) continue
 
         localStorage.removeItem(key)
+        notePresence(key, null)
 
         changes[key] = {
           oldValue,
