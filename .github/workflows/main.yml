@@ -12,9 +12,10 @@ permissions:
   contents: read
 
 jobs:
-  # One chain of lint, test and build for each operating system, so a job waits only for the jobs of its own
-  # system. A matrix job that `needs` another matrix job waits for every system. Each `name` is a status check
-  # that the `main` branch requires, so a rename needs the same change in the branch ruleset.
+  # Lint, test and build form one chain for each operating system, so a job waits only for the jobs of its own
+  # operating system. A matrix job that `needs` another matrix job waits for every operating system. A failure in
+  # one chain does not stop the other chains, and `node-26` and `e2e` wait for the Ubuntu lint only. Each `name`
+  # is a status check that the `main` branch requires, so a rename needs the same change in the branch ruleset.
   lint-ubuntu:
     name: lint (ubuntu-latest)
     timeout-minutes: 60
@@ -156,6 +157,7 @@ jobs:
   build-ubuntu:
     name: build (ubuntu-latest)
     needs: [test-ubuntu]
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps: &build-steps
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,11 +185,13 @@ jobs:
   build-macos:
     name: build (macos-latest)
     needs: [test-macos]
+    timeout-minutes: 60
     runs-on: macos-latest
     steps: *build-steps
 
   build-windows:
     name: build (windows-latest)
     needs: [test-windows]
+    timeout-minutes: 60
     runs-on: windows-latest
     steps: *build-steps
