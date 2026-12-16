@@ -1,10 +1,29 @@
 import React from 'react'
 import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
+import { logFailure, logStorage } from '../storage-log'
+
+// This is a minimal custom adapter over localStorage. It leaves out two things that docs/storage-api.md describes:
+// - It does not queue a write that a listener makes while the adapter delivers a change. The example at
+//   docs/storage-api.md#example does that, with a cap of 100 changes.
+// - It does not check a keyed event for lateness, which "A late event is dropped" under "Contract notes" describes.
+// A comment in the `storage` listener below names one more difference from that document.
 
 let listeners = []
 
+// This set holds the keys that this storage saw holding a value and has not reported as removed. A clear in another
+// tab names no key, so these keys are the only record of what the clear removed.
+const presentKeys = new Set()
+
+function notePresence(key, value) {
+  if (value === null) {
+    presentKeys.delete(key)
+  } else {
+    presentKeys.add(key)
+  }
+}
+
 // A listener can throw, as a hook's does when its initial value throws during a reset. The others still have to run.
-function fireStorageEvent(changes) {
+function deliverChanges(changes) {
   const errors = []
 
   for (const listener of listeners) {
@@ -20,16 +39,35 @@ function fireStorageEvent(changes) {
 }
 
 globalThis.addEventListener('storage', event => {
-  if (event.key) {
-    const changes = {
-      [event.key]: {
-        newValue: event.newValue,
-        oldValue: event.oldValue,
-      },
+  // This check also drops a keyed event that carries no `storageArea`. "A clear names no key" under "Contract notes" in
+  // docs/storage-api.md says how the bundled adapters deliver such an event.
+  if (event.storageArea !== localStorage) return
+
+  if (event.key === null) {
+    const changes = {}
+
+    for (const key of presentKeys) {
+      if (localStorage.getItem(key) !== null) continue
+
+      notePresence(key, null)
+
+      // The browser does not report the value that the clear removed.
+      changes[key] = { oldValue: null, newValue: null }
     }
 
-    fireStorageEvent(changes)
+    if (Object.keys(changes).length > 0) deliverChanges(changes)
+
+    return
   }
+
+  notePresence(event.key, event.newValue)
+
+  deliverChanges({
+    [event.key]: {
+      newValue: event.newValue,
+      oldValue: event.oldValue,
+    },
+  })
 })
 
 const storage = {
@@ -37,16 +75,16 @@ const storage = {
     new Promise(resolve => {
       const result = {}
 
-      if (Array.isArray(keys)) {
-        for (const key of keys) {
-          const item = localStorage.getItem(key)
+      for (const key of [keys].flat()) {
+        const item = localStorage.getItem(key)
 
-          if (item) result[key] = item
-        }
-      } else {
-        const item = localStorage.getItem(keys)
+        // Only `null` means that nothing is stored. An empty string is a stored value. A read that finds nothing does
+        // not forget the key. Another tab may have cleared the storage area already, and the event of that clear has
+        // still to report the key.
+        if (item === null) continue
 
-        if (item) result[keys] = item
+        presentKeys.add(key)
+        result[key] = item
       }
 
       resolve(result)
@@ -59,6 +97,7 @@ const storage = {
         const oldValue = localStorage.getItem(key)
 
         localStorage.setItem(key, value)
+        notePresence(key, value)
 
         changes[key] = {
           oldValue,
@@ -66,7 +105,7 @@ const storage = {
         }
       }
 
-      fireStorageEvent(changes)
+      deliverChanges(changes)
 
       resolve()
     }),
@@ -74,29 +113,23 @@ const storage = {
     new Promise(resolve => {
       const changes = {}
 
-      if (Array.isArray(keys)) {
-        for (const key of keys) {
-          const oldValue = localStorage.getItem(key)
+      for (const key of [keys].flat()) {
+        const oldValue = localStorage.getItem(key)
 
-          localStorage.removeItem(key)
+        // A reported removal resets every hook on the key, so a key that held nothing is not reported. The storage
+        // does not forget the key either, for the reason that `get` gives.
+        if (oldValue === null) continue
 
-          changes[key] = {
-            oldValue,
-            newValue: null,
-          }
-        }
-      } else {
-        const oldValue = localStorage.getItem(keys)
+        localStorage.removeItem(key)
+        notePresence(key, null)
 
-        localStorage.removeItem(keys)
-
-        changes[keys] = {
+        changes[key] = {
           oldValue,
           newValue: null,
         }
       }
 
-      fireStorageEvent(changes)
+      if (Object.keys(changes).length > 0) deliverChanges(changes)
 
       resolve()
     }),
@@ -113,7 +146,9 @@ const storage = {
   },
 }
 
-const asyncExample = definePersistedState('async_example', storage)
+// Demo only: shows each call to this storage in the log below.
+const loggedStorage = logStorage('custom async storage', storage)
+const asyncExample = definePersistedState('async_example', loggedStorage)
 const initialValue = 0
 
 function Actions() {
@@ -124,7 +159,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          setCount(prevCount => prevCount - 1).catch(console.error)
+          setCount(prevCount => prevCount - 1).catch(logFailure)
         }}
       >
         -
@@ -132,7 +167,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          clearPersistedState(asyncExample).catch(console.error)
+          clearPersistedState(asyncExample).catch(logFailure)
         }}
       >
         Clear
@@ -140,7 +175,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          setCount(initialValue).catch(console.error)
+          setCount(initialValue).catch(logFailure)
         }}
       >
         Initial
@@ -148,7 +183,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          setCount(prevCount => prevCount + 1).catch(console.error)
+          setCount(prevCount => prevCount + 1).catch(logFailure)
         }}
       >
         +

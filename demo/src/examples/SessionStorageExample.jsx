@@ -1,8 +1,11 @@
 import React from 'react'
 import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/session-storage'
+import { logStorage } from '../storage-log'
 
-const sessionExample = definePersistedState('session_example', storage)
+// Demo only: shows each call to this storage in the log below.
+const loggedStorage = logStorage('sessionStorage', storage)
+const sessionExample = definePersistedState('session_example', loggedStorage)
 const initialValue = 0
 
 function Actions() {

@@ -2,17 +2,19 @@ import React, { useState } from 'react'
 import LocalStorageExample from './examples/LocalStorageExample'
 import SessionStorageExample from './examples/SessionStorageExample'
 import AsyncStorageExample from './examples/AsyncStorageExample'
+import { StorageLog } from './storage-log'
 
 const examples = [
-  { id: 'local', name: 'Local Storage', component: LocalStorageExample },
-  { id: 'session', name: 'Session Storage', component: SessionStorageExample },
-  { id: 'async', name: 'Async Storage', component: AsyncStorageExample },
+  { id: 'local', name: 'Local Storage', component: LocalStorageExample, storageName: 'localStorage' },
+  { id: 'session', name: 'Session Storage', component: SessionStorageExample, storageName: 'sessionStorage' },
+  { id: 'async', name: 'Async Storage', component: AsyncStorageExample, storageName: 'custom async storage' },
 ]
 
 function App() {
   const [activeExample, setActiveExample] = useState('local')
 
-  const ActiveComponent = examples.find(ex => ex.id === activeExample)?.component
+  const active = examples.find(ex => ex.id === activeExample)
+  const ActiveComponent = active.component
 
   return (
     <div style={{ padding: '20px', fontFamily: 'Arial, sans-serif' }}>
@@ -40,8 +42,10 @@ function App() {
       </nav>
 
       <div style={{ border: '1px solid #dee2e6', padding: '20px', borderRadius: '4px' }}>
-        {ActiveComponent && <ActiveComponent />}
+        <ActiveComponent />
       </div>
+
+      <StorageLog storageName={active.storageName} />
     </div>
   )
 }

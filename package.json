@@ -118,8 +118,7 @@
     "check:types": "tsc -p tsconfig.package.json --noEmit",
     "prepublishOnly": "npm run build",
     "demo": "vite",
-    "demo:build": "vite build",
-    "demo:preview": "vite preview"
+    "demo:build": "vite build"
   },
   "repository": {
     "type": "git",
