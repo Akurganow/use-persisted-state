@@ -3,9 +3,10 @@ import { clearPersistedState, definePersistedState, useAsyncPersistedState } fro
 import { logFailure, logStorage } from '../storage-log'
 
 // This is a minimal custom adapter over localStorage. It leaves out two things that docs/storage-api.md describes:
-// - It does not queue a write that a listener makes while it delivers a change to listeners. The example at
+// - It does not queue a write that a listener makes while the adapter delivers a change. The example at
 //   docs/storage-api.md#example does that, with a cap of 100 changes.
 // - It does not check a keyed event for lateness, which "A late event is dropped" under "Contract notes" describes.
+// A comment in the `storage` listener below names one more difference from that document.
 
 let listeners = []
 

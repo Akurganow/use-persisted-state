@@ -48,7 +48,8 @@ function describeChange({ oldValue, newValue }) {
  * Call it once at module scope, next to `definePersistedState`.
  */
 export function logStorage(name, storage) {
-  // Registers the name, so that a failed line reaches this storage's log before its first call.
+  // `addLine` needs an entry for the name. The entry also lets a failed line reach this storage's log before the
+  // library first calls the storage.
   if (!lines.has(name)) lines.set(name, NO_LINES)
 
   if (!storagesWithListener.has(storage)) {
@@ -66,8 +67,8 @@ export function logStorage(name, storage) {
 
   return {
     // `definePersistedState` calls `get('')` once and reads its return value to tell whether the storage is
-    // asynchronous. This wrapper returns the storage's result unchanged: one that returned a promise would make a
-    // synchronous storage asynchronous.
+    // asynchronous. This wrapper returns the storage's result unchanged. A wrapper that always returned a promise would
+    // make the library treat a synchronous storage as asynchronous.
     get: keys => {
       const result = storage.get(keys)
 
@@ -127,7 +128,7 @@ export function StorageLog({ storageName }) {
       </p>
       <ul>
         <li>
-          <code>get ""</code>: <code>definePersistedState</code> makes this one call, when it is called, to tell a
+          <code>get ""</code>: each call of <code>definePersistedState</code> makes this call once, to tell a
           synchronous storage from an asynchronous one.
         </li>
         <li>
@@ -144,16 +145,18 @@ export function StorageLog({ storageName }) {
         </li>
         <li>
           <code>set</code>: a write stores the example's whole entry. The entry is one object with a value for each key
-          that the example's hooks use, such as <code>count</code>.
+          that was written since the last clear, such as <code>count</code>.
         </li>
         <li>
-          <code>remove</code>: <code>clearPersistedState</code> removes the example's entry. A <code>get</code> of the
-          entry sometimes comes just before the <code>remove</code>.
+          <code>remove</code>: <code>clearPersistedState</code> removes the example's entry. It reads the entry first,
+          so a <code>get</code> comes just before the <code>remove</code>. It skips the read when the last change that
+          the example received was a stored value, as after a click on <code>+</code>. Opening the example again resets
+          this.
         </li>
         <li>
-          <code>change</code>: the storage reported a write or a removal, made in this tab or in another tab. A storage
-          reports another tab's changes to every key of its storage area, so a change from another tab to another
-          example's entry shows here too.
+          <code>change</code>: the storage reported a write or a removal. In the Local Storage and Async Storage
+          examples the storage also reports the changes that another tab makes. It reports them for every key of its
+          storage area, so a change to the other example's entry shows here too.
         </li>
         <li>
           <code>removed (old value not reported)</code>: another tab cleared the storage area. The browser does not
