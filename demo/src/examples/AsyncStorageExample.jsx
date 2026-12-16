@@ -1,8 +1,23 @@
 import React from 'react'
 import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
-import { logStorage, runAction } from '../storage-log'
+import { logFailure, logStorage } from '../storage-log'
+
+// This is a minimal custom adapter over localStorage. It does not queue a write that a listener makes during a
+// delivery, and it does not check for late events. The example in docs/storage-api.md#example is complete.
 
 let listeners = []
+
+// The keys this storage last saw holding a value. A clear in another tab names no key, so these are the only record of
+// what it removed.
+const presentKeys = new Set()
+
+function notePresence(key, value) {
+  if (value === null) {
+    presentKeys.delete(key)
+  } else {
+    presentKeys.add(key)
+  }
+}
 
 // A listener can throw, as a hook's does when its initial value throws during a reset. The others still have to run.
 function fireStorageEvent(changes) {
@@ -21,16 +36,33 @@ function fireStorageEvent(changes) {
 }
 
 globalThis.addEventListener('storage', event => {
-  if (event.key) {
-    const changes = {
-      [event.key]: {
-        newValue: event.newValue,
-        oldValue: event.oldValue,
-      },
+  if (event.storageArea !== localStorage) return
+
+  if (event.key === null) {
+    const changes = {}
+
+    for (const key of presentKeys) {
+      if (localStorage.getItem(key) !== null) continue
+
+      presentKeys.delete(key)
+
+      // The browser does not report the value that the clear removed.
+      changes[key] = { oldValue: null, newValue: null }
     }
 
-    fireStorageEvent(changes)
+    if (Object.keys(changes).length > 0) fireStorageEvent(changes)
+
+    return
   }
+
+  notePresence(event.key, event.newValue)
+
+  fireStorageEvent({
+    [event.key]: {
+      newValue: event.newValue,
+      oldValue: event.oldValue,
+    },
+  })
 })
 
 const storage = {
@@ -40,6 +72,8 @@ const storage = {
 
       for (const key of [keys].flat()) {
         const item = localStorage.getItem(key)
+
+        notePresence(key, item)
 
         // Only `null` means that nothing is stored. An empty string is a stored value.
         if (item !== null) result[key] = item
@@ -55,6 +89,7 @@ const storage = {
         const oldValue = localStorage.getItem(key)
 
         localStorage.setItem(key, value)
+        presentKeys.add(key)
 
         changes[key] = {
           oldValue,
@@ -72,6 +107,8 @@ const storage = {
 
       for (const key of [keys].flat()) {
         const oldValue = localStorage.getItem(key)
+
+        notePresence(key, null)
 
         // A reported removal resets every hook on the key, so a key that held nothing is not reported.
         if (oldValue === null) continue
@@ -102,7 +139,9 @@ const storage = {
 }
 
 const storageName = 'custom async storage'
-const asyncExample = definePersistedState('async_example', logStorage(storageName, storage))
+// Demo only: shows each call to this storage in the log below.
+const loggedStorage = logStorage(storageName, storage)
+const asyncExample = definePersistedState('async_example', loggedStorage)
 const initialValue = 0
 
 function Actions() {
@@ -110,16 +149,36 @@ function Actions() {
 
   return (
     <div>
-      <button type="button" onClick={() => runAction(storageName, () => setCount(prevCount => prevCount - 1))}>
+      <button
+        type="button"
+        onClick={() => {
+          setCount(prevCount => prevCount - 1).catch(logFailure(storageName))
+        }}
+      >
         -
       </button>
-      <button type="button" onClick={() => runAction(storageName, () => clearPersistedState(asyncExample))}>
+      <button
+        type="button"
+        onClick={() => {
+          clearPersistedState(asyncExample).catch(logFailure(storageName))
+        }}
+      >
         Clear
       </button>
-      <button type="button" onClick={() => runAction(storageName, () => setCount(initialValue))}>
+      <button
+        type="button"
+        onClick={() => {
+          setCount(initialValue).catch(logFailure(storageName))
+        }}
+      >
         Initial
       </button>
-      <button type="button" onClick={() => runAction(storageName, () => setCount(prevCount => prevCount + 1))}>
+      <button
+        type="button"
+        onClick={() => {
+          setCount(prevCount => prevCount + 1).catch(logFailure(storageName))
+        }}
+      >
         +
       </button>
     </div>

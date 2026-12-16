@@ -3,9 +3,14 @@ import React, { useSyncExternalStore } from 'react'
 const LINE_LIMIT = 50
 
 let lines = []
+// `useSyncExternalStore` reads this array. It must not change during a render, so it takes the new lines only in the
+// microtask below.
 let shownLines = lines
 let isUpdateScheduled = false
 const subscribers = new Set()
+// Hot reload runs an example module again with the same bundled adapter. One listener per storage keeps each change on
+// one line.
+const storagesWithListener = new WeakSet()
 
 function addLine(line) {
   lines = [...lines.slice(1 - LINE_LIMIT), line]
@@ -24,16 +29,27 @@ function addLine(line) {
   })
 }
 
+function describeChange({ oldValue, newValue }) {
+  // The bundled adapters and the custom async storage report a clear in another tab this way, because the browser does
+  // not report the old values.
+  if (oldValue == null && newValue == null) return 'removed, the old value was not reported'
+
+  return `${oldValue ?? 'nothing stored'} → ${newValue ?? 'removed'}`
+}
+
 /**
  * Wraps a storage so that every call the library makes to it, and every change it reports, adds a line to the log.
- * Call it once at module scope: the library expects the same storage object on every render.
+ * Call it once at module scope, next to `definePersistedState`, as the README does for a definition.
  */
 export function logStorage(name, storage) {
-  storage.onChanged.addListener(changes => {
-    for (const [key, { oldValue, newValue }] of Object.entries(changes)) {
-      addLine(`${name} change ${JSON.stringify(key)}: ${oldValue ?? 'nothing'} → ${newValue ?? 'removed'}`)
-    }
-  })
+  if (!storagesWithListener.has(storage)) {
+    storagesWithListener.add(storage)
+    storage.onChanged.addListener(changes => {
+      for (const [key, change] of Object.entries(changes)) {
+        addLine(`${name} change ${JSON.stringify(key)}: ${describeChange(change)}`)
+      }
+    })
+  }
 
   const logItems = (keys, items) => {
     for (const key of [keys].flat()) addLine(`${name} get ${JSON.stringify(key)} → ${items[key] ?? 'nothing stored'}`)
@@ -43,8 +59,9 @@ export function logStorage(name, storage) {
     get: keys => {
       const result = storage.get(keys)
 
-      // The library gets the storage's own promise back and handles its rejection, so this side branch ignores it.
       if (typeof result?.then === 'function') {
+        // These handlers only read the result for the log. The library gets the storage's own promise and handles its
+        // rejection, so the handlers ignore it.
         result.then(
           items => logItems(keys, items),
           () => {},
@@ -69,16 +86,15 @@ export function logStorage(name, storage) {
   }
 }
 
-/** Runs a button's action and logs its failure, whether it throws or rejects, so the page shows it. */
-export function runAction(name, action) {
-  const logFailure = error => addLine(`${name} failed: ${error}`)
-
-  try {
-    Promise.resolve(action()).catch(logFailure)
-  } catch (error) {
-    logFailure(error)
-  }
+/** Returns a rejection handler that adds a `failed` line for the named storage. */
+export function logFailure(name) {
+  return error => addLine(`${name} failed: ${error}`)
 }
+
+// The synchronous examples call their setters without a `try`, as the README does, so a setter that throws reaches
+// these listeners.
+globalThis.addEventListener('error', event => addLine(`failed, not handled: ${event.error ?? event.message}`))
+globalThis.addEventListener('unhandledrejection', event => addLine(`failed, not handled: ${event.reason}`))
 
 function subscribe(subscriber) {
   subscribers.add(subscriber)
@@ -97,6 +113,13 @@ export function StorageLog() {
       <p>
         Each line is a call that the library made to a storage, or a change that a storage reported. The log keeps the
         last {LINE_LIMIT} lines.
+      </p>
+      <p>
+        Each <code>get ""</code> line is the one call that <code>definePersistedState</code> makes to tell a synchronous
+        storage from an asynchronous one. A synchronous hook reads its entry when it renders and again when it
+        subscribes. A write reads the entry before it writes. A <code>failed</code> line is an action that threw or
+        rejected. The custom async storage and the <code>localStorage</code> adapter share one storage area, so a change
+        from another tab shows once for each.
       </p>
       <pre
         style={{

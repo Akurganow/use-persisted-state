@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
 import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
-import webStorage from '@plq/use-persisted-state/storages/local-storage'
-import { logStorage, runAction } from '../storage-log'
+import storage from '@plq/use-persisted-state/storages/local-storage'
+import { logStorage } from '../storage-log'
 
-const storageName = 'localStorage'
-const localExample = definePersistedState('local_example', logStorage(storageName, webStorage))
+// Demo only: shows each call to this storage in the log below.
+const loggedStorage = logStorage('localStorage', storage)
+const localExample = definePersistedState('local_example', loggedStorage)
 const initialValue = 0
 
 function Actions() {
@@ -25,16 +26,36 @@ function Actions() {
           <option value="number">Number</option>
         </select>
       </div>
-      <button type="button" onClick={() => runAction(storageName, () => setCount(prevCount => prevCount - 1))}>
+      <button
+        type="button"
+        onClick={() => {
+          setCount(prevCount => prevCount - 1)
+        }}
+      >
         -
       </button>
-      <button type="button" onClick={() => runAction(storageName, () => clearPersistedState(localExample))}>
+      <button
+        type="button"
+        onClick={() => {
+          clearPersistedState(localExample)
+        }}
+      >
         Clear
       </button>
-      <button type="button" onClick={() => runAction(storageName, () => setCount(initialValue))}>
+      <button
+        type="button"
+        onClick={() => {
+          setCount(initialValue)
+        }}
+      >
         Initial
       </button>
-      <button type="button" onClick={() => runAction(storageName, () => setCount(prevCount => prevCount + 1))}>
+      <button
+        type="button"
+        onClick={() => {
+          setCount(prevCount => prevCount + 1)
+        }}
+      >
         +
       </button>
     </div>
