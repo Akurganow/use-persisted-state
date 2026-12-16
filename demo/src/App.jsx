@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import LocalStorageExample from './examples/LocalStorageExample'
 import SessionStorageExample from './examples/SessionStorageExample'
 import AsyncStorageExample from './examples/AsyncStorageExample'
+import { StorageLog } from './storage-log'
 
 const examples = [
   { id: 'local', name: 'Local Storage', component: LocalStorageExample },
@@ -42,6 +43,8 @@ function App() {
       <div style={{ border: '1px solid #dee2e6', padding: '20px', borderRadius: '4px' }}>
         {ActiveComponent && <ActiveComponent />}
       </div>
+
+      <StorageLog />
     </div>
   )
 }

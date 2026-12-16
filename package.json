@@ -120,8 +120,7 @@
     "prepublishOnly": "npm run build",
     "format": "biome format --write",
     "demo": "vite",
-    "demo:build": "vite build",
-    "demo:preview": "vite preview"
+    "demo:build": "vite build"
   },
   "repository": {
     "type": "git",

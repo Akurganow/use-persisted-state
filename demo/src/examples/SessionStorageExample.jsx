@@ -1,8 +1,10 @@
 import React from 'react'
 import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
-import storage from '@plq/use-persisted-state/storages/session-storage'
+import webStorage from '@plq/use-persisted-state/storages/session-storage'
+import { logStorage, runAction } from '../storage-log'
 
-const sessionExample = definePersistedState('session_example', storage)
+const storageName = 'sessionStorage'
+const sessionExample = definePersistedState('session_example', logStorage(storageName, webStorage))
 const initialValue = 0
 
 function Actions() {
@@ -10,36 +12,16 @@ function Actions() {
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount - 1)
-        }}
-      >
+      <button type="button" onClick={() => runAction(storageName, () => setCount(prevCount => prevCount - 1))}>
         -
       </button>
-      <button
-        type="button"
-        onClick={() => {
-          clearPersistedState(sessionExample)
-        }}
-      >
+      <button type="button" onClick={() => runAction(storageName, () => clearPersistedState(sessionExample))}>
         Clear
       </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(initialValue)
-        }}
-      >
+      <button type="button" onClick={() => runAction(storageName, () => setCount(initialValue))}>
         Initial
       </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount + 1)
-        }}
-      >
+      <button type="button" onClick={() => runAction(storageName, () => setCount(prevCount => prevCount + 1))}>
         +
       </button>
     </div>

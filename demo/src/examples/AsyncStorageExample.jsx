@@ -1,5 +1,6 @@
 import React from 'react'
 import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
+import { logStorage, runAction } from '../storage-log'
 
 let listeners = []
 
@@ -37,16 +38,11 @@ const storage = {
     new Promise(resolve => {
       const result = {}
 
-      if (Array.isArray(keys)) {
-        for (const key of keys) {
-          const item = localStorage.getItem(key)
+      for (const key of [keys].flat()) {
+        const item = localStorage.getItem(key)
 
-          if (item) result[key] = item
-        }
-      } else {
-        const item = localStorage.getItem(keys)
-
-        if (item) result[keys] = item
+        // Only `null` means that nothing is stored. An empty string is a stored value.
+        if (item !== null) result[key] = item
       }
 
       resolve(result)
@@ -74,29 +70,21 @@ const storage = {
     new Promise(resolve => {
       const changes = {}
 
-      if (Array.isArray(keys)) {
-        for (const key of keys) {
-          const oldValue = localStorage.getItem(key)
+      for (const key of [keys].flat()) {
+        const oldValue = localStorage.getItem(key)
 
-          localStorage.removeItem(key)
+        // A reported removal resets every hook on the key, so a key that held nothing is not reported.
+        if (oldValue === null) continue
 
-          changes[key] = {
-            oldValue,
-            newValue: null,
-          }
-        }
-      } else {
-        const oldValue = localStorage.getItem(keys)
+        localStorage.removeItem(key)
 
-        localStorage.removeItem(keys)
-
-        changes[keys] = {
+        changes[key] = {
           oldValue,
           newValue: null,
         }
       }
 
-      fireStorageEvent(changes)
+      if (Object.keys(changes).length > 0) fireStorageEvent(changes)
 
       resolve()
     }),
@@ -113,7 +101,8 @@ const storage = {
   },
 }
 
-const asyncExample = definePersistedState('async_example', storage)
+const storageName = 'custom async storage'
+const asyncExample = definePersistedState('async_example', logStorage(storageName, storage))
 const initialValue = 0
 
 function Actions() {
@@ -121,36 +110,16 @@ function Actions() {
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount - 1).catch(console.error)
-        }}
-      >
+      <button type="button" onClick={() => runAction(storageName, () => setCount(prevCount => prevCount - 1))}>
         -
       </button>
-      <button
-        type="button"
-        onClick={() => {
-          clearPersistedState(asyncExample).catch(console.error)
-        }}
-      >
+      <button type="button" onClick={() => runAction(storageName, () => clearPersistedState(asyncExample))}>
         Clear
       </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(initialValue).catch(console.error)
-        }}
-      >
+      <button type="button" onClick={() => runAction(storageName, () => setCount(initialValue))}>
         Initial
       </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount + 1).catch(console.error)
-        }}
-      >
+      <button type="button" onClick={() => runAction(storageName, () => setCount(prevCount => prevCount + 1))}>
         +
       </button>
     </div>
