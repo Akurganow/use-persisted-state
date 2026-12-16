@@ -2,29 +2,25 @@ name: Tests
 
 on:
   push:
-    branches: [ main, master, next ]
+    branches: [ main, next ]
   pull_request:
-    branches: [ main, master, next ]
+    branches: [ main, next ]
 
-# Every job only reads the repository. The `setup-node` npm cache and the artifact upload use the job's
-# runtime token, which this block does not govern.
+# Every job only reads the repository. The `setup-node` npm cache uses the job's runtime token, which this
+# block does not govern.
 permissions:
   contents: read
 
-env:
-  CI: true
-
 jobs:
-  lint:
-    strategy:
-      matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
+  # Lint, test and build form one chain for each operating system, so a job waits only for the jobs of its own
+  # operating system. A matrix job that `needs` another matrix job waits for every operating system. A failure in
+  # one chain does not stop the other chains, and `node-26` and `e2e` wait for the Ubuntu lint only. Each `name`
+  # is a status check that the `main` branch requires, so a rename needs the same change in the branch ruleset.
+  lint-ubuntu:
+    name: lint (ubuntu-latest)
     timeout-minutes: 60
-    runs-on: ${{ matrix.os }}
-    steps:
+    runs-on: ubuntu-latest
+    steps: &lint-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -40,17 +36,24 @@ jobs:
       - name: Lint
         run: npm run lint
 
-  test:
-    needs: [lint]
-    strategy:
-      matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
+  lint-macos:
+    name: lint (macos-latest)
     timeout-minutes: 60
-    runs-on: ${{ matrix.os }}
-    steps:
+    runs-on: macos-latest
+    steps: *lint-steps
+
+  lint-windows:
+    name: lint (windows-latest)
+    timeout-minutes: 60
+    runs-on: windows-latest
+    steps: *lint-steps
+
+  test-ubuntu:
+    name: test (ubuntu-latest)
+    needs: [lint-ubuntu]
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -75,8 +78,22 @@ jobs:
       - name: Run tests in random order
         run: npm run test:random
 
+  test-macos:
+    name: test (macos-latest)
+    needs: [lint-macos]
+    timeout-minutes: 60
+    runs-on: macos-latest
+    steps: *test-steps
+
+  test-windows:
+    name: test (windows-latest)
+    needs: [lint-windows]
+    timeout-minutes: 60
+    runs-on: windows-latest
+    steps: *test-steps
+
   node-26:
-    needs: [lint]
+    needs: [lint-ubuntu]
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -104,7 +121,7 @@ jobs:
   # Playwright runs the built package in real browsers: what jsdom cannot show, such as storage events between
   # tabs. One matrix entry per browser keeps each download small and each failure attributable.
   e2e:
-    needs: [lint]
+    needs: [lint-ubuntu]
     strategy:
       fail-fast: false
       matrix:
@@ -137,17 +154,12 @@ jobs:
       - name: Run the end-to-end tests
         run: npm run test:e2e -- --project='${{ matrix.browser }}*'
 
-  build:
-    needs: [test]
-    strategy:
-      matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
-    runs-on: ${{ matrix.os }}
-
-    steps:
+  build-ubuntu:
+    name: build (ubuntu-latest)
+    needs: [test-ubuntu]
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps: &build-steps
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -161,7 +173,7 @@ jobs:
       run: npm ci --ignore-scripts
 
     - name: Build
-      run: npm run build --if-present
+      run: npm run build
 
     # A packed-tarball smoke matrix, the wrapper declarations, publint and attw:
     # the ESM wrappers and the exports map are hand-written, so only a real pack
@@ -170,9 +182,16 @@ jobs:
     - name: Verify package exports
       run: npm run check:package
 
-    - name: Upload packages
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: lib-${{ matrix.os }}
-        path: lib
-        retention-days: 30
+  build-macos:
+    name: build (macos-latest)
+    needs: [test-macos]
+    timeout-minutes: 60
+    runs-on: macos-latest
+    steps: *build-steps
+
+  build-windows:
+    name: build (windows-latest)
+    needs: [test-windows]
+    timeout-minutes: 60
+    runs-on: windows-latest
+    steps: *build-steps

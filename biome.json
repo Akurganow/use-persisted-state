@@ -34,26 +34,18 @@
     }
   ],
   "formatter": {
-    "enabled": true,
     "indentStyle": "space",
-    "indentWidth": 2,
-    "lineWidth": 120,
-    "lineEnding": "lf"
+    "lineWidth": 120
   },
   "javascript": {
     "formatter": {
       "quoteStyle": "single",
       "semicolons": "asNeeded",
-      "trailingCommas": "all",
-      "arrowParentheses": "asNeeded",
-      "quoteProperties": "asNeeded",
-      "bracketSpacing": true
+      "arrowParentheses": "asNeeded"
     },
-    "globals": ["chrome", "browser"],
     "jsxRuntime": "reactClassic"
   },
   "linter": {
-    "enabled": true,
     "rules": {
       "preset": "recommended",
       "complexity": {
@@ -89,7 +81,6 @@
     }
   },
   "assist": {
-    "enabled": true,
     "actions": {
       "source": {
         "organizeImports": "off"
@@ -99,16 +90,10 @@
   "overrides": [
     {
       "includes": ["__tests__/**"],
-      "javascript": {
-        "globals": ["vi", "describe", "it", "test", "expect", "beforeEach", "afterEach", "beforeAll", "afterAll"]
-      },
       "linter": {
         "rules": {
           "complexity": {
             "useArrowFunction": "off"
-          },
-          "style": {
-            "noMagicNumbers": "off"
           },
           "suspicious": {
             "noApproximativeNumericConstant": "off",
@@ -136,16 +121,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    {
-      "includes": ["demo/**"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noJsxLiterals": "off"
           }
         }
       }

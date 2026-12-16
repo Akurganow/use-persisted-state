@@ -1,39 +1,24 @@
 {
   "compilerOptions": {
-    "allowSyntheticDefaultImports": true,
     "jsx": "react",
     "lib": [
       "DOM",
       "ESNext"
     ],
     "module": "nodenext",
-    "esModuleInterop": true,
-    "moduleResolution": "nodenext",
     "types": ["chrome"],
     "isolatedModules": true,
-    "preserveConstEnums": true,
-    "removeComments": false,
     "skipLibCheck": true,
     "sourceMap": true,
     "strict": true,
     "target": "esnext",
     "outDir": "./lib",
     "rootDir": "./src",
-    "forceConsistentCasingInFileNames": true,
-    "alwaysStrict": true,
     "noImplicitReturns": true,
-    "noImplicitThis": true,
-    "noImplicitAny": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "strictNullChecks": true,
-    "resolveJsonModule": true,
     "declaration": true,
     "declarationMap": true
   },
-  "include": ["src/**/*.ts"],
-  "exclude": [
-    "node_modules",
-    "__tests__"
-  ]
+  "include": ["src/**/*.ts"]
 }

@@ -100,7 +100,6 @@
   "scripts": {
     "build": "tsc",
     "build:watch": "tsc --watch",
-    "build:types": "tsc --emitDeclarationOnly",
     "typecheck": "tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run --reporter=verbose",
     "test:random": "vitest run --sequence.shuffle",
@@ -118,7 +117,6 @@
     "check:smoke": "node scripts/smoke.mjs",
     "check:types": "tsc -p tsconfig.package.json --noEmit",
     "prepublishOnly": "npm run build",
-    "format": "biome format --write",
     "demo": "vite",
     "demo:build": "vite build",
     "demo:preview": "vite preview"
