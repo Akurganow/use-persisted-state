@@ -5,15 +5,16 @@ import AsyncStorageExample from './examples/AsyncStorageExample'
 import { StorageLog } from './storage-log'
 
 const examples = [
-  { id: 'local', name: 'Local Storage', component: LocalStorageExample },
-  { id: 'session', name: 'Session Storage', component: SessionStorageExample },
-  { id: 'async', name: 'Async Storage', component: AsyncStorageExample },
+  { id: 'local', name: 'Local Storage', component: LocalStorageExample, storageName: 'localStorage' },
+  { id: 'session', name: 'Session Storage', component: SessionStorageExample, storageName: 'sessionStorage' },
+  { id: 'async', name: 'Async Storage', component: AsyncStorageExample, storageName: 'custom async storage' },
 ]
 
 function App() {
   const [activeExample, setActiveExample] = useState('local')
 
-  const ActiveComponent = examples.find(ex => ex.id === activeExample)?.component
+  const active = examples.find(ex => ex.id === activeExample)
+  const ActiveComponent = active?.component
 
   return (
     <div style={{ padding: '20px', fontFamily: 'Arial, sans-serif' }}>
@@ -44,7 +45,7 @@ function App() {
         {ActiveComponent && <ActiveComponent />}
       </div>
 
-      <StorageLog />
+      <StorageLog storageName={active?.storageName} />
     </div>
   )
 }

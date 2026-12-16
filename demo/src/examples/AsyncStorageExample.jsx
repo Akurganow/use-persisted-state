@@ -2,13 +2,17 @@ import React from 'react'
 import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
 import { logFailure, logStorage } from '../storage-log'
 
-// This is a minimal custom adapter over localStorage. It does not queue a write that a listener makes during a
-// delivery, and it does not check for late events. The example in docs/storage-api.md#example is complete.
+// This is a minimal custom adapter over localStorage. It leaves out three things that docs/storage-api.md describes:
+// - It does not queue a write that a listener makes during a delivery. The example at docs/storage-api.md#example
+//   does that, with a cap of 100 changes.
+// - It does not check for late events, which "A late event is dropped" under "Contract notes" describes.
+// - It drops a keyed event that carries no `storageArea`. "A clear names no key" under "Contract notes" says how the
+//   bundled adapters deliver one.
 
 let listeners = []
 
-// The keys this storage last saw holding a value. A clear in another tab names no key, so these are the only record of
-// what it removed.
+// The keys this storage last saw holding a value. A clear in another tab names no key, so these keys are the only
+// record of what the clear removed.
 const presentKeys = new Set()
 
 function notePresence(key, value) {
@@ -20,7 +24,7 @@ function notePresence(key, value) {
 }
 
 // A listener can throw, as a hook's does when its initial value throws during a reset. The others still have to run.
-function fireStorageEvent(changes) {
+function deliverChanges(changes) {
   const errors = []
 
   for (const listener of listeners) {
@@ -44,20 +48,20 @@ globalThis.addEventListener('storage', event => {
     for (const key of presentKeys) {
       if (localStorage.getItem(key) !== null) continue
 
-      presentKeys.delete(key)
+      notePresence(key, null)
 
       // The browser does not report the value that the clear removed.
       changes[key] = { oldValue: null, newValue: null }
     }
 
-    if (Object.keys(changes).length > 0) fireStorageEvent(changes)
+    if (Object.keys(changes).length > 0) deliverChanges(changes)
 
     return
   }
 
   notePresence(event.key, event.newValue)
 
-  fireStorageEvent({
+  deliverChanges({
     [event.key]: {
       newValue: event.newValue,
       oldValue: event.oldValue,
@@ -89,7 +93,7 @@ const storage = {
         const oldValue = localStorage.getItem(key)
 
         localStorage.setItem(key, value)
-        presentKeys.add(key)
+        notePresence(key, value)
 
         changes[key] = {
           oldValue,
@@ -97,7 +101,7 @@ const storage = {
         }
       }
 
-      fireStorageEvent(changes)
+      deliverChanges(changes)
 
       resolve()
     }),
@@ -121,7 +125,7 @@ const storage = {
         }
       }
 
-      if (Object.keys(changes).length > 0) fireStorageEvent(changes)
+      if (Object.keys(changes).length > 0) deliverChanges(changes)
 
       resolve()
     }),
@@ -138,9 +142,8 @@ const storage = {
   },
 }
 
-const storageName = 'custom async storage'
 // Demo only: shows each call to this storage in the log below.
-const loggedStorage = logStorage(storageName, storage)
+const loggedStorage = logStorage('custom async storage', storage)
 const asyncExample = definePersistedState('async_example', loggedStorage)
 const initialValue = 0
 
@@ -152,7 +155,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          setCount(prevCount => prevCount - 1).catch(logFailure(storageName))
+          setCount(prevCount => prevCount - 1).catch(logFailure)
         }}
       >
         -
@@ -160,7 +163,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          clearPersistedState(asyncExample).catch(logFailure(storageName))
+          clearPersistedState(asyncExample).catch(logFailure)
         }}
       >
         Clear
@@ -168,7 +171,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          setCount(initialValue).catch(logFailure(storageName))
+          setCount(initialValue).catch(logFailure)
         }}
       >
         Initial
@@ -176,7 +179,7 @@ function Actions() {
       <button
         type="button"
         onClick={() => {
-          setCount(prevCount => prevCount + 1).catch(logFailure(storageName))
+          setCount(prevCount => prevCount + 1).catch(logFailure)
         }}
       >
         +
