@@ -12,12 +12,8 @@ let shownLines = new Map()
 let isUpdateScheduled = false
 const subscribers = new Set()
 // A hot reload runs an example module again. The bundled adapters keep their identity, so this guard gives each of them
-// one listener. The custom async storage is a new object after a hot reload, and the old one keeps its own listener.
+// one listener. The custom async storage is a new object after a hot reload. The old one keeps its own listener.
 const storagesWithListener = new WeakSet()
-
-function appendLine(name, line) {
-  lines.set(name, [...(lines.get(name) ?? NO_LINES).slice(1 - LINE_LIMIT), line])
-}
 
 function scheduleUpdate() {
   if (isUpdateScheduled) return
@@ -35,7 +31,7 @@ function scheduleUpdate() {
 }
 
 function addLine(name, line) {
-  appendLine(name, `${name} ${line}`)
+  lines.set(name, [...lines.get(name).slice(1 - LINE_LIMIT), line])
   scheduleUpdate()
 }
 
@@ -52,6 +48,7 @@ function describeChange({ oldValue, newValue }) {
  * Call it once at module scope, next to `definePersistedState`.
  */
 export function logStorage(name, storage) {
+  // Registers the name, so that a failed line reaches this storage's log before its first call.
   if (!lines.has(name)) lines.set(name, NO_LINES)
 
   if (!storagesWithListener.has(storage)) {
@@ -68,8 +65,9 @@ export function logStorage(name, storage) {
   }
 
   return {
-    // `definePersistedState` tells from this call whether the storage is asynchronous, so it stays a plain function
-    // that returns the storage's result unchanged.
+    // `definePersistedState` calls `get('')` once and reads its return value to tell whether the storage is
+    // asynchronous. This wrapper returns the storage's result unchanged: one that returned a promise would make a
+    // synchronous storage asynchronous.
     get: keys => {
       const result = storage.get(keys)
 
@@ -102,9 +100,7 @@ export function logStorage(name, storage) {
 
 /** Adds a `failed` line to the log of every storage. */
 export function logFailure(error) {
-  for (const name of lines.keys()) appendLine(name, `failed: ${error}`)
-
-  scheduleUpdate()
+  for (const name of lines.keys()) addLine(name, `failed: ${error}`)
 }
 
 // The synchronous examples call their setters without a `try`, as the README does, so a setter that throws reaches
@@ -127,19 +123,19 @@ export function StorageLog({ storageName }) {
       <h2 style={{ fontSize: '18px' }}>Storage log</h2>
       <p>
         The log shows the calls and changes of the open example's storage. It keeps the last {LINE_LIMIT} lines for each
-        example. Each kind of line means this:
+        example. A <code>failed</code> line appears in the log of every example.
       </p>
       <ul>
         <li>
-          <code>get ""</code> is the one call that <code>definePersistedState</code> makes, when it is called, to tell a
+          <code>get ""</code>: <code>definePersistedState</code> makes this one call, when it is called, to tell a
           synchronous storage from an asynchronous one.
         </li>
         <li>
-          <code>get</code> with a key, in a synchronous example: a hook reads its entry in its first render with a key,
-          at mount or when its key changes. It reads the entry again when it subscribes.
+          <code>get</code> with a key, in the Local Storage and Session Storage examples: a hook reads its entry in its
+          first render with a key, at mount or when its key changes. It reads the entry again when it subscribes.
         </li>
         <li>
-          <code>get</code> with a key, in the asynchronous example: a hook reads its entry when it loads, at mount or
+          <code>get</code> with a key, in the Async Storage example: a hook reads its entry when it loads, at mount or
           when its key changes. It reads the entry again before it applies a change from another tab.
         </li>
         <li>
@@ -147,19 +143,25 @@ export function StorageLog({ storageName }) {
           entry.
         </li>
         <li>
-          <code>set</code> is that write. It stores every key of the example in one entry.
+          <code>set</code>: a write stores the example's whole entry. The entry is one object with a value for each key
+          that the example's hooks use, such as <code>count</code>.
         </li>
         <li>
-          <code>remove</code> is <code>clearPersistedState</code> removing the entry. It reads the entry first, unless
-          the last change that the definition passed to its hooks was a value.
+          <code>remove</code>: <code>clearPersistedState</code> removes the example's entry. A <code>get</code> of the
+          entry sometimes comes just before the <code>remove</code>.
         </li>
         <li>
-          <code>change</code> is a change that the storage reported: a write or a removal in this tab, or one from
-          another tab. <code>removed (old value not reported)</code> is a clear in another tab.
+          <code>change</code>: the storage reported a write or a removal, made in this tab or in another tab. A storage
+          reports another tab's changes to every key of its storage area, so a change from another tab to another
+          example's entry shows here too.
         </li>
         <li>
-          <code>failed</code> is an uncaught error or an unhandled rejection on the page, or a rejection that the
-          asynchronous example caught.
+          <code>removed (old value not reported)</code>: another tab cleared the storage area. The browser does not
+          report the values that the clear removed.
+        </li>
+        <li>
+          <code>failed</code>: the page had an uncaught error or an unhandled rejection, or the Async Storage example
+          caught a rejection.
         </li>
       </ul>
       <pre

@@ -2,17 +2,15 @@ import React from 'react'
 import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
 import { logFailure, logStorage } from '../storage-log'
 
-// This is a minimal custom adapter over localStorage. It leaves out three things that docs/storage-api.md describes:
-// - It does not queue a write that a listener makes during a delivery. The example at docs/storage-api.md#example
-//   does that, with a cap of 100 changes.
-// - It does not check for late events, which "A late event is dropped" under "Contract notes" describes.
-// - It drops a keyed event that carries no `storageArea`. "A clear names no key" under "Contract notes" says how the
-//   bundled adapters deliver one.
+// This is a minimal custom adapter over localStorage. It leaves out two things that docs/storage-api.md describes:
+// - It does not queue a write that a listener makes while it delivers a change to listeners. The example at
+//   docs/storage-api.md#example does that, with a cap of 100 changes.
+// - It does not check a keyed event for lateness, which "A late event is dropped" under "Contract notes" describes.
 
 let listeners = []
 
-// The keys this storage last saw holding a value. A clear in another tab names no key, so these keys are the only
-// record of what the clear removed.
+// This set holds the keys that this storage last saw holding a value. A clear in another tab names no key, so these
+// keys are the only record of what the clear removed.
 const presentKeys = new Set()
 
 function notePresence(key, value) {
@@ -40,6 +38,8 @@ function deliverChanges(changes) {
 }
 
 globalThis.addEventListener('storage', event => {
+  // This check also drops a keyed event that carries no `storageArea`. "A clear names no key" under "Contract notes" in
+  // docs/storage-api.md says how the bundled adapters deliver such an event.
   if (event.storageArea !== localStorage) return
 
   if (event.key === null) {

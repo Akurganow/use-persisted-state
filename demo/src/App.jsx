@@ -14,7 +14,7 @@ function App() {
   const [activeExample, setActiveExample] = useState('local')
 
   const active = examples.find(ex => ex.id === activeExample)
-  const ActiveComponent = active?.component
+  const ActiveComponent = active.component
 
   return (
     <div style={{ padding: '20px', fontFamily: 'Arial, sans-serif' }}>
@@ -42,10 +42,10 @@ function App() {
       </nav>
 
       <div style={{ border: '1px solid #dee2e6', padding: '20px', borderRadius: '4px' }}>
-        {ActiveComponent && <ActiveComponent />}
+        <ActiveComponent />
       </div>
 
-      <StorageLog storageName={active?.storageName} />
+      <StorageLog storageName={active.storageName} />
     </div>
   )
 }
