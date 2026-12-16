@@ -72,7 +72,6 @@ untouched.
 | Type-check the tests | `npm run typecheck` |
 | Lint (Biome) | `npm run lint` |
 | Lint and apply safe fixes | `npm run lint:fix` |
-| Format | `npm run format` |
 | Build the library | `npm run build` |
 | Build in watch mode | `npm run build:watch` |
 | Check what would be published | `npm run check:package` (needs `npm run build` first) |

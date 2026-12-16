@@ -30,7 +30,7 @@ jobs:
         
       # Optional: warm up build and tests so caches are ready
       - name: Build project
-        run: npm run build --if-present
+        run: npm run build
         
       - name: Run tests
-        run: npm test --if-present
+        run: npm test

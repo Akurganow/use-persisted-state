@@ -23,6 +23,5 @@
     "vitest.config.mts",
     "playwright.config.ts",
     "__tests__/e2e/app/vite.config.mts"
-  ],
-  "exclude": ["node_modules", "lib"]
+  ]
 }
