@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/ban-ts-comment */
 import * as chromeStorage from '../../../src/storages/chrome-storage'
 import isAsyncStorage from '../../../src/utils/is-async-storage'
 
@@ -10,9 +9,6 @@ describe('chrome-storage', function () {
   // Every hook creation inspects its storage. Answering "is this async?" by
   // calling get would put a round trip to the extension process on that path.
   test('should be recognised as async without being called', function () {
-    // @ts-ignore
-    chrome.storage.local.get.mockClear()
-
     expect(isAsyncStorage(chromeStorage.local)).toBe(true)
     expect(chrome.storage.local.get).not.toHaveBeenCalled()
   })
