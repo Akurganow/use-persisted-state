@@ -1,5 +1,5 @@
 import type { Storage, AsyncStorage, StorageChange, StorageChangeEvent, StorageChangeListener } from '../@types/storage'
-import { createChangeNotifier, markHookListener } from './change-notifier'
+import { createChangeNotifier, markFeedListener } from './change-notifier'
 
 /**
  * The changes of one definition's entry, for that definition's hooks. A backend may skip reports of its own writes
@@ -137,7 +137,7 @@ export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: strin
 
   // The feed's storage listener stands for every hook of the definition, so a bundled notifier delivers to it before
   // the storage's other listeners.
-  markHookListener(onStorageChanged)
+  markFeedListener(onStorageChanged)
 
   // The caller of a failed write must handle the backend's error, so a hook's error does not replace it. Only a
   // removal makes the library's hooks throw: a reset that runs a functional initial value, after a write that did

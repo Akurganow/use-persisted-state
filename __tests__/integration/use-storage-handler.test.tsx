@@ -234,8 +234,9 @@ describe('use-storage-handler', () => {
 
     renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, options))
 
-    // Factories share a backend, and its listeners hear about every key in it. An entry of
-    // another factory can hold this hook's item key and mean something entirely different.
+    // A component can call the deprecated `createAsyncPersistedState` during render and pass it a new name. Its hook
+    // then keeps the feed of the definition that made its visit record. That feed delivers the changes of the earlier
+    // entry, which can hold this hook's item key and mean something entirely different.
     act(() => {
       fire({
         'persisted_state_hook:elsewhere': { oldValue: null, newValue: JSON.stringify({ [itemKey]: 'not ours' }) },

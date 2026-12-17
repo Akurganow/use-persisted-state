@@ -54,19 +54,19 @@ export interface PersistedValue<T> {
 
 /**
  * Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. A broken
- * entry gives `initialValue`, and the entry is logged on `console.error`.
+ * entry gives `initialValue`, and the parse error is logged on `console.error`.
  */
 export function readPersistedValue<T>(
   key: string,
   initialValue: T | (() => T),
-  persist: string | undefined,
+  entry: string | undefined,
   parseEntry: ParseEntry,
 ): PersistedValue<T> {
   let persisted: PersistedEntry
 
   // Only the parse is caught: an `initialValue` function that throws is the caller's error, not a broken entry.
   try {
-    persisted = parseEntry(persist)
+    persisted = parseEntry(entry)
   } catch (err) {
     // A shared backend can hold a foreign or truncated entry, so a parse failure must not stop the mount.
     console.error("use-persisted-state: Can't parse value from storage", err)

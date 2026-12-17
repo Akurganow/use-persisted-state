@@ -161,13 +161,11 @@ breaks a consumer that imports them. That is an argument against adding modules 
 without need, not an argument against the map. The map is also what makes a deliberate, announced
 closure possible at a future major; without it there is no mechanism at all.
 
-**The pattern stays, but a module under `lib/utils/` can change or go at a major.** The rule above
-limits what the map removes: the map takes no path away. It does not freeze the modules behind the
-`./lib/*` pattern. A module under `lib/utils/` serves the hooks. At a major, its exports and their
-parameters can change with the hooks. A module the hooks no longer need can be deleted, and its path
-then stops resolving although the map is unchanged. Version 3.0.0 deleted
-`lib/utils/use-isomorphic-layout-effect`, and it changed the call shapes of
-`lib/utils/get-persisted-value` and `lib/utils/use-storage-handler`. The
+**Version 3.0.0 keeps the pattern, but not the old call shapes of the internal utilities.** The
+`./lib/*` pattern stays in the map. `lib/utils/get-persisted-value` and `lib/utils/use-storage-handler`
+changed their exports and parameters. Version 3.0.0 also deleted
+`lib/utils/use-isomorphic-layout-effect`. That path no longer resolves although the map is unchanged,
+which is an exception to the rule above. The
 [migration section of the README](../README.md#migrating-from-2x) names these changes.
 
 **One reason for keeping it open has since gone.** `Storage` and `AsyncStorage` used to live only

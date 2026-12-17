@@ -84,6 +84,10 @@ function createStorageHandler<T>(
   // which may throw.
   return (changes: { [key: string]: StorageChange }): void => {
     for (const [key, change] of Object.entries(changes)) {
+      // A feed delivers the changes of its own entry only. That entry is the hook's, with one exception. A component
+      // can call the deprecated `createAsyncPersistedState` during render and pass it a new name. Its hook then keeps
+      // the feed of the definition that made its visit record, and writes the entry of the new name. Without this
+      // filter the hook would show the changes of the earlier entry.
       if (key !== entryKey) continue
 
       const applyChangeValue: ApplyValue<T> = isOwnWrite
@@ -130,11 +134,6 @@ function reconcileEntry<T>(
 interface StorageHandlerOptions {
   /** The definition's parser, so hooks that share an entry parse it once. */
   parseEntry: ParseEntry
-  /**
-   * Called with the reason for each reported change of the entry that the subscription does not hand to `applyValue`.
-   * A removal never calls it, because the subscription always applies one.
-   */
-  onSkippedReport?: (reason: SkipReason) => void
   /** The change event of the definition's entry feed, which the hook subscribes to. */
   changes: StorageChangeEvent
   /**
@@ -142,15 +141,19 @@ interface StorageHandlerOptions {
    * hook reads the entry again just before it subscribes.
    */
   readEntry?: () => string | undefined
+  /**
+   * Called with the reason for each reported change of the entry that the subscription does not hand to `applyValue`.
+   * A removal never calls it, because the subscription always applies one.
+   */
+  onSkippedReport?: (reason: SkipReason) => void
   /** The feed's test for a change it delivered for its own definition's write, passed on to `applyValue`. */
   isOwnWrite?: (change: StorageChange) => boolean
 }
 
 /**
- * Keeps a hook in step with changes to its entry. `valueSource` must describe the value the hook holds. The
- * asynchronous hook's `applyValue` checks a change before it applies it, so `valueSource` changes when that check
- * ends, after the call has returned. The `changes` event of `options` delivers the definition's own writes and the
- * storage's reports of the entry.
+ * Keeps a hook in step with changes to its entry. `valueSource` must describe the value the hook holds. It may change
+ * after `applyValue` returns, and the handler reads it on each change. The `changes` event delivers the own
+ * writes of the feed's definition and the storage's reports of the entry.
  * The asynchronous hook uses `onSkippedReport` to drop a report check that a skipped report overtook. It also uses
  * it to make its load read again when such a report overtook what the load read, and to check a report of the item it
  * holds while a write of its definition that changes that item is under way.
