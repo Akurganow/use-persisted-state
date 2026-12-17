@@ -15,7 +15,8 @@ export default function createAsyncPersistedState<S extends AsyncStorage>(
   storage: S,
 ): [AsyncPersistedState, () => Promise<void>] {
   const definition = createAsyncDefinition(name, storage, FACTORY_VISIT_STORAGE)
-  // Prebuilt with the factory's scope, which the declaration does not record, so the hook never builds its own.
+  // A definition that the hook builds from a declaration holds the storage in its scope, and the declaration has no
+  // field for `FACTORY_VISIT_STORAGE`. So the factory builds the definition here.
   const publicDefinition = toPublicAsyncDefinition({ kind: 'async', name, storage, built: definition })
   // biome-ignore lint/correctness/noComponentHookFactories: the deprecated API returns a hook; removed in 4.0.0 (#1018)
   const useBoundAsyncPersistedState: AsyncPersistedState = (key, initialValue) =>

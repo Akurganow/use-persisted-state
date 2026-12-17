@@ -82,8 +82,8 @@ function createStorageHandler<T>(
   // never reaches the notifier's limit of 100 changes. Only a removal calls user code: a functional initial value,
   // which may throw.
   return (changes: { [key: string]: StorageChange }): void => {
-    // A feed delivers the changes of its own entry only, and that entry is the hook's: the entry is part of the visit
-    // scope, so a hook whose entry changes starts a new visit and subscribes to the feed of the new entry.
+    // The map holds one change, because a feed delivers one change at a time. The `changes` option requires that
+    // change to be of the hook's entry.
     for (const change of Object.values(changes)) {
       const applyChangeValue: ApplyValue<T> = isOwnWrite
         ? (value, source) => applyValue(value, source, isOwnWrite(change))
@@ -129,7 +129,10 @@ function reconcileEntry<T>(
 interface StorageHandlerOptions {
   /** The definition's parser, so hooks that share an entry parse it once. */
   parseEntry: ParseEntry
-  /** The change event of the definition's entry feed, which the hook subscribes to. */
+  /**
+   * The change event of an entry feed, which the hook subscribes to. A feed delivers the changes of its own entry
+   * only. The handler applies every change it gets, so the feed must be the feed of the hook's entry.
+   */
   changes: StorageChangeEvent
   /**
    * Reads the entry, for a hook that read it during render. The subscription starts later than that render, so the

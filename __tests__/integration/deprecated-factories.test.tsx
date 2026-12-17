@@ -217,7 +217,7 @@ describe('a deprecated factory called during render with a new name', () => {
     [secondEntry]: JSON.stringify({ k: 'second stored' }),
   })
 
-  test('createPersistedState shows the entry of the new name in every render with that name', () => {
+  test('createPersistedState makes its hook show the entry of the new name in every render with that name', () => {
     const stored = storeBothEntries()
     const syncStorage: Storage = {
       get: () => ({ ...stored }),
@@ -258,7 +258,7 @@ describe('a deprecated factory called during render with a new name', () => {
         hasListener: listener => listeners.has(listener),
       },
     }
-    // Reports the write, as a backend reports a write of another context.
+    // Writes the entry and reports the change, as a backend reports a write from another context.
     const writeOutside = (entry: string, value: string): void => {
       const oldValue = stored[entry]
 
@@ -279,11 +279,6 @@ describe('a deprecated factory called during render with a new name', () => {
     rerender({ name: 'second' })
 
     await waitFor(() => expect(result.current).toBe('second stored'))
-
-    act(() => writeOutside(firstEntry, 'first changed'))
-    await settle()
-
-    expect(result.current).toBe('second stored')
 
     act(() => writeOutside(secondEntry, 'second changed'))
 

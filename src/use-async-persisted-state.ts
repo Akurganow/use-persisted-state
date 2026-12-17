@@ -200,6 +200,7 @@ export default function useAsyncPersistedState<T>(
   // Subscribed before the load, or a write between the read and the subscription would be lost.
   // A removal resets to the `initialValue` passed now, not the record's.
   // No `readEntry`: the load below reads the entry, and the render reads nothing.
+  // The record's feed is the feed of the hook's entry, because a hook whose entry changes starts a new visit.
   useStorageHandler<T>(visitRecord.key, applyReportedValue, initialValue, visitRecord.valueSource, {
     parseEntry: visitRecord.parseEntry,
     onSkippedReport: handleSkippedReport,

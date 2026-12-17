@@ -4,7 +4,7 @@ import isFunction from '@plq/is/is-function'
 import type { AsyncPersistedStateDefinition } from '../@types/hook'
 import type { AsyncStorage } from '../@types/storage'
 
-import { type AsyncDeclaration, readKind, toEntryKey, type VisitScope } from './definition'
+import { type AsyncDeclaration, type FACTORY_VISIT_STORAGE, readKind, toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import getNewValue from './get-new-value'
@@ -38,8 +38,7 @@ interface LogEntry<T> {
  * A key record whose fields several files share. It keeps a log: a confirmed value, and the sets whose writes have not
  * landed. Fields, with who writes and who reads each:
  *
- * - `key`, `visitStorage`, `visitEntry`: tell visits apart.
- *   The scope of a deprecated factory's definition holds no storage (`FACTORY_VISIT_STORAGE`). `useKeyRecordState` in
+ * - `key`, `visitStorage`, `visitEntry`: tell visits apart, as `VisitScope` explains. `useKeyRecordState` in
  *   `use-key-record-state.ts` writes them and `isSameVisit` compares them. The writes in `async-definition.ts`
  *   read `key`.
  * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a
@@ -47,13 +46,13 @@ interface LogEntry<T> {
  *   `createKeyRecord` in `async-definition.ts` writes it. The load, the replay and the writes in
  *   `async-definition.ts` read it.
  * - `readEntry`, `readEntryInTurn`, `parseEntry`: the reads and the parser of the definition that made the record, so
- *   a definition made during render does not rerun the load or renew the subscription. `createKeyRecord` in
- *   `async-definition.ts` writes them. The load in `use-async-persisted-state.ts` reads with `readEntry`, and the
- *   report check there reads with `readEntryInTurn`, so a write queued after the check waits until it has applied.
- *   Both parse with `parseEntry`, as do the subscription and a landed write.
- * - `feed`: the entry feed of the definition that made the record. A definition made during render keeps the visit
- *   scope, so the hook keeps the record and its subscription. Each render still brings a new definition with its own
- *   feed. A write for the record therefore goes through the record's feed, not the feed of the definition that
+ *   a definition made during render with the same visit scope does not rerun the load or renew the subscription.
+ *   `createKeyRecord` in `async-definition.ts` writes them. The load in `use-async-persisted-state.ts` reads with
+ *   `readEntry`, and the report check there reads with `readEntryInTurn`, so a write queued after the check waits
+ *   until it has applied. Both parse with `parseEntry`, as do the subscription and a landed write.
+ * - `feed`: the entry feed of the definition that made the record. As long as a definition made during render keeps
+ *   the visit scope, the hook keeps the record and its subscription. Each render still brings a new definition with
+ *   its own feed. A write for the record therefore goes through the record's feed, not the feed of the definition that
  *   writes. `createKeyRecord` in `async-definition.ts` writes it. The subscription in `use-async-persisted-state.ts`
  *   listens to its `changes`, and `isHeldItemChanging` there reads its `writesUnderWay`. The writes in
  *   `async-definition.ts` deliver through it.
@@ -215,7 +214,7 @@ export interface AsyncDefinition {
 export function createAsyncDefinition(
   name: string,
   storage: AsyncStorage,
-  visitStorage: unknown = storage,
+  visitStorage: AsyncStorage | typeof FACTORY_VISIT_STORAGE,
 ): AsyncDefinition {
   const entryKey = toEntryKey(name)
   const visitScope: VisitScope = { visitStorage, visitEntry: entryKey }
@@ -429,7 +428,8 @@ export function createAsyncDefinition(
 /** The internal definition of `declaration`, built on first use and kept on it for every later use. */
 export function buildAsyncDefinitionOnce(declaration: AsyncDeclaration): AsyncDefinition {
   // Every call after the first costs two field reads and one comparison, and allocates nothing.
-  declaration.built ??= createAsyncDefinition(declaration.name, declaration.storage)
+  // The third argument puts the storage in the visit scope.
+  declaration.built ??= createAsyncDefinition(declaration.name, declaration.storage, declaration.storage)
 
   return declaration.built
 }

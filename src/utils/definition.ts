@@ -17,8 +17,9 @@ export interface VisitScope {
 
 /**
  * What the scope of a deprecated factory's definition holds in place of its storage. A factory called during render
- * often gets a storage built during render, and a scope holding it never settles. The scope only compares this
- * value, so any value that is the same for every factory and is no storage serves.
+ * often gets a storage built during render. A scope holding that storage would change on every render, and every
+ * render would start a new visit. The hooks use this value only to compare it, so what it holds does not matter. It
+ * must be the same for every call of a factory.
  */
 export const FACTORY_VISIT_STORAGE = 'deprecated factory'
 

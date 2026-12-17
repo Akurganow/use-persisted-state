@@ -5,7 +5,7 @@ import isPromise from '@plq/is/is-promise'
 import type { PersistedStateDefinition } from '../@types/hook'
 import type { Storage, StorageChangeEvent } from '../@types/storage'
 
-import { readKind, type SyncDeclaration, toEntryKey, type VisitScope } from './definition'
+import { type FACTORY_VISIT_STORAGE, readKind, type SyncDeclaration, toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
@@ -43,7 +43,11 @@ function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike
   )
 }
 
-export function createSyncDefinition(name: string, storage: Storage, visitStorage: unknown = storage): SyncDefinition {
+export function createSyncDefinition(
+  name: string,
+  storage: Storage,
+  visitStorage: Storage | typeof FACTORY_VISIT_STORAGE,
+): SyncDefinition {
   const entryKey = toEntryKey(name)
   const visitScope: VisitScope = { visitStorage, visitEntry: entryKey }
   // Every write goes through this feed. A definition made during render renews the hook's subscription to the feed of
@@ -121,7 +125,8 @@ export function createSyncDefinition(name: string, storage: Storage, visitStorag
 /** The internal definition of `declaration`, built on first use and kept on it for every later use. */
 export function buildSyncDefinitionOnce(declaration: SyncDeclaration): SyncDefinition {
   // Every call after the first costs two field reads and one comparison, and allocates nothing.
-  declaration.built ??= createSyncDefinition(declaration.name, declaration.storage)
+  // The third argument puts the storage in the visit scope.
+  declaration.built ??= createSyncDefinition(declaration.name, declaration.storage, declaration.storage)
 
   return declaration.built
 }

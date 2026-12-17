@@ -14,7 +14,8 @@ import usePersistedState from './use-persisted-state'
  */
 export default function createPersistedState(name: string, storage: Storage): [PersistedState, () => void] {
   const definition = createSyncDefinition(name, storage, FACTORY_VISIT_STORAGE)
-  // Prebuilt with the factory's scope, which the declaration does not record, so the hook never builds its own.
+  // A definition that the hook builds from a declaration holds the storage in its scope, and the declaration has no
+  // field for `FACTORY_VISIT_STORAGE`. So the factory builds the definition here.
   const publicDefinition = toPublicSyncDefinition({ kind: 'sync', name, storage, built: definition })
   // biome-ignore lint/correctness/noComponentHookFactories: the deprecated API returns a hook; removed in 4.0.0 (#1018)
   const useBoundPersistedState: PersistedState = (key, initialValue) =>
