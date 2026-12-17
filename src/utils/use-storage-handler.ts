@@ -68,7 +68,6 @@ function applyStoredEntry<T>(
 
 function createStorageHandler<T>(
   itemKey: string,
-  entryKey: string,
   applyValue: ApplyValue<T>,
   latestInitialValue: React.RefObject<T | (() => T)>,
   valueSource: React.RefObject<ValueSource>,
@@ -83,13 +82,9 @@ function createStorageHandler<T>(
   // never reaches the notifier's limit of 100 changes. Only a removal calls user code: a functional initial value,
   // which may throw.
   return (changes: { [key: string]: StorageChange }): void => {
-    for (const [key, change] of Object.entries(changes)) {
-      // A feed delivers the changes of its own entry only. That entry is the hook's, with one exception. A component
-      // can call the deprecated `createAsyncPersistedState` during render and pass it a new name. Its hook then keeps
-      // the feed of the definition that made its visit record, and writes the entry of the new name. Without this
-      // filter the hook would show the changes of the earlier entry.
-      if (key !== entryKey) continue
-
+    // A feed delivers the changes of its own entry only, and that entry is the hook's: the entry is part of the visit
+    // scope, so a hook whose entry changes starts a new visit and subscribes to the feed of the new entry.
+    for (const change of Object.values(changes)) {
       const applyChangeValue: ApplyValue<T> = isOwnWrite
         ? (value, source) => applyValue(value, source, isOwnWrite(change))
         : applyValue
@@ -160,7 +155,6 @@ interface StorageHandlerOptions {
  */
 export default function useStorageHandler<T>(
   key: string,
-  entryKey: string,
   applyValue: ApplyValue<T>,
   initialValue: T | (() => T),
   valueSource: React.RefObject<ValueSource>,
@@ -183,7 +177,6 @@ export default function useStorageHandler<T>(
 
     const handleStorage = createStorageHandler<T>(
       key,
-      entryKey,
       applyValue,
       latestInitialValue,
       valueSource,
@@ -195,5 +188,5 @@ export default function useStorageHandler<T>(
     changes.addListener(handleStorage)
 
     return () => changes.removeListener(handleStorage)
-  }, [key, changes, entryKey, applyValue, valueSource, readEntry, parseEntry, onSkippedReport, isOwnWrite])
+  }, [key, changes, applyValue, valueSource, readEntry, parseEntry, onSkippedReport, isOwnWrite])
 }

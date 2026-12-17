@@ -39,7 +39,7 @@ interface LogEntry<T> {
  * landed. Fields, with who writes and who reads each:
  *
  * - `key`, `visitStorage`, `visitEntry`: tell visits apart.
- *   A deprecated factory leaves the scope empty (`KEY_ONLY_VISIT_SCOPE`). `useKeyRecordState` in
+ *   The scope of a deprecated factory's definition holds no storage (`FACTORY_VISIT_STORAGE`). `useKeyRecordState` in
  *   `use-key-record-state.ts` writes them and `isSameVisit` compares them. The writes in `async-definition.ts`
  *   read `key`.
  * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a
@@ -206,7 +206,6 @@ interface AsyncPersistence {
 
 /** What the hooks and `clear` need of an asynchronous storage; built once, so its identity and write chain stay fixed. */
 export interface AsyncDefinition {
-  readonly entryKey: string
   readonly visitScope: VisitScope
   readonly createKeyRecord: <T>(initialValue: T | (() => T)) => UnscopedKeyRecord<AsyncKeyRecord<T>>
   readonly persistence: AsyncPersistence
@@ -216,10 +215,10 @@ export interface AsyncDefinition {
 export function createAsyncDefinition(
   name: string,
   storage: AsyncStorage,
-  scopeOverride?: VisitScope,
+  visitStorage: unknown = storage,
 ): AsyncDefinition {
   const entryKey = toEntryKey(name)
-  const visitScope = scopeOverride ?? { visitStorage: storage, visitEntry: entryKey }
+  const visitScope: VisitScope = { visitStorage, visitEntry: entryKey }
 
   // One parser per definition, so the hooks that share the entry parse it once. Records carry it, for the reason
   // `AsyncKeyRecord` gives.
@@ -420,7 +419,6 @@ export function createAsyncDefinition(
   }
 
   return {
-    entryKey,
     visitScope,
     createKeyRecord,
     persistence: { persistUncommitted, enqueue },

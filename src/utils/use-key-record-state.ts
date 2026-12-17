@@ -7,7 +7,8 @@ import { CALLER_SOURCE, type PersistedValue, type ValueSource } from './get-pers
 
 /**
  * What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields. A visit differs
- * by `key` or by the visit scope, which a deprecated factory leaves empty (`KEY_ONLY_VISIT_SCOPE`).
+ * by `key` or by the visit scope. The scope of a deprecated factory's definition holds no storage
+ * (`FACTORY_VISIT_STORAGE`).
  */
 export interface KeyRecord<T> extends VisitScope {
   readonly key: string

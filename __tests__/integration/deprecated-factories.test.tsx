@@ -2,7 +2,7 @@ import React from 'react'
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 
 import createDefaultPersistedState, { createAsyncPersistedState, createPersistedState } from '../../src'
-import type { AsyncStorage, Storage } from '../../src'
+import type { AsyncStorage, Storage, StorageChangeListener } from '../../src'
 
 import storage from '../../src/storages/local-storage'
 import { local as asyncStorage } from '../../src/storages/browser-storage'
@@ -206,6 +206,88 @@ describe('a deprecated factory called with a storage built during render', () =>
     await settle()
 
     expect(renders.count()).toBeLessThan(LOOP_GUARD)
+  })
+})
+
+describe('a deprecated factory called during render with a new name', () => {
+  const firstEntry = 'persisted_state_hook:first'
+  const secondEntry = 'persisted_state_hook:second'
+  const storeBothEntries = (): { [entry: string]: string } => ({
+    [firstEntry]: JSON.stringify({ k: 'first stored' }),
+    [secondEntry]: JSON.stringify({ k: 'second stored' }),
+  })
+
+  test('createPersistedState shows the entry of the new name in every render with that name', () => {
+    const stored = storeBothEntries()
+    const syncStorage: Storage = {
+      get: () => ({ ...stored }),
+      set: () => undefined,
+      remove: () => undefined,
+      onChanged: { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false },
+    }
+    const shownWithSecondName: string[] = []
+    const { rerender } = renderHook(
+      ({ name }) => {
+        const [useBodyState] = createPersistedState(name, syncStorage)
+        const [value] = useBodyState('k', 'initial')
+
+        if (name === 'second') shownWithSecondName.push(value)
+      },
+      { initialProps: { name: 'first' } },
+    )
+
+    rerender({ name: 'second' })
+
+    expect(new Set(shownWithSecondName)).toEqual(new Set(['second stored']))
+  })
+
+  test('createAsyncPersistedState makes its hook show and follow the entry of the new name', async () => {
+    const stored = storeBothEntries()
+    const listeners = new Set<StorageChangeListener>()
+    const asyncReportingStorage: AsyncStorage = {
+      get: async () => ({ ...stored }),
+      set: async () => undefined,
+      remove: async () => undefined,
+      onChanged: {
+        addListener: listener => {
+          listeners.add(listener)
+        },
+        removeListener: listener => {
+          listeners.delete(listener)
+        },
+        hasListener: listener => listeners.has(listener),
+      },
+    }
+    // Reports the write, as a backend reports a write of another context.
+    const writeOutside = (entry: string, value: string): void => {
+      const oldValue = stored[entry]
+
+      stored[entry] = JSON.stringify({ k: value })
+      for (const listener of [...listeners]) listener({ [entry]: { oldValue, newValue: stored[entry] } })
+    }
+    const { result, rerender } = renderHook(
+      ({ name }) => {
+        const [useBodyState] = createAsyncPersistedState(name, asyncReportingStorage)
+
+        return useBodyState('k', 'initial')[0]
+      },
+      { initialProps: { name: 'first' } },
+    )
+
+    await waitFor(() => expect(result.current).toBe('first stored'))
+
+    rerender({ name: 'second' })
+
+    await waitFor(() => expect(result.current).toBe('second stored'))
+
+    act(() => writeOutside(firstEntry, 'first changed'))
+    await settle()
+
+    expect(result.current).toBe('second stored')
+
+    act(() => writeOutside(secondEntry, 'second changed'))
+
+    await waitFor(() => expect(result.current).toBe('second changed'))
   })
 })
 

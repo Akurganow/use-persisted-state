@@ -5,9 +5,10 @@ import type { AsyncDefinition } from './async-definition'
 import type { SyncDefinition } from './sync-definition'
 
 /**
- * What tells one visit from another besides the key. A hook starts a new visit when the storage or the entry
- * changes. The names differ from the declaration's `storage` and the definition's `entryKey` because `visitStorage`
- * and `visitEntry` only identify.
+ * What tells one visit from another besides the key. A hook starts a new visit when `visitStorage` or `visitEntry`
+ * changes. `visitEntry` is the definition's entry key. `visitStorage` is the definition's storage, or
+ * `FACTORY_VISIT_STORAGE` for a deprecated factory. The names say that both fields only identify: nothing reads or
+ * writes storage through them.
  */
 export interface VisitScope {
   readonly visitStorage: unknown
@@ -15,10 +16,11 @@ export interface VisitScope {
 }
 
 /**
- * The scope of a definition from a deprecated factory, which tells visits apart by key alone, as in 2.x.
- * A factory called during render often gets a storage built during render, and a scope holding it never settles.
+ * What the scope of a deprecated factory's definition holds in place of its storage. A factory called during render
+ * often gets a storage built during render, and a scope holding it never settles. The scope only compares this
+ * value, so any value that is the same for every factory and is no storage serves.
  */
-export const KEY_ONLY_VISIT_SCOPE: VisitScope = { visitStorage: undefined, visitEntry: '' }
+export const FACTORY_VISIT_STORAGE = 'deprecated factory'
 
 export function toEntryKey(name: string): string {
   return `persisted_state_hook:${name}`
