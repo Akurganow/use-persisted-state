@@ -50,8 +50,11 @@ describe('extension-storage', function () {
     })
 
     test('reports non-string change values as absent', function () {
-      expect(toStorageChanges({ key: { oldValue: 42, newValue: 'text' } })).toEqual({
+      expect(
+        toStorageChanges({ key: { oldValue: 42, newValue: 'text' }, other: { oldValue: 'text', newValue: 42 } }),
+      ).toEqual({
         key: { oldValue: null, newValue: 'text' },
+        other: { oldValue: 'text', newValue: null },
       })
     })
 

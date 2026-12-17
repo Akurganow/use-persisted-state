@@ -3,7 +3,7 @@ import callEachThenRethrow from './call-each-then-rethrow'
 
 export interface ChangeNotifier {
   /**
-   * Delivers `changes` to every listener, in write order. Each change reaches the listeners `markHookListener` marked
+   * Delivers `changes` to every listener, in write order. Each change reaches the listeners `markFeedListener` marked
    * first, then the others, each group in subscription order. Called by a listener during a delivery, it only queues
    * `changes` and returns. The call that started the delivery throws the errors of every change it delivered. That
    * call throws one error as it is, and several as an `AggregateError` in delivery order. Once listeners have written
@@ -20,21 +20,23 @@ export interface ChangeNotifier {
  */
 const MAX_QUEUED_CHANGES = 100
 
-// A marked hook listener takes a change before the other listeners run. An updater passed from one of them then starts
-// from that change, not from the value before it (#1060).
-const hookListeners = new WeakSet<StorageChangeListener>()
+// A feed listener is the storage listener of an entry feed, which passes each change on to the hooks of its
+// definition. It takes a change before the other listeners run. An updater that one of the other listeners passes
+// to a setter then starts from that change, not from the value before it (#1060).
+const feedListeners = new WeakSet<StorageChangeListener>()
 
-/** Marks a hook's listener, so a notifier delivers to it before the notifier's other listeners. */
-export function markHookListener(listener: StorageChangeListener): void {
-  hookListeners.add(listener)
+/** Marks a feed listener, so a notifier delivers to it before the notifier's other listeners. */
+export function markFeedListener(listener: StorageChangeListener): void {
+  feedListeners.add(listener)
 }
 
-// A hook listener added after the hook listeners have run misses the change in flight. Both hooks read the entry to
+// A feed adds its storage listener when a hook subscribes and no other hook of the feed is subscribed. One added
+// during a delivery, after the feed listeners have run, misses the change in flight. Both hooks read the entry to
 // catch up: the sync hook just before it subscribes, and the async hook in its load.
 function* inDeliveryOrder(listeners: Set<StorageChangeListener>): Generator<StorageChangeListener> {
-  for (const listener of listeners) if (hookListeners.has(listener)) yield listener
+  for (const listener of listeners) if (feedListeners.has(listener)) yield listener
 
-  for (const listener of listeners) if (!hookListeners.has(listener)) yield listener
+  for (const listener of listeners) if (!feedListeners.has(listener)) yield listener
 }
 
 function throwEndlessDelivery(): never {

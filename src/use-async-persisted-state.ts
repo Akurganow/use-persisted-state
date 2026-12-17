@@ -108,7 +108,7 @@ export default function useAsyncPersistedState<T>(
   key: string,
   initialValue: T | (() => T),
 ): UseAsyncPersistedState<T> {
-  const { entryKey, storage, visitScope, createKeyRecord, persistence } = requireAsyncDefinition(definition)
+  const { entryKey, visitScope, createKeyRecord, persistence } = requireAsyncDefinition(definition)
 
   const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState<AsyncKeyRecord<T>>(
     key,
@@ -200,21 +200,12 @@ export default function useAsyncPersistedState<T>(
   // Subscribed before the load, or a write between the read and the subscription would be lost.
   // A removal resets to the `initialValue` passed now, not the record's.
   // No `readEntry`: the load below reads the entry, and the render reads nothing.
-  useStorageHandler<T>(
-    visitRecord.key,
-    entryKey,
-    applyReportedValue,
-    storage,
-    initialValue,
-    visitRecord.valueSource,
-    undefined,
-    {
-      parseEntry: visitRecord.parseEntry,
-      onSkippedReport: handleSkippedReport,
-      changes: visitRecord.feed.changes,
-      isOwnWrite: visitRecord.feed.isOwnWrite,
-    },
-  )
+  useStorageHandler<T>(visitRecord.key, entryKey, applyReportedValue, initialValue, visitRecord.valueSource, {
+    parseEntry: visitRecord.parseEntry,
+    onSkippedReport: handleSkippedReport,
+    changes: visitRecord.feed.changes,
+    isOwnWrite: visitRecord.feed.isOwnWrite,
+  })
 
   useEffect(() => {
     const run: VisitRun = { isActive: true }

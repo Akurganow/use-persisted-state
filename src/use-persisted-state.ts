@@ -16,7 +16,7 @@ export default function usePersistedState<T>(
   key: string,
   initialValue: T | (() => T),
 ): UsePersistedState<T> {
-  const { entryKey, storage, visitScope, readEntry, parseEntry, changes, createKeyRecord, persistence } =
+  const { entryKey, visitScope, readEntry, parseEntry, changes, createKeyRecord, persistence } =
     requireSyncDefinition(definition)
 
   const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
@@ -27,19 +27,11 @@ export default function usePersistedState<T>(
   )
 
   // A removal resets to the `initialValue` passed now, not the record's.
-  useStorageHandler<T>(
-    visitRecord.key,
-    entryKey,
-    applyVisitValue,
-    storage,
-    initialValue,
-    visitRecord.valueSource,
+  useStorageHandler<T>(visitRecord.key, entryKey, applyVisitValue, initialValue, visitRecord.valueSource, {
+    parseEntry,
+    changes,
     readEntry,
-    {
-      parseEntry,
-      changes,
-    },
-  )
+  })
 
   return [value, setValue]
 }

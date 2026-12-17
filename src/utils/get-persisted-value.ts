@@ -43,8 +43,8 @@ export function readStoredItem(entry: PersistedEntry, key: string): PersistedVal
 }
 
 /** Whether both describe one stored item, so applying `reported` would only change the value's identity. */
-export function isSameStoredSource(current: ValueSource | undefined, reported: ValueSource): boolean {
-  return current?.from === 'storage' && reported.from === 'storage' && current.serialized === reported.serialized
+export function isSameStoredSource(current: ValueSource, reported: ValueSource): boolean {
+  return current.from === 'storage' && reported.from === 'storage' && current.serialized === reported.serialized
 }
 
 export interface PersistedValue<T> {
@@ -54,20 +54,19 @@ export interface PersistedValue<T> {
 
 /**
  * Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. A broken
- * entry gives `initialValue`, and the entry is logged on `console.error`. The default parser serves callers of the
- * `lib/utils` path.
+ * entry gives `initialValue`, and the parse error is logged on `console.error`.
  */
 export function readPersistedValue<T>(
   key: string,
   initialValue: T | (() => T),
-  persist?: string,
-  parseEntry: ParseEntry = parsePersistedEntry,
+  entry: string | undefined,
+  parseEntry: ParseEntry,
 ): PersistedValue<T> {
   let persisted: PersistedEntry
 
   // Only the parse is caught: an `initialValue` function that throws is the caller's error, not a broken entry.
   try {
-    persisted = parseEntry(persist)
+    persisted = parseEntry(entry)
   } catch (err) {
     // A shared backend can hold a foreign or truncated entry, so a parse failure must not stop the mount.
     console.error("use-persisted-state: Can't parse value from storage", err)
@@ -83,11 +82,6 @@ export function readPersistedValue<T>(
   if (stored !== undefined) return stored as PersistedValue<T>
 
   return { value: resolvedInitialValue, source: INITIAL_SOURCE }
-}
-
-/** The value alone, for callers of the `lib/utils/get-persisted-value` path, which stays resolvable. */
-export default function getPersistedValue<T>(key: string, initialValue: T | (() => T), persist?: string): T {
-  return readPersistedValue<T>(key, initialValue, persist).value
 }
 
 /** An update with no base in memory; unlike `readPersistedValue`, a broken entry throws and `initialValue` stays lazy. */

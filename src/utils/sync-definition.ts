@@ -21,7 +21,6 @@ interface SyncPersistence {
 /** What the hooks and `clear` need of a synchronous storage; built once, so its identity stays fixed. */
 export interface SyncDefinition {
   readonly entryKey: string
-  readonly storage: Storage
   readonly visitScope: VisitScope
   readonly readEntry: () => string | undefined
   readonly parseEntry: ParseEntry
@@ -111,7 +110,6 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
 
   return {
     entryKey,
-    storage,
     visitScope,
     readEntry,
     parseEntry,
@@ -124,16 +122,10 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
 
 /** The internal definition of `declaration`, built on first use and kept on it for every later use. */
 export function buildSyncDefinitionOnce(declaration: SyncDeclaration): SyncDefinition {
-  // Every call after the first costs one field read and one comparison, and allocates nothing.
-  const { built } = declaration
+  // Every call after the first costs two field reads and one comparison, and allocates nothing.
+  declaration.built ??= createSyncDefinition(declaration.name, declaration.storage)
 
-  if (built) return built
-
-  const created = createSyncDefinition(declaration.name, declaration.storage)
-
-  declaration.built = created
-
-  return created
+  return declaration.built
 }
 
 /** For a hook of a synchronous storage. */

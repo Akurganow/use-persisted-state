@@ -207,7 +207,6 @@ interface AsyncPersistence {
 /** What the hooks and `clear` need of an asynchronous storage; built once, so its identity and write chain stay fixed. */
 export interface AsyncDefinition {
   readonly entryKey: string
-  readonly storage: AsyncStorage
   readonly visitScope: VisitScope
   readonly createKeyRecord: <T>(initialValue: T | (() => T)) => UnscopedKeyRecord<AsyncKeyRecord<T>>
   readonly persistence: AsyncPersistence
@@ -422,7 +421,6 @@ export function createAsyncDefinition(
 
   return {
     entryKey,
-    storage,
     visitScope,
     createKeyRecord,
     persistence: { persistUncommitted, enqueue },
@@ -432,16 +430,10 @@ export function createAsyncDefinition(
 
 /** The internal definition of `declaration`, built on first use and kept on it for every later use. */
 export function buildAsyncDefinitionOnce(declaration: AsyncDeclaration): AsyncDefinition {
-  // Every call after the first costs one field read and one comparison, and allocates nothing.
-  const { built } = declaration
+  // Every call after the first costs two field reads and one comparison, and allocates nothing.
+  declaration.built ??= createAsyncDefinition(declaration.name, declaration.storage)
 
-  if (built) return built
-
-  const created = createAsyncDefinition(declaration.name, declaration.storage)
-
-  declaration.built = created
-
-  return created
+  return declaration.built
 }
 
 /** For a hook of an asynchronous storage. */
