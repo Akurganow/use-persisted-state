@@ -430,7 +430,7 @@ export function createAsyncDefinition(
 
 /** The internal definition of `declaration`, built on first use and kept on it for every later use. */
 export function buildAsyncDefinitionOnce(declaration: AsyncDeclaration): AsyncDefinition {
-  // Every call after the first costs one field read and one comparison, and allocates nothing.
+  // Every call after the first costs two field reads and one comparison, and allocates nothing.
   declaration.built ??= createAsyncDefinition(declaration.name, declaration.storage)
 
   return declaration.built

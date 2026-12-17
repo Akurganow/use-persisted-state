@@ -43,8 +43,8 @@ export function readStoredItem(entry: PersistedEntry, key: string): PersistedVal
 }
 
 /** Whether both describe one stored item, so applying `reported` would only change the value's identity. */
-export function isSameStoredSource(current: ValueSource | undefined, reported: ValueSource): boolean {
-  return current?.from === 'storage' && reported.from === 'storage' && current.serialized === reported.serialized
+export function isSameStoredSource(current: ValueSource, reported: ValueSource): boolean {
+  return current.from === 'storage' && reported.from === 'storage' && current.serialized === reported.serialized
 }
 
 export interface PersistedValue<T> {

@@ -20,17 +20,20 @@ export interface ChangeNotifier {
  */
 const MAX_QUEUED_CHANGES = 100
 
-// A marked hook listener takes a change before the other listeners run. An updater passed from one of them then starts
-// from that change, not from the value before it (#1060).
+// A hook listener is the storage listener of an entry feed, which passes each change on to the hooks of its definition.
+// It takes a change before the other listeners run. An updater passed from one of them then starts from that change,
+// not from the value before it (#1060).
 const hookListeners = new WeakSet<StorageChangeListener>()
 
-/** Marks a hook's listener, so a notifier delivers to it before the notifier's other listeners. */
+/** Marks a hook listener, so a notifier delivers to it before the notifier's other listeners. */
 export function markHookListener(listener: StorageChangeListener): void {
   hookListeners.add(listener)
 }
 
-// A hook listener added after the hook listeners have run misses the change in flight. Both hooks read the entry to
-// catch up: the sync hook just before it subscribes, and the async hook in its load.
+// A feed adds its hook listener when a hook subscribes and no other hook of the feed is subscribed. A hook that
+// subscribes during a delivery can thus add a hook listener after the hook listeners have run, and that listener misses
+// the change in flight. Both hooks read the entry to catch up: the sync hook just before it subscribes, and the async
+// hook in its load.
 function* inDeliveryOrder(listeners: Set<StorageChangeListener>): Generator<StorageChangeListener> {
   for (const listener of listeners) if (hookListeners.has(listener)) yield listener
 

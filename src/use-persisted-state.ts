@@ -27,9 +27,10 @@ export default function usePersistedState<T>(
   )
 
   // A removal resets to the `initialValue` passed now, not the record's.
-  useStorageHandler<T>(visitRecord.key, entryKey, applyVisitValue, initialValue, visitRecord.valueSource, readEntry, {
+  useStorageHandler<T>(visitRecord.key, entryKey, applyVisitValue, initialValue, visitRecord.valueSource, {
     parseEntry,
     changes,
+    readEntry,
   })
 
   return [value, setValue]

@@ -200,20 +200,12 @@ export default function useAsyncPersistedState<T>(
   // Subscribed before the load, or a write between the read and the subscription would be lost.
   // A removal resets to the `initialValue` passed now, not the record's.
   // No `readEntry`: the load below reads the entry, and the render reads nothing.
-  useStorageHandler<T>(
-    visitRecord.key,
-    entryKey,
-    applyReportedValue,
-    initialValue,
-    visitRecord.valueSource,
-    undefined,
-    {
-      parseEntry: visitRecord.parseEntry,
-      onSkippedReport: handleSkippedReport,
-      changes: visitRecord.feed.changes,
-      isOwnWrite: visitRecord.feed.isOwnWrite,
-    },
-  )
+  useStorageHandler<T>(visitRecord.key, entryKey, applyReportedValue, initialValue, visitRecord.valueSource, {
+    parseEntry: visitRecord.parseEntry,
+    onSkippedReport: handleSkippedReport,
+    changes: visitRecord.feed.changes,
+    isOwnWrite: visitRecord.feed.isOwnWrite,
+  })
 
   useEffect(() => {
     const run: VisitRun = { isActive: true }

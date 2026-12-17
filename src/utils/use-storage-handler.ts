@@ -135,17 +135,22 @@ interface StorageHandlerOptions {
    * A removal never calls it, because the subscription always applies one.
    */
   onSkippedReport?: (reason: SkipReason) => void
-  /** The changes of the definition's entry feed, which the hook subscribes to. */
+  /** The change event of the definition's entry feed, which the hook subscribes to. */
   changes: StorageChangeEvent
+  /**
+   * Reads the entry, for a hook that read it during render. The subscription starts later than that render, so the
+   * hook reads the entry again just before it subscribes.
+   */
+  readEntry?: () => string | undefined
   /** The feed's test for a change it delivered for its own definition's write, passed on to `applyValue`. */
   isOwnWrite?: (change: StorageChange) => boolean
 }
 
 /**
- * Keeps a hook in step with changes to its entry. `valueSource` must describe the value the hook holds,
- * which an `applyValue` that checks a change first updates later than it is called. Pass `readEntry` when the hook
- * read the entry during render: the subscription starts later, so it reads again. `options` carries the definition's
- * `parseEntry`, `onSkippedReport` and the `changes` event that delivers the definition's own writes.
+ * Keeps a hook in step with changes to its entry. `valueSource` must describe the value the hook holds. The
+ * asynchronous hook's `applyValue` checks a change before it applies it, so `valueSource` changes when that check
+ * ends, after the call has returned. The `changes` event of `options` delivers the definition's own writes and the
+ * storage's reports of the entry.
  * The asynchronous hook uses `onSkippedReport` to drop a report check that a skipped report overtook. It also uses
  * it to make its load read again when such a report overtook what the load read, and to check a report of the item it
  * holds while a write of its definition that changes that item is under way.
@@ -156,11 +161,10 @@ export default function useStorageHandler<T>(
   applyValue: ApplyValue<T>,
   initialValue: T | (() => T),
   valueSource: React.RefObject<ValueSource>,
-  readEntry: (() => string | undefined) | undefined,
   options: StorageHandlerOptions,
 ): void {
   // Destructured so the effect depends on the members, not on the object callers pass anew on every render.
-  const { parseEntry, onSkippedReport, changes, isOwnWrite } = options
+  const { parseEntry, changes, readEntry, onSkippedReport, isOwnWrite } = options
   const latestInitialValue = useRef(initialValue)
 
   // An abandoned render must not change the fallback observed by the active listener.

@@ -156,15 +156,19 @@ cannot obtain those objects, and removing a route with a foreign object is a no-
 consumer achieves is subscribing to their own events that nothing addresses.
 
 **The cost is real and points upstream.** Every module that lands in `lib/` — internal helpers included
-— gets a path that must keep resolving from the moment it ships. That is an argument against adding
-modules under `src/utils/` without need, not an argument against the map. The map is also what makes a
-deliberate, announced closure possible at a future major; without it there is no mechanism at all.
+— gets a path that consumers can import from the moment it ships. A later change to its exports then
+breaks a consumer that imports them. That is an argument against adding modules under `src/utils/`
+without need, not an argument against the map. The map is also what makes a deliberate, announced
+closure possible at a future major; without it there is no mechanism at all.
 
-**The map keeps the paths of the internal utilities, not their call shapes.** A module under
-`lib/utils/` serves the hooks, so its exports and their parameters change with the hooks. Version 3.0.0
-changed two of them. `lib/utils/get-persisted-value` lost its default export, and its
-`readPersistedValue` requires a parser. `lib/utils/use-storage-handler` takes no `storage` argument, and
-it requires the value source and the options with `parseEntry` and `changes`.
+**The pattern stays, but a module under `lib/utils/` can change or go at a major.** The rule above
+limits what the map removes: the map takes no path away. It does not freeze the modules behind the
+`./lib/*` pattern. A module under `lib/utils/` serves the hooks. At a major, its exports and their
+parameters can change with the hooks. A module the hooks no longer need can be deleted, and its path
+then stops resolving although the map is unchanged. Version 3.0.0 deleted
+`lib/utils/use-isomorphic-layout-effect`, and it changed the call shapes of
+`lib/utils/get-persisted-value` and `lib/utils/use-storage-handler`. The
+[migration section of the README](../README.md#migrating-from-2x) names these changes.
 
 **One reason for keeping it open has since gone.** `Storage` and `AsyncStorage` used to live only
 under `lib/@types/`, so the README sent every TypeScript consumer writing an adapter into `lib/`, and

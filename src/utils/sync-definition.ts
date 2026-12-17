@@ -122,7 +122,7 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
 
 /** The internal definition of `declaration`, built on first use and kept on it for every later use. */
 export function buildSyncDefinitionOnce(declaration: SyncDeclaration): SyncDefinition {
-  // Every call after the first costs one field read and one comparison, and allocates nothing.
+  // Every call after the first costs two field reads and one comparison, and allocates nothing.
   declaration.built ??= createSyncDefinition(declaration.name, declaration.storage)
 
   return declaration.built

@@ -6,8 +6,8 @@ import type { SyncDefinition } from './sync-definition'
 
 /**
  * What tells one visit from another besides the key. A hook starts a new visit when the storage or the entry
- * changes. The names differ from the definition's `storage` and `entryKey` because `visitStorage` and `visitEntry`
- * only identify.
+ * changes. The names differ from the declaration's `storage` and the definition's `entryKey` because `visitStorage`
+ * and `visitEntry` only identify.
  */
 export interface VisitScope {
   readonly visitStorage: unknown

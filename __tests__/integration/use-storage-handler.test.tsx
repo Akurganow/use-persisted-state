@@ -45,15 +45,7 @@ describe('use-storage-handler', () => {
 
     const { rerender } = renderHook(
       ({ initialValue }) =>
-        useStorageHandler<{ count: number }>(
-          itemKey,
-          storageKey,
-          applyValue,
-          initialValue,
-          valueSource,
-          undefined,
-          options,
-        ),
+        useStorageHandler<{ count: number }>(itemKey, storageKey, applyValue, initialValue, valueSource, options),
       { initialProps: { initialValue: { count: 0 } } },
     )
 
@@ -72,7 +64,7 @@ describe('use-storage-handler', () => {
 
     const { rerender } = renderHook(
       ({ initialValue }) =>
-        useStorageHandler<string>(itemKey, storageKey, applyValue, initialValue, valueSource, undefined, options),
+        useStorageHandler<string>(itemKey, storageKey, applyValue, initialValue, valueSource, options),
       { initialProps: { initialValue: firstInitialValue } },
     )
 
@@ -102,7 +94,7 @@ describe('use-storage-handler', () => {
       const applyValue = vi.fn()
 
       renderHook(() =>
-        useStorageHandler<string>(itemKey, storageKey, applyValue, () => 'initial', valueSource, undefined, options),
+        useStorageHandler<string>(itemKey, storageKey, applyValue, () => 'initial', valueSource, options),
       )
 
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -120,9 +112,7 @@ describe('use-storage-handler', () => {
     const { options, fire } = createSpyChanges()
     const applyValue = vi.fn()
 
-    renderHook(() =>
-      useStorageHandler<string | null>(itemKey, storageKey, applyValue, 'initial', valueSource, undefined, options),
-    )
+    renderHook(() => useStorageHandler<string | null>(itemKey, storageKey, applyValue, 'initial', valueSource, options))
 
     act(() => {
       fire({ [storageKey]: { oldValue: null, newValue: JSON.stringify({ [itemKey]: null }) } })
@@ -145,9 +135,7 @@ describe('use-storage-handler', () => {
       const { options, fire } = createSpyChanges()
       const applyValue = vi.fn()
 
-      renderHook(() =>
-        useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, undefined, options),
-      )
+      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, options))
 
       act(() => {
         fire({ [storageKey]: { oldValue: null, newValue: 'not json' } })
@@ -161,9 +149,7 @@ describe('use-storage-handler', () => {
       const { options, fire } = createSpyChanges()
       const applyValue = vi.fn()
 
-      renderHook(() =>
-        useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, undefined, options),
-      )
+      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, options))
 
       act(() => {
         fire({ [storageKey]: { oldValue: null, newValue: '5' } })
@@ -177,9 +163,7 @@ describe('use-storage-handler', () => {
       const { options, fire } = createSpyChanges()
       const applyValue = vi.fn()
 
-      renderHook(() =>
-        useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, undefined, options),
-      )
+      renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, options))
 
       act(() => {
         fire({ [storageKey]: { oldValue: null, newValue: JSON.stringify({ other: 'value' }) } })
@@ -194,9 +178,7 @@ describe('use-storage-handler', () => {
     const { options, fire } = createSpyChanges()
     const applyValue = vi.fn()
 
-    renderHook(() =>
-      useStorageHandler('constructor', storageKey, applyValue, 'initial', valueSource, undefined, options),
-    )
+    renderHook(() => useStorageHandler('constructor', storageKey, applyValue, 'initial', valueSource, options))
 
     act(() => {
       fire({ [storageKey]: { oldValue: null, newValue: '{}' } })
@@ -216,7 +198,7 @@ describe('use-storage-handler', () => {
     const { options, fire } = createSpyChanges()
     const applyValue = vi.fn()
 
-    renderHook(() => useStorageHandler('__proto__', storageKey, applyValue, 'initial', valueSource, undefined, options))
+    renderHook(() => useStorageHandler('__proto__', storageKey, applyValue, 'initial', valueSource, options))
 
     act(() => {
       fire({ [storageKey]: { oldValue: '{}', newValue: '{"__proto__":"stored"}' } })
@@ -230,7 +212,7 @@ describe('use-storage-handler', () => {
 
     const { rerender } = renderHook(
       ({ renderedKey }) =>
-        useStorageHandler<string>(renderedKey, storageKey, applyValue, 'initial', valueSource, undefined, options),
+        useStorageHandler<string>(renderedKey, storageKey, applyValue, 'initial', valueSource, options),
       { initialProps: { renderedKey: 'first' } },
     )
 
@@ -250,9 +232,7 @@ describe('use-storage-handler', () => {
     const { options, fire } = createSpyChanges()
     const applyValue = vi.fn()
 
-    renderHook(() =>
-      useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, undefined, options),
-    )
+    renderHook(() => useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, options))
 
     // Factories share a backend, and its listeners hear about every key in it. An entry of
     // another factory can hold this hook's item key and mean something entirely different.
@@ -270,7 +250,7 @@ describe('use-storage-handler', () => {
     const applyValue = vi.fn()
 
     const { unmount } = renderHook(() =>
-      useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, undefined, options),
+      useStorageHandler<string>(itemKey, storageKey, applyValue, 'initial', valueSource, options),
     )
 
     unmount()
