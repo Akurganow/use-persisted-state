@@ -20,26 +20,18 @@ export function toStoredValue(value: unknown): string | null | undefined {
 export function toStorageChanges(changes: { [key: string]: { oldValue?: unknown; newValue?: unknown } }): {
   [key: string]: StorageChange
 } {
-  const result = new Map<string, StorageChange>()
-
-  for (const [key, change] of Object.entries(changes)) {
-    result.set(key, {
-      oldValue: toStoredValue(change.oldValue),
-      newValue: toStoredValue(change.newValue),
-    })
-  }
-
-  return Object.fromEntries(result)
+  return Object.fromEntries(
+    Object.entries(changes).map(([key, change]) => [
+      key,
+      { oldValue: toStoredValue(change.oldValue), newValue: toStoredValue(change.newValue) },
+    ]),
+  )
 }
 
 export function toStoredItems(items: { [key: string]: unknown }): { [key: string]: string } {
-  const result = new Map<string, string>()
-
-  for (const [key, value] of Object.entries(items)) {
-    if (typeof value === 'string') result.set(key, value)
-  }
-
-  return Object.fromEntries(result)
+  return Object.fromEntries(
+    Object.entries(items).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+  )
 }
 
 export interface ListenerRegistry {

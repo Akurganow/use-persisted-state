@@ -155,10 +155,16 @@ The risk of leaving them open is low. The adapters keep their routing in closure
 cannot obtain those objects, and removing a route with a foreign object is a no-op. The worst a
 consumer achieves is subscribing to their own events that nothing addresses.
 
-**The cost is real and points upstream.** Everything that lands in `lib/` — internal helpers included
-— becomes a compatibility obligation the moment it ships. That is an argument against adding modules
-under `src/utils/` without need, not an argument against the map. The map is also what makes a
+**The cost is real and points upstream.** Every module that lands in `lib/` — internal helpers included
+— gets a path that must keep resolving from the moment it ships. That is an argument against adding
+modules under `src/utils/` without need, not an argument against the map. The map is also what makes a
 deliberate, announced closure possible at a future major; without it there is no mechanism at all.
+
+**The map keeps the paths of the internal utilities, not their call shapes.** A module under
+`lib/utils/` serves the hooks, so its exports and their parameters change with the hooks. Version 3.0.0
+changed two of them. `lib/utils/get-persisted-value` lost its default export, and its
+`readPersistedValue` requires a parser. `lib/utils/use-storage-handler` takes no `storage` argument, and
+it requires the value source and the options with `parseEntry` and `changes`.
 
 **One reason for keeping it open has since gone.** `Storage` and `AsyncStorage` used to live only
 under `lib/@types/`, so the README sent every TypeScript consumer writing an adapter into `lib/`, and

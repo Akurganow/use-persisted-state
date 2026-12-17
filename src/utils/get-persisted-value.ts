@@ -54,14 +54,13 @@ export interface PersistedValue<T> {
 
 /**
  * Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. A broken
- * entry gives `initialValue`, and the entry is logged on `console.error`. The default parser serves callers of the
- * `lib/utils` path.
+ * entry gives `initialValue`, and the entry is logged on `console.error`.
  */
 export function readPersistedValue<T>(
   key: string,
   initialValue: T | (() => T),
-  persist?: string,
-  parseEntry: ParseEntry = parsePersistedEntry,
+  persist: string | undefined,
+  parseEntry: ParseEntry,
 ): PersistedValue<T> {
   let persisted: PersistedEntry
 
@@ -83,11 +82,6 @@ export function readPersistedValue<T>(
   if (stored !== undefined) return stored as PersistedValue<T>
 
   return { value: resolvedInitialValue, source: INITIAL_SOURCE }
-}
-
-/** The value alone, for callers of the `lib/utils/get-persisted-value` path, which stays resolvable. */
-export default function getPersistedValue<T>(key: string, initialValue: T | (() => T), persist?: string): T {
-  return readPersistedValue<T>(key, initialValue, persist).value
 }
 
 /** An update with no base in memory; unlike `readPersistedValue`, a broken entry throws and `initialValue` stays lazy. */

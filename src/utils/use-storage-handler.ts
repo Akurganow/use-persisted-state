@@ -1,10 +1,9 @@
 import type React from 'react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
-import type { AsyncStorage, Storage, StorageChange, StorageChangeEvent } from '../@types/storage'
+import type { StorageChange, StorageChangeEvent } from '../@types/storage'
 import isFunction from '@plq/is/is-function'
-import parsePersistedEntry, { type ParseEntry, type PersistedEntry } from './parse-persisted-entry'
+import type { ParseEntry, PersistedEntry } from './parse-persisted-entry'
 import { INITIAL_SOURCE, isSameStoredSource, readStoredItem, type ValueSource } from './get-persisted-value'
-import { markHookListener } from './change-notifier'
 
 /**
  * Why the subscription skipped a reported change: `'unchanged'` when the item matches the held value, `'absent'` when
@@ -17,7 +16,7 @@ type StoredValue<T> = { status: 'stored'; value: T; source: ValueSource } | { st
 
 /**
  * `isOwnWrite` tells a change the definition delivered for its own write from a report, as `EntryFeed` explains. It is
- * given only to a hook that passes `options.isOwnWrite`, so `lib/utils` callers keep their two arguments.
+ * given only to a hook that passes `options.isOwnWrite`.
  */
 type ApplyValue<T> = (value: T, source: ValueSource, isOwnWrite?: boolean) => void
 
@@ -51,7 +50,7 @@ function applyStoredEntry<T>(
   itemKey: string,
   entry: string,
   applyValue: ApplyValue<T>,
-  valueSource: React.RefObject<ValueSource> | undefined,
+  valueSource: React.RefObject<ValueSource>,
   parseEntry: ParseEntry,
 ): 'applied' | SkipReason {
   const stored = readStoredValue<T>(itemKey, entry, parseEntry)
@@ -60,7 +59,7 @@ function applyStoredEntry<T>(
 
   // Every write rewrites the whole entry, so most changes leave this item as it was. Decoding it
   // again would hand consumers a new identity for the same value and wake every effect keyed on it.
-  if (isSameStoredSource(valueSource?.current, stored.source)) return 'unchanged'
+  if (isSameStoredSource(valueSource.current, stored.source)) return 'unchanged'
 
   applyValue(stored.value, stored.source)
 
@@ -72,7 +71,7 @@ function createStorageHandler<T>(
   entryKey: string,
   applyValue: ApplyValue<T>,
   latestInitialValue: React.RefObject<T | (() => T)>,
-  valueSource: React.RefObject<ValueSource> | undefined,
+  valueSource: React.RefObject<ValueSource>,
   parseEntry: ParseEntry,
   onSkippedReport: ((reason: SkipReason) => void) | undefined,
   isOwnWrite: ((change: StorageChange) => boolean) | undefined,
@@ -130,28 +129,23 @@ function reconcileEntry<T>(
 
 interface StorageHandlerOptions {
   /** The definition's parser, so hooks that share an entry parse it once. */
-  parseEntry?: ParseEntry
+  parseEntry: ParseEntry
   /**
    * Called with the reason for each reported change of the entry that the subscription does not hand to `applyValue`.
    * A removal never calls it, because the subscription always applies one.
    */
   onSkippedReport?: (reason: SkipReason) => void
-  /**
-   * The definition's entry feed, which the hooks subscribe to. Without it the subscription goes to `storage.onChanged`,
-   * as `lib/utils` callers expect.
-   */
-  changes?: StorageChangeEvent
+  /** The changes of the definition's entry feed, which the hook subscribes to. */
+  changes: StorageChangeEvent
   /** The feed's test for a change it delivered for its own definition's write, passed on to `applyValue`. */
   isOwnWrite?: (change: StorageChange) => boolean
 }
 
 /**
  * Keeps a hook in step with changes to its entry. `valueSource` must describe the value the hook holds,
- * which an `applyValue` that checks a change first updates later than it is called; without it every
- * stored change is applied, as before values were tracked by source, which keeps five-argument callers
- * of the `lib/utils` path working. Pass `readEntry` when the hook read the entry during render: the
- * subscription starts later, so it reads again. `options` carries the definition's `parseEntry`, `onSkippedReport` and
- * the `changes` event that delivers the definition's own writes.
+ * which an `applyValue` that checks a change first updates later than it is called. Pass `readEntry` when the hook
+ * read the entry during render: the subscription starts later, so it reads again. `options` carries the definition's
+ * `parseEntry`, `onSkippedReport` and the `changes` event that delivers the definition's own writes.
  * The asynchronous hook uses `onSkippedReport` to drop a report check that a skipped report overtook. It also uses
  * it to make its load read again when such a report overtook what the load read, and to check a report of the item it
  * holds while a write of its definition that changes that item is under way.
@@ -160,14 +154,13 @@ export default function useStorageHandler<T>(
   key: string,
   entryKey: string,
   applyValue: ApplyValue<T>,
-  storage: AsyncStorage | Storage,
   initialValue: T | (() => T),
-  valueSource?: React.RefObject<ValueSource>,
-  readEntry?: () => string | undefined,
-  options: StorageHandlerOptions = {},
+  valueSource: React.RefObject<ValueSource>,
+  readEntry: (() => string | undefined) | undefined,
+  options: StorageHandlerOptions,
 ): void {
   // Destructured so the effect depends on the members, not on the object callers pass anew on every render.
-  const { parseEntry = parsePersistedEntry, onSkippedReport, changes = storage.onChanged, isOwnWrite } = options
+  const { parseEntry, onSkippedReport, changes, isOwnWrite } = options
   const latestInitialValue = useRef(initialValue)
 
   // An abandoned render must not change the fallback observed by the active listener.
@@ -179,9 +172,7 @@ export default function useStorageHandler<T>(
     // Before subscribing, as React's own external-store shim does: a read that throws ends the effect
     // before it returns its cleanup, so a listener added first would never be removed. Nothing can run
     // between this synchronous read and the subscription below.
-    if (readEntry && valueSource) {
-      reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource, parseEntry)
-    }
+    if (readEntry) reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource, parseEntry)
 
     const handleStorage = createStorageHandler<T>(
       key,
@@ -194,9 +185,6 @@ export default function useStorageHandler<T>(
       isOwnWrite,
     )
 
-    // Without `changes`, a bundled adapter's notifier delivers to a marked listener before its other listeners. A
-    // custom adapter ignores the mark. On a feed the mark changes nothing: every listener of a feed is a hook's.
-    markHookListener(handleStorage)
     changes.addListener(handleStorage)
 
     return () => changes.removeListener(handleStorage)
