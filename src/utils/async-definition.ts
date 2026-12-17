@@ -4,7 +4,7 @@ import isFunction from '@plq/is/is-function'
 import type { AsyncPersistedStateDefinition } from '../@types/hook'
 import type { AsyncStorage } from '../@types/storage'
 
-import { type AsyncDeclaration, type FACTORY_VISIT_STORAGE, readKind, toEntryKey, type VisitScope } from './definition'
+import { type AsyncDeclaration, readKind, toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import getNewValue from './get-new-value'
@@ -211,13 +211,9 @@ export interface AsyncDefinition {
   readonly clear: () => Promise<void>
 }
 
-export function createAsyncDefinition(
-  name: string,
-  storage: AsyncStorage,
-  visitStorage: AsyncStorage | typeof FACTORY_VISIT_STORAGE,
-): AsyncDefinition {
+export function createAsyncDefinition(name: string, storage: AsyncStorage): AsyncDefinition {
   const entryKey = toEntryKey(name)
-  const visitScope: VisitScope = { visitStorage, visitEntry: entryKey }
+  const visitScope: VisitScope = { visitStorage: storage, visitEntry: entryKey }
 
   // One parser per definition, so the hooks that share the entry parse it once. Records carry it, for the reason
   // `AsyncKeyRecord` gives.
@@ -428,8 +424,7 @@ export function createAsyncDefinition(
 /** The internal definition of `declaration`, built on first use and kept on it for every later use. */
 export function buildAsyncDefinitionOnce(declaration: AsyncDeclaration): AsyncDefinition {
   // Every call after the first costs two field reads and one comparison, and allocates nothing.
-  // The third argument puts the storage in the visit scope.
-  declaration.built ??= createAsyncDefinition(declaration.name, declaration.storage, declaration.storage)
+  declaration.built ??= createAsyncDefinition(declaration.name, declaration.storage)
 
   return declaration.built
 }

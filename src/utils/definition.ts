@@ -6,22 +6,13 @@ import type { SyncDefinition } from './sync-definition'
 
 /**
  * What tells one visit from another besides the key. A hook starts a new visit when `visitStorage` or `visitEntry`
- * changes. `visitEntry` is the definition's entry key. `visitStorage` is the definition's storage, or
- * `FACTORY_VISIT_STORAGE` for a deprecated factory. The names say that both fields only identify: nothing reads or
- * writes storage through them.
+ * changes. `visitStorage` is the definition's storage and `visitEntry` is its entry key. The names say that both
+ * fields only identify. Nothing reads or writes storage through them.
  */
 export interface VisitScope {
   readonly visitStorage: unknown
   readonly visitEntry: string
 }
-
-/**
- * What the scope of a deprecated factory's definition holds in place of its storage. A factory called during render
- * often gets a storage built during render. A scope holding that storage would change on every render, and every
- * render would start a new visit. The hooks use this value only to compare it, so what it holds does not matter. It
- * must be the same for every call of a factory.
- */
-export const FACTORY_VISIT_STORAGE = 'deprecated factory'
 
 export function toEntryKey(name: string): string {
   return `persisted_state_hook:${name}`

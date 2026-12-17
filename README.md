@@ -166,9 +166,7 @@ Create each definition once, at module scope, and create the storage object once
 - An asynchronous definition created on every render starts a separate queue of writes on each render. Writes from different renders can then overlap and drop each other's keys.
 - Either kind gives the setter a new identity on every render.
 - On a storage that does not report its own writes, a definition created during render can leave hooks unaware of its writes and its clears. Each render's definition delivers only to the hooks that subscribed through it.
-- A storage object created on every render makes either hook throw "Maximum update depth exceeded" on its next render, or at mount under StrictMode.
-
-The deprecated factories work with a storage created on every render.
+- A storage object created on every render makes either hook throw "Maximum update depth exceeded" on its next render, or at mount under StrictMode. The hook of a deprecated factory throws the same error when the factory gets such a storage during render.
 
 On an asynchronous storage, two definitions with the same name are not coordinated. They keep separate write queues, so their writes can overlap and drop each other's keys. A synchronous storage has no write queue.
 
@@ -195,7 +193,7 @@ The longer `@plq/use-persisted-state/lib/@types/storage` path that earlier versi
 
 ### Deprecated factories
 
-The default export and the named `createPersistedState` and `createAsyncPersistedState` are deprecated and go in 4.0.0 ([#1018](https://github.com/Akurganow/use-persisted-state/issues/1018)). They still work. Each returns a `[hook, clear]` tuple as before, built on the hooks above.
+The default export and the named `createPersistedState` and `createAsyncPersistedState` are deprecated and go in 4.0.0 ([#1018](https://github.com/Akurganow/use-persisted-state/issues/1018)). They still work, with the differences that [Migrating from 2.x](#migrating-from-2x) lists. Each returns a `[hook, clear]` tuple as before, built on the hooks above.
 
 ```ts
 import createPersistedState from '@plq/use-persisted-state' // default export
@@ -249,7 +247,8 @@ function Counter() {
 - The returned hook becomes `usePersistedState(definition, key, initialValue)` for a synchronous backend or `useAsyncPersistedState(definition, key, initialValue)` for an asynchronous one.
 - `clear()` becomes `clearPersistedState(definition)`.
 - Given an asynchronous storage, the hook of the named `createPersistedState` now throws a `TypeError` at its first read. It used to read the backend as synchronous and lose the entry's other keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)). Use `definePersistedState` and `useAsyncPersistedState` instead.
-- When a component calls a deprecated factory during render with a new name, its hook shows, follows and writes the entry of the new name. In 2.x the hook went on writing the entry of the first name, and the asynchronous hook also went on showing the value of that entry.
+- A component can call a deprecated factory during render with a new name or another storage. Its hook then shows, follows and writes the entry of that name in that storage. In 2.x the hook went on writing the entry it started with, and the asynchronous hook also went on showing the value of that entry.
+- A deprecated factory called during render needs a storage object that stays the same between renders. Given a storage object created on every render, its hook now throws "Maximum update depth exceeded". In 2.x such a hook worked. Create the storage once, at module scope.
 - The `local-storage` and `session-storage` adapters are [inert](#storage-adapters) without a `window`, even where the runtime defines `localStorage` or `sessionStorage`, as Node 26 does for `sessionStorage` ([#999](https://github.com/Akurganow/use-persisted-state/issues/999)). Run tests that need them in a DOM environment such as jsdom.
 - A failed write no longer leaves its value on screen. A synchronous hook shows the value it held before the set. An asynchronous hook drops the set, and its setter rejects with the write error. The hook shows its [confirmed value](#useasyncpersistedstate-only) with the other pending sets replayed on it ([#1011](https://github.com/Akurganow/use-persisted-state/issues/1011), [#1014](https://github.com/Akurganow/use-persisted-state/issues/1014), [#1071](https://github.com/Akurganow/use-persisted-state/issues/1071)). To keep the user's input after a failed write, catch the setter's error and keep that input in your own state.
 - An asynchronous updater can run more than once per set, so it must be pure. An updater's write starts from the hook's confirmed value at its turn in the write queue. Two kinds of write start from what storage holds instead, or from `initialValue` when storage holds nothing. One is a write whose turn comes before the hook's passive effects have first run for its key. The other is a write whose turn comes before the hook has a confirmed value. A write queued after a storage report's check waits for that check ([#1071](https://github.com/Akurganow/use-persisted-state/issues/1071), [#1068](https://github.com/Akurganow/use-persisted-state/issues/1068)).

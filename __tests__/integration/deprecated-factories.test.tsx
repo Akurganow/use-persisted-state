@@ -6,7 +6,7 @@ import type { AsyncStorage, Storage, StorageChangeListener } from '../../src'
 
 import storage from '../../src/storages/local-storage'
 import { local as asyncStorage } from '../../src/storages/browser-storage'
-import { countRenders, createCountingStorage, LOOP_GUARD, settle } from '../helpers/render-loop'
+import { countRenders, createCountingStorage, settle } from '../helpers/render-loop'
 
 const [useDeprecatedSyncState, clearSync] = createDefaultPersistedState('test', storage)
 const [useDeprecatedAsyncState, clearAsync] = createDefaultPersistedState('test', asyncStorage)
@@ -157,130 +157,97 @@ describe('an asynchronous hook whose definition is created during render', () =>
   })
 })
 
-describe('a deprecated factory called with a storage built during render', () => {
-  const entry = 'persisted_state_hook:x'
-  const noListeners = { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false }
+/**
+ * A storage of each kind over one set of entries. `values` gives the value under key `k` of each name's entry.
+ * `writeOutside` writes that value and reports the change, as a backend reports a write from another context.
+ */
+function createReportingStorages(values: { [name: string]: string }): {
+  sync: Storage
+  async: AsyncStorage
+  writeOutside: (name: string, value: string) => void
+} {
+  const toEntry = (name: string): string => `persisted_state_hook:${name}`
+  const stored: { [entry: string]: string } = {}
 
-  // A new object on every call, which holds `{ k: 5 }`. `get` is declared `async` in the asynchronous one.
-  const buildSyncStorage = (): Storage => ({
-    get: () => ({ [entry]: JSON.stringify({ k: 5 }) }),
-    set: () => undefined,
-    remove: () => undefined,
-    onChanged: noListeners,
-  })
-  const buildAsyncStorage = (): AsyncStorage => ({
-    get: async () => ({ [entry]: JSON.stringify({ k: 5 }) }),
-    set: async () => undefined,
-    remove: async () => undefined,
-    onChanged: noListeners,
-  })
+  for (const [name, value] of Object.entries(values)) stored[toEntry(name)] = JSON.stringify({ k: value })
 
-  test.each([
-    {
-      label: 'createPersistedState',
-      useBodyState: (): number => {
-        const [useState] = createPersistedState('x', buildSyncStorage())
-
-        return useState('k', 0)[0]
-      },
+  const listeners = new Set<StorageChangeListener>()
+  const onChanged = {
+    addListener: (listener: StorageChangeListener): void => {
+      listeners.add(listener)
     },
-    {
-      label: 'createAsyncPersistedState',
-      useBodyState: (): number => {
-        const [useState] = createAsyncPersistedState('x', buildAsyncStorage())
-
-        return useState('k', 0)[0]
-      },
+    removeListener: (listener: StorageChangeListener): void => {
+      listeners.delete(listener)
     },
-  ])('$label settles after a rerender and shows the stored value', async ({ useBodyState }) => {
-    const renders = countRenders()
-    const { result, rerender } = renderHook(() => {
-      renders.render()
+    hasListener: (listener: StorageChangeListener): boolean => listeners.has(listener),
+  }
 
-      return useBodyState()
-    })
-
-    rerender()
-
-    await waitFor(() => expect(result.current).toBe(5))
-    await settle()
-
-    expect(renders.count()).toBeLessThan(LOOP_GUARD)
-  })
-})
-
-describe('a deprecated factory called during render with a new name', () => {
-  const firstEntry = 'persisted_state_hook:first'
-  const secondEntry = 'persisted_state_hook:second'
-  const storeBothEntries = (): { [entry: string]: string } => ({
-    [firstEntry]: JSON.stringify({ k: 'first stored' }),
-    [secondEntry]: JSON.stringify({ k: 'second stored' }),
-  })
-
-  test('createPersistedState makes its hook show the entry of the new name in every render with that name', () => {
-    const stored = storeBothEntries()
-    const syncStorage: Storage = {
-      get: () => ({ ...stored }),
-      set: () => undefined,
-      remove: () => undefined,
-      onChanged: { addListener: () => undefined, removeListener: () => undefined, hasListener: () => false },
-    }
-    const shownWithSecondName: string[] = []
-    const { rerender } = renderHook(
-      ({ name }) => {
-        const [useBodyState] = createPersistedState(name, syncStorage)
-        const [value] = useBodyState('k', 'initial')
-
-        if (name === 'second') shownWithSecondName.push(value)
-      },
-      { initialProps: { name: 'first' } },
-    )
-
-    rerender({ name: 'second' })
-
-    expect(new Set(shownWithSecondName)).toEqual(new Set(['second stored']))
-  })
-
-  test('createAsyncPersistedState makes its hook show and follow the entry of the new name', async () => {
-    const stored = storeBothEntries()
-    const listeners = new Set<StorageChangeListener>()
-    const asyncReportingStorage: AsyncStorage = {
-      get: async () => ({ ...stored }),
-      set: async () => undefined,
-      remove: async () => undefined,
-      onChanged: {
-        addListener: listener => {
-          listeners.add(listener)
-        },
-        removeListener: listener => {
-          listeners.delete(listener)
-        },
-        hasListener: listener => listeners.has(listener),
-      },
-    }
-    // Writes the entry and reports the change, as a backend reports a write from another context.
-    const writeOutside = (entry: string, value: string): void => {
+  return {
+    sync: { get: () => ({ ...stored }), set: () => undefined, remove: () => undefined, onChanged },
+    async: { get: async () => ({ ...stored }), set: async () => undefined, remove: async () => undefined, onChanged },
+    writeOutside: (name, value) => {
+      const entry = toEntry(name)
       const oldValue = stored[entry]
 
       stored[entry] = JSON.stringify({ k: value })
       for (const listener of [...listeners]) listener({ [entry]: { oldValue, newValue: stored[entry] } })
-    }
+    },
+  }
+}
+
+describe.each([
+  {
+    change: 'a new name',
+    createCalls: () => {
+      const storages = createReportingStorages({ first: 'first stored', second: 'second stored' })
+
+      return { firstCall: { name: 'first', storages }, secondCall: { name: 'second', storages } }
+    },
+  },
+  {
+    change: 'another storage',
+    createCalls: () => ({
+      firstCall: { name: 'x', storages: createReportingStorages({ x: 'first stored' }) },
+      secondCall: { name: 'x', storages: createReportingStorages({ x: 'second stored' }) },
+    }),
+  },
+])('a deprecated factory called during render with $change', ({ createCalls }) => {
+  test('createPersistedState makes its hook show the new entry in every render after the change', () => {
+    const { firstCall, secondCall } = createCalls()
+    const shownAfterChange: string[] = []
+    const { rerender } = renderHook(
+      call => {
+        const [useBodyState] = createPersistedState(call.name, call.storages.sync)
+        const [value] = useBodyState('k', 'initial')
+
+        if (call === secondCall) shownAfterChange.push(value)
+      },
+      { initialProps: firstCall },
+    )
+
+    rerender(secondCall)
+
+    expect(new Set(shownAfterChange)).toEqual(new Set(['second stored']))
+  })
+
+  test('createAsyncPersistedState makes its hook show and follow the new entry', async () => {
+    const { firstCall, secondCall } = createCalls()
     const { result, rerender } = renderHook(
-      ({ name }) => {
-        const [useBodyState] = createAsyncPersistedState(name, asyncReportingStorage)
+      call => {
+        const [useBodyState] = createAsyncPersistedState(call.name, call.storages.async)
 
         return useBodyState('k', 'initial')[0]
       },
-      { initialProps: { name: 'first' } },
+      { initialProps: firstCall },
     )
 
     await waitFor(() => expect(result.current).toBe('first stored'))
 
-    rerender({ name: 'second' })
+    rerender(secondCall)
 
     await waitFor(() => expect(result.current).toBe('second stored'))
 
-    act(() => writeOutside(secondEntry, 'second changed'))
+    act(() => secondCall.storages.writeOutside(secondCall.name, 'second changed'))
 
     await waitFor(() => expect(result.current).toBe('second changed'))
   })
