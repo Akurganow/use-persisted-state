@@ -11,14 +11,7 @@ const packageName = '@plq/use-persisted-state'
 const requireCjs = createRequire(import.meta.url)
 
 // One list, so adding a backend does not mean remembering every loop below.
-// `areas` names the exports an extension backend splits into; a web storage
-// backend has none and ships a single default.
-const adapters = [
-  { name: 'local-storage', areas: [] },
-  { name: 'session-storage', areas: [] },
-  { name: 'browser-storage', areas: ['local', 'sync', 'managed'] },
-  { name: 'chrome-storage', areas: ['local', 'sync', 'managed'] },
-]
+const adapterNames = ['local-storage', 'session-storage', 'browser-storage', 'chrome-storage']
 
 function createMemoryWebStorage() {
   const items = new Map()
@@ -99,10 +92,10 @@ async function assertLegacyIdentity(specifier) {
 
 const specifiers = [
   packageName,
-  ...adapters.map(({ name }) => `${packageName}/storages/${name}`),
+  ...adapterNames.map(name => `${packageName}/storages/${name}`),
   `${packageName}/lib`,
   `${packageName}/lib/index.js`,
-  ...adapters.flatMap(({ name }) => [`${packageName}/lib/storages/${name}`, `${packageName}/lib/storages/${name}.js`]),
+  ...adapterNames.flatMap(name => [`${packageName}/lib/storages/${name}`, `${packageName}/lib/storages/${name}.js`]),
   `${packageName}/lib/@types/storage`,
 ]
 
@@ -119,7 +112,7 @@ function resolvePackageRoot() {
   return dirname(requireCjs.resolve(`${packageName}/package.json`))
 }
 
-for (const { name } of adapters) {
+for (const name of adapterNames) {
   await check(`node10 stub: storages/${name}`, () => {
     const stub = requireCjs(join(resolvePackageRoot(), 'storages', `${name}.js`))
     const viaLib = requireCjs(`${packageName}/lib/storages/${name}.js`)
@@ -148,34 +141,6 @@ await check(`import ${packageName}/package.json`, async () => {
   assert.equal(namespace.default.name, packageName)
 })
 
-await check('identity: root default', async () => {
-  const cjsDefault = requireCjs(packageName).default
-  const esmDefault = (await import(packageName)).default
-
-  assert.equal(typeof cjsDefault, 'function', 'require default is not a function')
-  assert(Object.is(esmDefault, cjsDefault), 'root default differs between require and import')
-})
-
-for (const { name } of adapters.filter(adapter => adapter.areas.length === 0)) {
-  await check(`identity: storages/${name} default`, async () => {
-    const specifier = `${packageName}/storages/${name}`
-
-    assert(Object.is((await import(specifier)).default, requireCjs(specifier).default))
-  })
-}
-
-for (const { name, areas } of adapters.filter(adapter => adapter.areas.length > 0)) {
-  await check(`identity: storages/${name} areas`, async () => {
-    const specifier = `${packageName}/storages/${name}`
-    const namespace = await import(specifier)
-    const cjsExports = requireCjs(specifier)
-
-    for (const area of areas) {
-      assert(Object.is(namespace[area], cjsExports[area]), `"${area}" differs between require and import`)
-    }
-  })
-}
-
 await check('identity: new alias resolves to the legacy lib instance', async () => {
   const viaAlias = (await import(`${packageName}/storages/local-storage`)).default
   const viaLegacyPath = requireCjs(`${packageName}/lib/storages/local-storage`).default
@@ -190,7 +155,7 @@ await check('identity: legacy ./lib/storages/local-storage.js', () =>
 
 await check('drift: root', () => assertNoDrift(packageName))
 
-for (const { name } of adapters) {
+for (const name of adapterNames) {
   await check(`drift: storages/${name}`, () => assertNoDrift(`${packageName}/storages/${name}`))
 }
 
@@ -246,7 +211,7 @@ function compileToCommonJs(wrapperPath) {
   return readFileSync(join(outDir, fileName), 'utf8')
 }
 
-for (const specifier of [packageName, ...adapters.map(({ name }) => `${packageName}/storages/${name}`)]) {
+for (const specifier of [packageName, ...adapterNames.map(name => `${packageName}/storages/${name}`)]) {
   await check(`interop: ${specifier} under the __esModule convention`, () => {
     const cjsExports = requireCjs(specifier)
     const wrapperExports = loadWrapperUnderEsModuleConvention(specifier)

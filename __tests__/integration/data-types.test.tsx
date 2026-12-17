@@ -11,89 +11,41 @@ function readStoredEntry(): unknown {
   return entry === null ? undefined : JSON.parse(entry)
 }
 
-type PersistOutcome<T> = {
-  held: T
-  entry: unknown
-  readBack: T
-}
-
-/**
- * Persists a value and observes the writer, serialized entry, and a fresh reader.
- *
- * Every case asserts all three: the held value alone stays green with the write
- * deleted from the setter.
- */
-function persistThroughStorage<T>(key: string, initialValue: T, value: T): PersistOutcome<T> {
-  const { result: writer } = renderHook(() => usePersistedState<T>(definition, key, initialValue))
-
-  act(() => {
-    writer.current[1](value)
-  })
-
-  const held = writer.current[0]
-  const entry = readStoredEntry()
-  const { result: reader } = renderHook(() => usePersistedState<T>(definition, key, initialValue))
-
-  return { held, entry, readBack: reader.current[0] }
-}
-
 describe('Data Types Persistence', () => {
-  describe('Number values', () => {
-    test('should persist positive integer values', () => {
-      const persisted = persistThroughStorage('numberKey', 0, 42)
+  const complexObject = {
+    string: 'value',
+    number: 42,
+    boolean: true,
+    array: [1, 2, 3],
+    nested: { deep: { value: 'nested', array: ['a', 'b', 'c'] } },
+    nullValue: null,
+  }
 
-      expect(persisted.held).toBe(42)
-      expect(persisted.entry).toEqual({ numberKey: 42 })
-      expect(persisted.readBack).toBe(42)
+  test.each<[label: string, key: string, initialValue: unknown, value: unknown]>([
+    ['positive integer values', 'numberKey', 0, 42],
+    ['zero value', 'zeroKey', 1, 0],
+    ['true value', 'boolTrueKey', false, true],
+    ['false value', 'boolFalseKey', true, false],
+    // Here the initial value equals the written value, so the fresh reader shows `[]` even when nothing was written.
+    // Only the stored entry proves the write in this row.
+    ['empty array', 'emptyArrayKey', [], []],
+    ['array with mixed types', 'mixedArrayKey', [], [1, 'string', true, { nested: 'object' }, null]],
+    ['complex nested object', 'complexObjectKey', {}, complexObject],
+  ])('should persist %s', (_label, key, initialValue, value) => {
+    const { result: writer } = renderHook(() => usePersistedState(definition, key, initialValue))
+
+    act(() => {
+      writer.current[1](value)
     })
 
-    test('should persist zero value', () => {
-      const persisted = persistThroughStorage('zeroKey', 1, 0)
+    // The test asserts the writer, the stored entry and the fresh reader. The writer's value alone stays green with
+    // the write deleted from the setter.
+    expect(writer.current[0]).toEqual(value)
+    expect(readStoredEntry()).toEqual({ [key]: value })
 
-      expect(persisted.held).toBe(0)
-      expect(persisted.entry).toEqual({ zeroKey: 0 })
-      expect(persisted.readBack).toBe(0)
-    })
-  })
+    const { result: reader } = renderHook(() => usePersistedState(definition, key, initialValue))
 
-  describe('Boolean values', () => {
-    test('should persist true value', () => {
-      const persisted = persistThroughStorage('boolTrueKey', false, true)
-
-      expect(persisted.held).toBe(true)
-      expect(persisted.entry).toEqual({ boolTrueKey: true })
-      expect(persisted.readBack).toBe(true)
-    })
-
-    test('should persist false value', () => {
-      const persisted = persistThroughStorage('boolFalseKey', true, false)
-
-      expect(persisted.held).toBe(false)
-      expect(persisted.entry).toEqual({ boolFalseKey: false })
-      expect(persisted.readBack).toBe(false)
-    })
-  })
-
-  describe('Array values', () => {
-    test('should persist empty array', () => {
-      const persisted = persistThroughStorage<unknown[]>('emptyArrayKey', [], [])
-
-      expect(persisted.held).toEqual([])
-      // The one case where the read-back cannot tell persistence from a hook that
-      // stored nothing: an empty array is also the initial value, so the entry is
-      // the whole of the evidence.
-      expect(persisted.entry).toEqual({ emptyArrayKey: [] })
-      expect(persisted.readBack).toEqual([])
-    })
-
-    test('should persist array with mixed types', () => {
-      const mixedArray = [1, 'string', true, { nested: 'object' }, null]
-      const persisted = persistThroughStorage<unknown[]>('mixedArrayKey', [], mixedArray)
-
-      expect(persisted.held).toEqual(mixedArray)
-      expect(persisted.entry).toEqual({ mixedArrayKey: mixedArray })
-      expect(persisted.readBack).toEqual(mixedArray)
-    })
+    expect(reader.current[0]).toEqual(value)
   })
 
   describe('Null values', () => {
@@ -185,29 +137,6 @@ describe('Data Types Persistence', () => {
       )
 
       expect(reader.current[0]).toBe('fresh initial')
-    })
-  })
-
-  describe('Complex Object values', () => {
-    test('should persist complex nested object', () => {
-      const complexObject = {
-        string: 'value',
-        number: 42,
-        boolean: true,
-        array: [1, 2, 3],
-        nested: {
-          deep: {
-            value: 'nested',
-            array: ['a', 'b', 'c'],
-          },
-        },
-        nullValue: null,
-      }
-      const persisted = persistThroughStorage<Record<string, unknown>>('complexObjectKey', {}, complexObject)
-
-      expect(persisted.held).toEqual(complexObject)
-      expect(persisted.entry).toEqual({ complexObjectKey: complexObject })
-      expect(persisted.readBack).toEqual(complexObject)
     })
   })
 
