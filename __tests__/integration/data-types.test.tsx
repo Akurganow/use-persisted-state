@@ -12,28 +12,25 @@ function readStoredEntry(): unknown {
 }
 
 describe('Data Types Persistence', () => {
+  const complexObject = {
+    string: 'value',
+    number: 42,
+    boolean: true,
+    array: [1, 2, 3],
+    nested: { deep: { value: 'nested', array: ['a', 'b', 'c'] } },
+    nullValue: null,
+  }
+
   test.each<[label: string, key: string, initialValue: unknown, value: unknown]>([
     ['positive integer values', 'numberKey', 0, 42],
     ['zero value', 'zeroKey', 1, 0],
     ['true value', 'boolTrueKey', false, true],
     ['false value', 'boolFalseKey', true, false],
-    // The one row where the read-back cannot tell persistence from a hook that stored nothing: an empty array is
-    // also the initial value, so the entry is the whole of the evidence.
+    // Here the initial value equals the written value, so the fresh reader shows `[]` even when nothing was written.
+    // Only the stored entry proves the write in this row.
     ['empty array', 'emptyArrayKey', [], []],
     ['array with mixed types', 'mixedArrayKey', [], [1, 'string', true, { nested: 'object' }, null]],
-    [
-      'complex nested object',
-      'complexObjectKey',
-      {},
-      {
-        string: 'value',
-        number: 42,
-        boolean: true,
-        array: [1, 2, 3],
-        nested: { deep: { value: 'nested', array: ['a', 'b', 'c'] } },
-        nullValue: null,
-      },
-    ],
+    ['complex nested object', 'complexObjectKey', {}, complexObject],
   ])('should persist %s', (_label, key, initialValue, value) => {
     const { result: writer } = renderHook(() => usePersistedState(definition, key, initialValue))
 
@@ -41,7 +38,7 @@ describe('Data Types Persistence', () => {
       writer.current[1](value)
     })
 
-    // The writer, the serialized entry and a fresh reader are all asserted: the held value alone stays green with
+    // The test asserts the writer, the stored entry and the fresh reader. The writer's value alone stays green with
     // the write deleted from the setter.
     expect(writer.current[0]).toEqual(value)
     expect(readStoredEntry()).toEqual({ [key]: value })
