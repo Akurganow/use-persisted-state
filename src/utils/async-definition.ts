@@ -83,9 +83,9 @@ interface LogEntry<T> {
  *   newest first, on the entry it read, and removes the one that confirms.
  * - `run`: opened by the load effect in `use-async-persisted-state.ts`, which also ends it on cleanup. Work a run
  *   began applies nothing once it has ended (hidden or unmounted). The report check and the load in
- *   `use-async-persisted-state.ts` read it. A write in `enqueue` reads whether the record ever ran. A landed or
- *   failed write shows its result even while the hook is hidden, without reading `isActive`. The record keeps its
- *   value across the hiding, and the next updater starts from it.
+ *   `use-async-persisted-state.ts` read it. A write in `enqueue` reads at its turn whether the run is active, as
+ *   `valueAtTurn` explains. A landed or failed write shows its result even while the hook is hidden, without reading
+ *   `isActive`. The record keeps its value across the hiding, and the next set shows on it.
  */
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
@@ -326,17 +326,20 @@ export function createAsyncDefinition(name: string, storage: AsyncStorage): Asyn
   /**
    * The value `entry` writes, computed at its turn: `entry` and the pending sets before it, applied to a start value.
    *
-   * - A record that has run and has a confirmed value starts from it. A change in storage that nobody reported is never
+   * - A record that listens and has a confirmed value starts from it. A change in storage that nobody reported is never
    *   confirmed, so such a record never starts from it (#1013).
-   * - A record that never ran may be from a render React discarded, so its confirmed value may be older than storage
-   *   (#1068). It starts from `stored`, what the write read.
+   * - A record that does not listen starts from `stored`, what the write read. Such a record gets no report and no
+   *   landed write of another hook of the definition, so its confirmed value may be older than storage. A record does
+   *   not listen before its first run, which a render React discarded never starts (#1068). It does not listen after
+   *   its run has ended either: while `<Activity>` hides the hook, after the hook unmounts, and after the hook starts
+   *   another visit.
    * - A record without a confirmed value has nothing else to start from, so it starts from `stored` too.
    */
   const valueAtTurn = <T>(record: AsyncKeyRecord<T>, entry: LogEntry<T>, stored: string | undefined): T => {
     const { confirmed } = record
-    const hasRun = record.run !== undefined
+    const isListening = record.run?.isActive === true
     const start =
-      hasRun && confirmed
+      isListening && confirmed
         ? confirmed.value
         : resolveStoredUpdate<T>(
             record.key,

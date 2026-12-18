@@ -152,10 +152,10 @@ function noteRendering(record: KeyRecord<unknown>): void {
 const unshownValues = new WeakSet<KeyRecord<unknown>>()
 
 // Shows a value the record takes after the set that caused it, such as a rolled-back write or a logged set's value. The
-// value shows while a hidden hook keeps its committed record, because the next updater starts from what the record
-// holds. A revisit of the key commits a new record with the same visit identity, and the reducer cannot tell the two
-// apart. So a late value reaches only the record that is acting. A mount in its render's run acts as committed,
-// because its reducer took the set.
+// value shows while a hidden hook keeps its committed record, because the next updater shows on what the record
+// holds, and a synchronous one is also written from it. A revisit of the key commits a new record with the same visit
+// identity, and the reducer cannot tell the two apart. So a late value reaches only the record that is acting. A mount
+// in its render's run acts as committed, because its reducer took the set.
 function showWhereActing<R extends KeyRecord<unknown>>(
   target: R,
   value: ValueOf<R>,

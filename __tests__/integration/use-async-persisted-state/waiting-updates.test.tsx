@@ -51,12 +51,14 @@ describe('an update that waits for storage, for a visit that has ended or never 
 /** Hands its latest setter to `held`, so the test can call it while the tree is hidden. */
 const SetterHolder = ({
   definition,
+  itemKey = 'a',
   held,
 }: {
   definition: AsyncPersistedStateDefinition
+  itemKey?: string
   held: { setter: UsePersistedState<number>[1] }
 }) => {
-  const [count, setCount] = useAsyncPersistedState<number>(definition, 'a', 0)
+  const [count, setCount] = useAsyncPersistedState<number>(definition, itemKey, 0)
 
   held.setter = setCount
 
@@ -78,7 +80,7 @@ const VisitCounter = ({ definition }: { definition: AsyncPersistedStateDefinitio
 }
 
 describe('an update that waits for storage while its visit is paused or run again', () => {
-  test('keeps a value whose turn came while <Activity> hid the hook as the base of a set made while hidden', async () => {
+  test('starts a set made while <Activity> hides the hook from what storage holds', async () => {
     const { entryKey, stored, heldRead, heldReadCount, holdReads, releaseReads, readEntry, definition } = setupAsync(
       { a: 10 },
       { ownChanges: 'unreported' },
@@ -120,14 +122,15 @@ describe('an update that waits for storage while its visit is paused or run agai
 
     expect(readEntry()).toEqual({ a: 11 })
 
-    // Moved on silently, so an updater that read storage instead of the paused visit's value would store 41.
+    // Storage moved on while the hidden hook did not listen. An updater that started from the hook's own value would
+    // store 12.
     stored[entryKey] = JSON.stringify({ a: 40 })
 
     await act(async () => {
       await held.setter(previous => previous + 1)
     })
 
-    expect(readEntry()).toEqual({ a: 12 })
+    expect(readEntry()).toEqual({ a: 41 })
 
     act(() => {
       rerender(view('visible'))
@@ -135,8 +138,8 @@ describe('an update that waits for storage while its visit is paused or run agai
 
     await flushPendingWork()
 
-    expect(screen.getByTestId('value').textContent).toBe('12')
-    expect(readEntry()).toEqual({ a: 12 })
+    expect(screen.getByTestId('value').textContent).toBe('41')
+    expect(readEntry()).toEqual({ a: 41 })
   })
 
   test('is shown when StrictMode runs the effects again after an effect gave it only in the first run', async () => {
@@ -224,6 +227,58 @@ const TwoLayoutUpdaters = ({ definition, order }: { definition: AsyncPersistedSt
 
   return <span>{count}</span>
 }
+
+/** What the first hook of the next suite gets: its key, and whether it is shown, hidden or not rendered. */
+interface FirstHook {
+  itemKey: string
+  mode: 'visible' | 'hidden' | 'absent'
+}
+
+describe("an updater queued behind another hook's write of the same key", () => {
+  test.each<{ ending: string; change: Partial<FirstHook> }>([
+    { ending: 'moves to another key', change: { itemKey: 'b' } },
+    { ending: 'unmounts', change: { mode: 'absent' } },
+    { ending: 'is hidden by <Activity>', change: { mode: 'hidden' } },
+  ])('starts from that write when its hook $ending before the write lands', async ({ change }) => {
+    // Fails if the updater starts from the value its hook held when it stopped listening: storage then holds 2, and
+    // the 10 is lost.
+    const { holdWrites, releaseWrites, readEntry, definition } = setupAsync({ a: 1 })
+    const first: { setter: UsePersistedState<number>[1] } = { setter: async () => undefined }
+    const second: { setter: UsePersistedState<number>[1] } = { setter: async () => undefined }
+    const view = ({ itemKey, mode }: FirstHook) => (
+      <>
+        {mode !== 'absent' && (
+          <React.Activity mode={mode}>
+            <SetterHolder definition={definition} itemKey={itemKey} held={first} />
+          </React.Activity>
+        )}
+        <SetterHolder definition={definition} held={second} />
+      </>
+    )
+    const shown: FirstHook = { itemKey: 'a', mode: 'visible' }
+
+    const { rerender } = render(view(shown))
+
+    await flushPendingWork()
+
+    holdWrites()
+
+    const writes = [startWrite(() => second.setter(10)), startWrite(() => first.setter(previous => previous + 1))]
+
+    act(() => {
+      rerender(view({ ...shown, ...change }))
+    })
+
+    await flushPendingWork()
+
+    await act(async () => {
+      releaseWrites()
+      await Promise.all(writes)
+    })
+
+    expect(readEntry()).toEqual({ a: 11 })
+  })
+})
 
 // The scenario needs a backend that answers within microtasks: only then does the queued write settle before the
 // visit's passive effects run, so the fake answers in microtasks here and in a macrotask everywhere else.
