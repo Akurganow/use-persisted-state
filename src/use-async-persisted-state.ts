@@ -1,18 +1,19 @@
 import type React from 'react'
-import { useCallback, useEffect } from 'react'
+import { useCallback } from 'react'
 
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@types/hook'
 
 import {
   type AsyncKeyRecord,
   confirmValue,
+  confirmedDuring,
   requireAsyncDefinition,
   type SkipCounts,
-  type VisitRun,
   type WaitingReport,
 } from './utils/async-definition'
 import useStorageHandler, { type SkipReason } from './utils/use-storage-handler'
-import useKeyRecordState from './utils/use-key-record-state'
+import useKeyRecordState, { type VisitRun } from './utils/use-key-record-state'
+import useVisitRun from './utils/use-visit-run'
 import { createEntryParser, type ParseEntry } from './utils/parse-persisted-entry'
 import {
   isSameStoredSource,
@@ -208,17 +209,12 @@ export default function useAsyncPersistedState<T>(
     isOwnWrite: visitRecord.feed.isOwnWrite,
   })
 
-  useEffect(() => {
-    const run: VisitRun = { isActive: true }
-    const confirmedAtStart = visitRecord.confirmedCount
-
-    visitRecord.run = run
-
-    const loadPersistedValue = async (): Promise<void> => {
+  const loadPersistedValue = useCallback(
+    async (run: VisitRun): Promise<void> => {
       try {
-        // A value confirmed after the load began, by a landed write or a checked report, is newer than what it read. A
+        // A value confirmed during the run, by a landed write or a checked report, is newer than what the load read. A
         // set still pending replays on what the load read.
-        const isStale = (): boolean => !run.isActive || visitRecord.confirmedCount !== confirmedAtStart
+        const isStale = (): boolean => !run.isActive || confirmedDuring(visitRecord, run) !== undefined
         let persisted: PersistedValue<T>
         let skipsBefore: SkipCounts
 
@@ -246,14 +242,12 @@ export default function useAsyncPersistedState<T>(
         // Nothing awaits this load, so an unclaimed rejection would surface as an uncaught error.
         console.error("use-persisted-state: Can't read value from storage", err)
       }
-    }
+    },
+    [visitRecord, applyVisitValue],
+  )
 
-    loadPersistedValue()
-
-    return () => {
-      run.isActive = false
-    }
-  }, [visitRecord, applyVisitValue])
+  // `loadPersistedValue` keeps its identity during a visit, so each run of the visit's effects loads once.
+  useVisitRun(visitRecord, loadPersistedValue)
 
   return [value, setPersistedState]
 }

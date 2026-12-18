@@ -207,6 +207,53 @@ describe('concurrent writers on one factory', () => {
   })
 })
 
+/** Hands its latest setter to `held`, so the test can call it while the tree is hidden. */
+const SetterHolder = ({
+  definition,
+  held,
+}: {
+  definition: PersistedStateDefinition
+  held: { setter: UsePersistedState<number>[1] }
+}) => {
+  const [count, setCount] = usePersistedState<number>(definition, 'a', 0)
+
+  held.setter = setCount
+
+  return <span>{count}</span>
+}
+
+describe('an updater given while <Activity> hides the hook', () => {
+  // Each row fails if the updater starts from the value its hook holds: storage then holds 2, and the 10 is lost.
+  test.each<{ hiding: string; firstMode: 'visible' | 'hidden' }>([
+    { hiding: 'after the hook has listened', firstMode: 'visible' },
+    { hiding: 'from its mount, before it ever listened', firstMode: 'hidden' },
+  ])("starts from another hook's write of the same key, hidden $hiding", async ({ firstMode }) => {
+    const { readEntry, definition } = setupSync({ a: 1 })
+    const held: { setter: UsePersistedState<number>[1] } = { setter: () => undefined }
+    const view = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <SetterHolder definition={definition} held={held} />
+      </React.Activity>
+    )
+    const { rerender } = render(view(firstMode))
+    const other = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+
+    // Hides the hook of the row that mounted visible.
+    rerender(view('hidden'))
+
+    // For the row hidden from its mount: waits for the first microtask after the render. Until then, a hook that has
+    // not listened yet starts an updater from the value it holds.
+    await act(async () => undefined)
+
+    act(() => {
+      other.result.current[1](10)
+      held.setter(previous => previous + 1)
+    })
+
+    expect(readEntry()).toEqual({ a: 11 })
+  })
+})
+
 describe('hooks that share one entry', () => {
   const definition = definePersistedState('sharedParse', storage)
   const entryKey = 'persisted_state_hook:sharedParse'
