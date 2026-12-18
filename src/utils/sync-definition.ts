@@ -20,7 +20,6 @@ interface SyncPersistence {
 
 /** What the hooks and `clear` need of a synchronous storage; built once, so its identity stays fixed. */
 export interface SyncDefinition {
-  readonly entryKey: string
   readonly visitScope: VisitScope
   readonly readEntry: () => string | undefined
   readonly parseEntry: ParseEntry
@@ -44,9 +43,9 @@ function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike
   )
 }
 
-export function createSyncDefinition(name: string, storage: Storage, scopeOverride?: VisitScope): SyncDefinition {
+export function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
   const entryKey = toEntryKey(name)
-  const visitScope = scopeOverride ?? { visitStorage: storage, visitEntry: entryKey }
+  const visitScope: VisitScope = { visitStorage: storage, visitEntry: entryKey }
   // Every write goes through this feed. A definition made during render renews the hook's subscription to the feed of
   // that render's definition, whose persistence the setter then uses too.
   const feed = createEntryFeed(storage, entryKey)
@@ -109,7 +108,6 @@ export function createSyncDefinition(name: string, storage: Storage, scopeOverri
   }
 
   return {
-    entryKey,
     visitScope,
     readEntry,
     parseEntry,

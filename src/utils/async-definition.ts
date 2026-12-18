@@ -38,8 +38,7 @@ interface LogEntry<T> {
  * A key record whose fields several files share. It keeps a log: a confirmed value, and the sets whose writes have not
  * landed. Fields, with who writes and who reads each:
  *
- * - `key`, `visitStorage`, `visitEntry`: tell visits apart.
- *   A deprecated factory leaves the scope empty (`KEY_ONLY_VISIT_SCOPE`). `useKeyRecordState` in
+ * - `key`, `visitStorage`, `visitEntry`: tell visits apart, as `VisitScope` explains. `useKeyRecordState` in
  *   `use-key-record-state.ts` writes them and `isSameVisit` compares them. The writes in `async-definition.ts`
  *   read `key`.
  * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a
@@ -47,13 +46,13 @@ interface LogEntry<T> {
  *   `createKeyRecord` in `async-definition.ts` writes it. The load, the replay and the writes in
  *   `async-definition.ts` read it.
  * - `readEntry`, `readEntryInTurn`, `parseEntry`: the reads and the parser of the definition that made the record, so
- *   a definition made during render does not rerun the load or renew the subscription. `createKeyRecord` in
- *   `async-definition.ts` writes them. The load in `use-async-persisted-state.ts` reads with `readEntry`, and the
- *   report check there reads with `readEntryInTurn`, so a write queued after the check waits until it has applied.
- *   Both parse with `parseEntry`, as do the subscription and a landed write.
- * - `feed`: the entry feed of the definition that made the record. A definition made during render keeps the visit
- *   scope, so the hook keeps the record and its subscription. Each render still brings a new definition with its own
- *   feed. A write for the record therefore goes through the record's feed, not the feed of the definition that
+ *   a definition made during render with the same visit scope does not rerun the load or renew the subscription.
+ *   `createKeyRecord` in `async-definition.ts` writes them. The load in `use-async-persisted-state.ts` reads with
+ *   `readEntry`, and the report check there reads with `readEntryInTurn`, so a write queued after the check waits
+ *   until it has applied. Both parse with `parseEntry`, as do the subscription and a landed write.
+ * - `feed`: the entry feed of the definition that made the record. As long as a definition made during render keeps
+ *   the visit scope, the hook keeps the record and its subscription. Each render still brings a new definition with
+ *   its own feed. A write for the record therefore goes through the record's feed, not the feed of the definition that
  *   writes. `createKeyRecord` in `async-definition.ts` writes it. The subscription in `use-async-persisted-state.ts`
  *   listens to its `changes`, and `isHeldItemChanging` there reads its `writesUnderWay`. The writes in
  *   `async-definition.ts` deliver through it.
@@ -206,20 +205,15 @@ interface AsyncPersistence {
 
 /** What the hooks and `clear` need of an asynchronous storage; built once, so its identity and write chain stay fixed. */
 export interface AsyncDefinition {
-  readonly entryKey: string
   readonly visitScope: VisitScope
   readonly createKeyRecord: <T>(initialValue: T | (() => T)) => UnscopedKeyRecord<AsyncKeyRecord<T>>
   readonly persistence: AsyncPersistence
   readonly clear: () => Promise<void>
 }
 
-export function createAsyncDefinition(
-  name: string,
-  storage: AsyncStorage,
-  scopeOverride?: VisitScope,
-): AsyncDefinition {
+export function createAsyncDefinition(name: string, storage: AsyncStorage): AsyncDefinition {
   const entryKey = toEntryKey(name)
-  const visitScope = scopeOverride ?? { visitStorage: storage, visitEntry: entryKey }
+  const visitScope: VisitScope = { visitStorage: storage, visitEntry: entryKey }
 
   // One parser per definition, so the hooks that share the entry parse it once. Records carry it, for the reason
   // `AsyncKeyRecord` gives.
@@ -420,7 +414,6 @@ export function createAsyncDefinition(
   }
 
   return {
-    entryKey,
     visitScope,
     createKeyRecord,
     persistence: { persistUncommitted, enqueue },

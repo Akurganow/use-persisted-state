@@ -2,7 +2,7 @@ import { act } from '@testing-library/react'
 
 import type { AsyncStorage } from '../../src'
 
-export const LOOP_GUARD = 50
+const LOOP_GUARD = 50
 
 // A render loop would repeat for as long as the test waits; the guard turns it into a failure.
 export const countRenders = (): { render: () => void; count: () => number } => {
