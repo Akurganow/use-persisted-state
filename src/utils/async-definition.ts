@@ -5,15 +5,13 @@ import type { AsyncPersistedStateDefinition } from '../@types/hook'
 import type { AsyncStorage } from '../@types/storage'
 
 import { type AsyncDeclaration, readKind, toEntryKey, type VisitScope } from './definition'
-import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
+import type { KeyRecord, UnscopedKeyRecord, VisitRun } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import getNewValue from './get-new-value'
 import { INITIAL_SOURCE, readStoredItem, resolveStoredUpdate, type ValueSource } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
 import { createEntryFeed, type EntryFeed } from './entry-feed'
 import type { SkipReason } from './use-storage-handler'
-
-export type VisitRun = { isActive: boolean }
 
 export type SkipCounts = { [reason in SkipReason]: number }
 
@@ -59,8 +57,10 @@ interface LogEntry<T> {
  * - `confirmed`: the last value the hook knows storage to hold, or `undefined` before it knows one. In
  *   `use-async-persisted-state.ts`, the load, a report that passed its check and a write of the definition that the
  *   feed hands to the hook confirm a value through `confirmValue`. A landed write of this record confirms one in
- *   `enqueue`. A change that nobody reported is never confirmed. The writes read it, and so does
- *   `handleSkippedReport` in `use-async-persisted-state.ts`.
+ *   `enqueue`. A change that nobody reported is never confirmed. A confirmed value keeps the record's `run` at the
+ *   moment it was confirmed, which can be `undefined` or a run that has ended. `confirmedDuring` reads it to tell
+ *   whether a given run has confirmed a value. The writes read `confirmed`, and so does `handleSkippedReport` in
+ *   `use-async-persisted-state.ts`.
  * - `pending`: the sets made through this record whose writes have not landed, in call order. `enqueue` adds a set
  *   and removes it once its write lands or fails. The replay and the writes read it.
  * - `latestValue`, `valueSource`: what the record shows, which is the confirmed value with `pending` replayed on it,
@@ -69,10 +69,6 @@ interface LogEntry<T> {
  *   them when the record takes a value. The subscription reads `valueSource` to skip a report of the confirmed item,
  *   and `handleSkippedReport` reads it to check such a report while a write under way changes that item. The report
  *   check reads it too.
- * - `confirmedCount`: bumped by each confirmed value. `confirmValue` writes it. A load in
- *   `use-async-persisted-state.ts` that began before a confirmation applies nothing. A report check needs no such
- *   count: its read takes a turn in the definition's write queue, so it sees every write of the definition that
- *   landed before it.
  * - `skippedReportCounts`: the reports the subscription skipped, by reason. `handleSkippedReport` in
  *   `use-async-persisted-state.ts` bumps one for each call of `onSkippedReport` (`use-storage-handler.ts`). The report
  *   check in `use-async-persisted-state.ts` reads them to drop a check that such a report overtook. The load there
@@ -81,11 +77,13 @@ interface LogEntry<T> {
  *   `use-async-persisted-state.ts` adds one and removes it when its check runs. A write of this record in `enqueue`
  *   reads the entry at its turn, behind every write queued before it, as a check's read is. So the write tries them,
  *   newest first, on the entry it read, and removes the one that confirms.
- * - `run`: opened by the load effect in `use-async-persisted-state.ts`, which also ends it on cleanup. Work a run
- *   began applies nothing once it has ended (hidden or unmounted). The report check and the load in
- *   `use-async-persisted-state.ts` read it. A write in `enqueue` reads whether the record ever ran. A landed or
- *   failed write shows its result even while the hook is hidden, without reading `isActive`. The record keeps its
- *   value across the hiding, and the next updater starts from it.
+ * - `run`: the field of `KeyRecord` that holds the latest run of the visit's effects. `useVisitRun` opens and ends a
+ *   run, and the hook listens while the run is active. Each run starts a load in `use-async-persisted-state.ts`. The
+ *   load and the report check there apply nothing once their run has ended. The load also applies nothing once its
+ *   run has confirmed a value. A report check needs no such test: its read takes a turn in the definition's write
+ *   queue, so it sees every write of the definition that landed before it. A write in `enqueue` reads the run at its
+ *   turn, as `valueAtTurn` explains. A landed or failed write shows its result even while the hook is hidden, without
+ *   reading `isActive`. The record keeps its value across the hiding, and the next updater shows on it.
  */
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
@@ -93,12 +91,10 @@ export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly readEntryInTurn: <S>(start: () => S, apply: (entry: string | undefined, started: S) => void) => Promise<void>
   readonly parseEntry: ParseEntry
   readonly feed: EntryFeed
-  confirmed: { readonly value: T } | undefined
+  confirmed: { readonly value: T; readonly run: VisitRun | undefined } | undefined
   readonly pending: LogEntry<T>[]
-  confirmedCount: number
   readonly skippedReportCounts: SkipCounts
   readonly waitingReports: WaitingReport[]
-  run: VisitRun | undefined
 }
 
 /** Whether the record has a value for an updater to start from: a confirmed value, or a pending plain value. */
@@ -188,10 +184,17 @@ function replayPending<T>(record: AsyncKeyRecord<T>): T {
  * replayed on it.
  */
 export function confirmValue<T>(record: AsyncKeyRecord<T>, value: T): T {
-  record.confirmed = { value }
-  record.confirmedCount += 1
+  record.confirmed = { value, run: record.run }
 
   return replayPending(record)
+}
+
+/**
+ * The record's latest confirmed value if `run` was the record's latest run when it was confirmed, otherwise
+ * `undefined`. A value can be confirmed after that run has ended, so both callers also read `isActive`.
+ */
+export function confirmedDuring<T>(record: AsyncKeyRecord<T>, run: VisitRun): { readonly value: T } | undefined {
+  return record.confirmed?.run === run ? record.confirmed : undefined
 }
 
 interface AsyncPersistence {
@@ -306,10 +309,8 @@ export function createAsyncDefinition(name: string, storage: AsyncStorage): Asyn
       takenCount: 0,
       confirmed: undefined,
       pending: [],
-      confirmedCount: 0,
       skippedReportCounts: { unchanged: 0, absent: 0, unparseable: 0 },
       waitingReports: [],
-      run: undefined,
     }
   }
 
@@ -326,24 +327,30 @@ export function createAsyncDefinition(name: string, storage: AsyncStorage): Asyn
   /**
    * The value `entry` writes, computed at its turn: `entry` and the pending sets before it, applied to a start value.
    *
-   * - A record that has run and has a confirmed value starts from it. A change in storage that nobody reported is never
-   *   confirmed, so such a record never starts from it (#1013).
-   * - A record that never ran may be from a render React discarded, so its confirmed value may be older than storage
-   *   (#1068). It starts from `stored`, what the write read.
-   * - A record without a confirmed value has nothing else to start from, so it starts from `stored` too.
+   * - A record whose run is active and has confirmed a value starts from that value. Every later report and every
+   *   later landed write of the definition reaches such a record. A change in storage that nobody reported is never
+   *   confirmed, so the record never starts from it (#1013).
+   * - Any other record starts from `stored`, what the write read, because its confirmed value may be older than
+   *   storage. There are three kinds of such a record:
+   *   - A record whose run has ended gets no report and no landed write of another hook. The run ends when
+   *     `<Activity>` hides the hook, when the hook unmounts, and when the hook starts another visit. A setter acts for
+   *     the record of its own visit, so a hook that listens on another key does not change this.
+   *   - A record whose run has confirmed nothing holds a confirmed value, if any, from before that run began. A hook
+   *     that `<Activity>` shows again is in this state until its load lands.
+   *   - A record that never ran may be from a render React discarded (#1068), or from a hook whose passive effects
+   *     have not run yet.
    */
   const valueAtTurn = <T>(record: AsyncKeyRecord<T>, entry: LogEntry<T>, stored: string | undefined): T => {
-    const { confirmed } = record
-    const hasRun = record.run !== undefined
-    const start =
-      hasRun && confirmed
-        ? confirmed.value
-        : resolveStoredUpdate<T>(
-            record.key,
-            () => record.initialValue,
-            storedValue => storedValue,
-            stored,
-          )
+    const { run } = record
+    const confirmedInRun = run?.isActive ? confirmedDuring(record, run) : undefined
+    const start = confirmedInRun
+      ? confirmedInRun.value
+      : resolveStoredUpdate<T>(
+          record.key,
+          () => record.initialValue,
+          storedValue => storedValue,
+          stored,
+        )
     const ahead = record.pending.slice(0, record.pending.indexOf(entry))
 
     // Outside the replay, so an updater that throws here rejects its setter.

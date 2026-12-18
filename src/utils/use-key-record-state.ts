@@ -6,21 +6,36 @@ import getNewValue from './get-new-value'
 import { CALLER_SOURCE, type PersistedValue, type ValueSource } from './get-persisted-value'
 
 /**
- * What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields. A visit differs
- * by `key` or by the visit scope.
+ * One run of a visit's effects, which `useVisitRun` opens and ends. It is not a render's run, which
+ * `renderingThisRun` tracks.
+ */
+export interface VisitRun {
+  isActive: boolean
+}
+
+/**
+ * What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields, and only `useVisitRun`
+ * changes `run`. A visit differs by `key` or by the visit scope.
  */
 export interface KeyRecord<T> extends VisitScope {
   readonly key: string
   readonly initialValue: T | (() => T)
   /**
    * What the hook shows and what a set shows on: it runs ahead of the screen while a transition holds a set back. An
-   * asynchronous write starts from its record's confirmed value instead, as `AsyncKeyRecord` explains.
+   * asynchronous write starts from the value that `valueAtTurn` in `async-definition.ts` picks instead.
    */
   readonly latestValue: T
   /** Bumped by every value the record takes, so work in flight can tell that a newer value overtook it. */
   readonly takenCount: number
   /** Boxed because `useStorageHandler` reads it as a ref. */
   readonly valueSource: { readonly current: ValueSource }
+  /**
+   * The latest run of the visit's effects, or `undefined` before the first. The hook listens to its entry while that
+   * run is active. A record whose hook does not listen misses changes, so its value may be older than storage.
+   * `setValue` below and `valueAtTurn` in `async-definition.ts` read the run to decide where an updater starts. The
+   * `run` bullet of `AsyncKeyRecord` names the other readers, which are in the asynchronous hook.
+   */
+  readonly run: VisitRun | undefined
 }
 
 type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
@@ -28,8 +43,8 @@ type ValueOf<R extends KeyRecord<unknown>> = R['latestValue']
 /** The fields that tell one visit from another. */
 type VisitIdentity = Pick<KeyRecord<unknown>, 'key' | keyof VisitScope>
 
-/** A record as its definition builds it: `useKeyRecordState` adds the key and the visit scope. */
-export type UnscopedKeyRecord<R extends KeyRecord<unknown>> = Omit<R, keyof VisitIdentity>
+/** A record as its definition builds it: `useKeyRecordState` adds the key, the visit scope and `run: undefined`. */
+export type UnscopedKeyRecord<R extends KeyRecord<unknown>> = Omit<R, keyof VisitIdentity | 'run'>
 
 function isSameVisit(a: VisitIdentity, b: VisitIdentity): boolean {
   return a.key === b.key && a.visitStorage === b.visitStorage && a.visitEntry === b.visitEntry
@@ -47,8 +62,8 @@ export interface DirectPersistence<R extends KeyRecord<unknown>> {
   /** Writes for a visit the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => void
   /**
-   * Resolves a set against what storage holds now. The hook calls it for a set on an uncommitted record made after
-   * that render's run. React may have discarded that render.
+   * Resolves a set against what storage holds now. The hook calls it for a set on a record whose value may be older
+   * than storage, as `setValue` explains.
    */
   resolveFromStorage: (target: R, newState: React.SetStateAction<ValueOf<R>>) => ValueOf<R>
 }
@@ -152,8 +167,8 @@ function noteRendering(record: KeyRecord<unknown>): void {
 const unshownValues = new WeakSet<KeyRecord<unknown>>()
 
 // Shows a value the record takes after the set that caused it, such as a rolled-back write or a logged set's value. The
-// value shows while a hidden hook keeps its committed record, because the next updater starts from what the record
-// holds. A revisit of the key commits a new record with the same visit identity, and the reducer cannot tell the two
+// value shows while a hidden hook keeps its committed record, so the hook comes back with the value its record holds.
+// A revisit of the key commits a new record with the same visit identity, and the reducer cannot tell the two
 // apart. So a late value reaches only the record that is acting. A mount in its render's run acts as committed,
 // because its reducer took the set.
 function showWhereActing<R extends KeyRecord<unknown>>(
@@ -190,11 +205,12 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>>(
   // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with the visit only; consumers pass inline objects that are new on every render.
   const keyRecord = useMemo(() => {
     // The one place that writes the key and the visit scope, so no definition can leave a record out of step with
-    // its hook's arguments.
+    // its hook's arguments. The record starts without a run, which only `useVisitRun` opens.
     const record = Object.assign(createRecord(), {
       key,
       visitStorage: visitScope.visitStorage,
       visitEntry: visitScope.visitEntry,
+      run: undefined,
     }) as R
 
     lastRecordOrder += 1
@@ -254,13 +270,24 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>>(
         })
       }
 
-      // A set on an uncommitted visit, made after that render's run, may come from a render React discarded. Storage
-      // may have moved past what that render read.
-      const isPastRenderRun = target !== acting && !renderingThisRun.has(target)
+      // An updater starts from the value the record holds in two states.
+      // - The record's effect run is active. The hook listens, so the record has the changes that the definition's
+      //   hooks made and that storage reported. `useVisitRun` names the one gap in that.
+      // - The record has had no effect run, and the run of a render that came before the record's commit is still
+      //   open. A render's run lasts until the first microtask after the render. The record holds that render's read
+      //   and what was set through it since. The README states this case under "`usePersistedState` only": an updater
+      //   given in such a render, or in a layout effect of a commit in the same task, starts from the value the hook
+      //   holds. The updater misses a write that another hook made since the render.
+      // In every other state an updater starts from storage. Either the record's effect run has ended, or the record
+      // has had none and no such render's run is open. Once its render's run is over, that holds for the record of a
+      // render React discarded, of a hook that `<Activity>` mounted hidden, and of a commit React makes in a later
+      // task than the render.
+      const effectRun = target.run
+      const shouldStartFromRecord = effectRun ? effectRun.isActive : renderingThisRun.has(target)
       // Applied before it is written so that the screen answers the set at once. A failed write rolls it back.
-      const newValue = isPastRenderRun
-        ? persistence.resolveFromStorage(target, newState)
-        : getNewValue<ValueOf<R>>(newState, target.latestValue)
+      const newValue = shouldStartFromRecord
+        ? getNewValue<ValueOf<R>>(newState, target.latestValue)
+        : persistence.resolveFromStorage(target, newState)
       const previous: PersistedValue<ValueOf<R>> = { value: target.latestValue, source: target.valueSource.current }
 
       applyValue(target, newValue, CALLER_SOURCE)

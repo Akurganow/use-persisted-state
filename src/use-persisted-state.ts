@@ -3,6 +3,7 @@ import type { PersistedStateDefinition, UsePersistedState } from './@types/hook'
 import { requireSyncDefinition } from './utils/sync-definition'
 import useStorageHandler from './utils/use-storage-handler'
 import useKeyRecordState from './utils/use-key-record-state'
+import useVisitRun from './utils/use-visit-run'
 
 /**
  * Keeps one key of a synchronous storage in React state. The setter writes before it returns.
@@ -31,6 +32,8 @@ export default function usePersistedState<T>(
     changes,
     readEntry,
   })
+
+  useVisitRun(visitRecord)
 
   return [value, setValue]
 }
