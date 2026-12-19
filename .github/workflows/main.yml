@@ -21,7 +21,8 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps: &lint-steps
-      # The other jobs reuse these three steps by their anchors. `node-26` sets up its own Node version.
+      # The other jobs reuse the steps `&checkout`, `&setup-node` and `&install` by alias. `node-26` sets up its
+      # own Node version.
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

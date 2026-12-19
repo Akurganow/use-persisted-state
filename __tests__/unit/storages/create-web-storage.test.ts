@@ -421,7 +421,7 @@ describe('create-web-storage', function () {
       clearedStorage.remove('known')
       clearedStorage.onChanged.addListener(listener)
 
-      // Repeats the try block of 'should forget a key that get finds absent' above.
+      // Repeats the try block of 'should not report a clear for a key that held nothing' above.
       // jscpd:ignore-start
       try {
         area.setItem('other', 'value')

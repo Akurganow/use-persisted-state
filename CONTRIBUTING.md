@@ -129,13 +129,13 @@ value that the test checks. A helper may return what it observed, so the test ca
 - `package-lock.json` and `CHANGELOG.md`, because npm and release-it write them.
 - The repeated examples in `README.md`, between `<!-- jscpd:ignore-start -->` and
   `<!-- jscpd:ignore-end -->`. Each section keeps a complete example that a reader can copy as it is.
-- Tests that repeat another test's steps, assertions or table of cases, between `// jscpd:ignore-start` and
-  `// jscpd:ignore-end`. Such a test checks the same contract as another, for example the same behaviour of
-  `usePersistedState` and `useAsyncPersistedState`. Or it repeats the final steps and assertions of the test
-  before it. Each test keeps its own steps and assertions, so it reads without a jump to a helper.
-  The markers go around the later copy only, so the earlier copy stays in the check. The later copy is the
-  second of two tests in one file, or the copy in `use-async-persisted-state/` when the two hook suites repeat
-  each other. A comment above the markers names the copy they repeat.
+- Test code that repeats other test code, between `// jscpd:ignore-start` and `// jscpd:ignore-end`. A test, or
+  a component a test file renders, repeats the setup, steps, assertions or table of cases of another. For example,
+  one contract is tested for both `usePersistedState` and `useAsyncPersistedState`, or a test ends the way an
+  earlier one ends. Each copy keeps its own code, so a test reads without a jump to a helper. One copy stays
+  unmarked, so the check still sees it, and the markers go around every other copy. A comment above each pair of
+  markers names the unmarked copy. When you rename a test or component that such a comment names, `git grep` the
+  old name and update the comment.
 
 Add an exception only with the maintainer's agreement, and write its reason in this list.
 
