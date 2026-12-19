@@ -503,8 +503,8 @@ describe('write failures', () => {
       { deferredReads: 1 },
     )
 
-    // The helper set the next `set` to reject, so the first write below fails. The later writes are held, so nothing
-    // changes the screen between the failure and the assertion after it.
+    // `renderWithFailingSet` set the next `set` to reject, so the first write below fails. The later writes are
+    // held, so nothing changes the screen between the failure and the assertion after it.
     holdWrites()
 
     // The load is held, so the updaters wait for a value, and the plain 5 shows at once.

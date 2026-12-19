@@ -313,8 +313,8 @@ describe('changes a backend reports after the write that caused them', () => {
     })
     await flushPendingWork()
 
-    // Repeats the closing steps of 'does not apply a report that a write made while it was being checked has overtaken'
-    // above.
+    // Repeats the closing steps of
+    // 'does not apply a report that a write made while it was being checked has overtaken' above.
     // jscpd:ignore-start
     expect(result.current[0]).toBe(2)
 

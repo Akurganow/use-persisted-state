@@ -278,8 +278,8 @@ describe('a hook shown again while its earlier load is still in flight', () => {
 })
 
 /**
- * Delivers another writer's report of `entry` inside `act`, then flushes pending work. The hook checks the report or
- * skips it. The flush waits one timer tick, so that step has finished when the call returns.
+ * Delivers another writer's report of `entry` inside `act`, then flushes pending work. The flush waits one timer
+ * tick, so the hook has checked or skipped the report when the call returns.
  */
 async function reportExternalWrite(
   { entryKey, writeExternally }: Pick<ReturnType<typeof setupAsync>, 'entryKey' | 'writeExternally'>,

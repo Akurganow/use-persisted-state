@@ -193,8 +193,8 @@ describe('an asynchronous hook whose definition is created during render', () =>
       return useAsyncPersistedState(definePersistedState('x', storage), 'k', { a: 0 })
     })
 
-    // Repeats the assertions of 'createAsyncPersistedState called in the component body loads once and settles' in
-    // deprecated-factories.test.tsx.
+    // Repeats the assertions of
+    // 'createAsyncPersistedState called in the component body loads once and settles' in deprecated-factories.test.tsx.
     // jscpd:ignore-start
     await waitFor(() => expect(result.current[0]).toEqual({ a: 1 }))
     await settle()
@@ -344,8 +344,8 @@ describe('a hook given a definition of another storage or another name', () => {
       expect(shown.slice(renderedBefore)).not.toContain(1)
 
       await waitFor(() => expect(result.current[0]).toBe(100))
-      // Repeats the closing steps of 'a synchronous hook switched to $label shows the new entry at once and writes only
-      // it' above.
+      // Repeats the closing steps of
+      // 'a synchronous hook switched to $label shows the new entry at once and writes only it' above.
       // jscpd:ignore-start
       await act(() => result.current[1](previous => previous + 1))
 
@@ -360,8 +360,9 @@ describe('a hook given a definition of another storage or another name', () => {
     'an asynchronous hook switched to $label has no value, so an updater given before the new load waits for it',
     async ({ build }) => {
       // Fails if the hook keeps its value across the switch: it shows 2, the updater on 1.
-      // Repeats the setup of 'an asynchronous hook switched to $label shows its initial value, loads the new entry and
-      // writes only it' above.
+      // Repeats the setup of
+      // 'an asynchronous hook switched to $label shows its initial value, loads the new entry and writes only it'
+      // above.
       // jscpd:ignore-start
       const { first, second } = build()
 

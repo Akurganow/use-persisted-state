@@ -117,8 +117,8 @@ describe('subscription lifecycle', () => {
 
   // Here the write lands after the last hook has left, so no hook receives it.
   test('lets an outside write of a value no hook received reach a later hook', async () => {
-    // Repeats the setup of 'lets an outside write of a value it delivered reach a hook mounted after every hook left'
-    // above.
+    // Repeats the setup of
+    // 'lets an outside write of a value it delivered reach a hook mounted after every hook left' above.
     // jscpd:ignore-start
     const { entryKey, writeExternally, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
     const first = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
@@ -132,8 +132,8 @@ describe('subscription lifecycle', () => {
     await act(async () => {
       await setter(7)
     })
-    // Repeats the closing steps of 'lets an outside write of a value it delivered reach a hook mounted after every hook
-    // left' above.
+    // Repeats the closing steps of
+    // 'lets an outside write of a value it delivered reach a hook mounted after every hook left' above.
     // jscpd:ignore-start
     writeExternally({ [entryKey]: JSON.stringify({ a: 8 }) })
 
@@ -1245,8 +1245,9 @@ describe('an updater called from a storage listener when the entry changes', () 
 
       expect(result.current[0]).toBe(1)
 
-      // Repeats the act block of 'hands the change to the hook before a listener added earlier on the bundled
-      // chrome-storage extension adapter' above.
+      // Repeats the act block of
+      // 'hands the change to the hook before a listener added earlier on the bundled chrome-storage extension adapter'
+      // above.
       // jscpd:ignore-start
       await act(async () => {
         const newValue = JSON.stringify({ count: 5 })

@@ -129,13 +129,22 @@ value that the test checks. A helper may return what it observed, so the test ca
 - `package-lock.json` and `CHANGELOG.md`, because npm and release-it write them.
 - The repeated examples in `README.md`, between `<!-- jscpd:ignore-start -->` and
   `<!-- jscpd:ignore-end -->`. Each section keeps a complete example that a reader can copy as it is.
-- Test code that repeats other test code, between `// jscpd:ignore-start` and `// jscpd:ignore-end`. A test, or
-  a component a test file renders, repeats the setup, steps, assertions or table of cases of another. For example,
-  one contract is tested for both `usePersistedState` and `useAsyncPersistedState`, or a test ends the way an
-  earlier one ends. Each copy keeps its own code, so a test reads without a jump to a helper. One copy stays
-  unmarked, so the check still sees it, and the markers go around every other copy. A comment above each pair of
-  markers names the unmarked copy. When you rename a test or component that such a comment names, `git grep` the
-  old name and update the comment.
+- Test code that repeats other test code, between `// jscpd:ignore-start` and `// jscpd:ignore-end`. This
+  covers a test or a test component whose setup, steps, assertions or table of cases repeat another's, when
+  moving them into a helper would break the rules above. One example is a contract tested for both
+  `usePersistedState` and `useAsyncPersistedState`. Another is a test that ends the way an earlier test ends.
+  Each copy keeps its own code, so a test reads without a jump to a helper.
+
+One copy of repeated test code stays unmarked, so the check still sees it. Every other copy gets the markers:
+
+- In one file, the first copy stays unmarked.
+- Across the two hook suites, the copy in `use-persisted-state/` stays unmarked.
+- Across two other files, the copy in the file whose name sorts first stays unmarked.
+
+A comment above each pair of markers names the unmarked copy by its quoted test title, or by the name of its
+component, and its file when it is in another file. Keep the quoted title on one line, so `git grep` finds it.
+When you rename the unmarked copy, `git grep` its old name and update the comments. When you delete it, move the
+markers off one remaining copy, which becomes the unmarked one, and update the comments.
 
 Add an exception only with the maintainer's agreement, and write its reason in this list.
 
