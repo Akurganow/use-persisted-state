@@ -2,8 +2,9 @@ import { clearPersistedState, definePersistedState, usePersistedState } from '..
 import localStorageAdapter from '../../../src/storages/local-storage'
 import React, { Component, type ReactNode } from 'react'
 import { renderHook, render, act } from '@testing-library/react'
-import type { Storage as StorageAdapter, StorageChangeListener } from '../../../src/@types/storage'
+import type { Storage as StorageAdapter } from '../../../src/@types/storage'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
+import { createChangeListeners } from '../../helpers/create-change-listeners'
 import { catchThrown } from '../../helpers/outcomes'
 import { setupSync } from './fixtures'
 
@@ -36,7 +37,7 @@ describe('a read that fails as the hook subscribes', () => {
   })
 
   test('leaves no listener behind', () => {
-    const listeners = new Set<StorageChangeListener>()
+    const { listeners, onChanged } = createChangeListeners()
     let reads = 0
     const throwingStorage: StorageAdapter = {
       get: () => {
@@ -49,15 +50,7 @@ describe('a read that fails as the hook subscribes', () => {
       },
       set: () => undefined,
       remove: () => undefined,
-      onChanged: {
-        addListener: listener => {
-          listeners.add(listener)
-        },
-        removeListener: listener => {
-          listeners.delete(listener)
-        },
-        hasListener: listener => listeners.has(listener),
-      },
+      onChanged,
     }
     const definition = definePersistedState('throwing', throwingStorage)
 
@@ -136,21 +129,32 @@ describe('write failures', () => {
     expect(consoleError).not.toHaveBeenCalled()
   })
 
+  /** Mounts a hook on `gamma`. `writeRequested` sets 'requested' inside `act` and returns what the setter threw. */
+  const mountOnGamma = (definition: PersistedStateDefinition, initialValue: string) => {
+    const { result } = renderHook(() => usePersistedState(definition, 'gamma', initialValue))
+    const writeRequested = (): unknown => {
+      let thrownBySetter: unknown
+
+      act(() => {
+        thrownBySetter = catchThrown(() => result.current[1]('requested'))
+      })
+
+      return thrownBySetter
+    }
+
+    return { result, writeRequested }
+  }
+
   test('propagates a write-time backend get failure unchanged, and shows the value held before the set', () => {
     const failure = new Error('get failed')
     const { get, set, definition } = setupSync()
-    const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
-    let thrownBySetter: unknown
+    const { result, writeRequested } = mountOnGamma(definition, 'initial')
 
     get.mockImplementationOnce(() => {
       throw failure
     })
 
-    act(() => {
-      thrownBySetter = catchThrown(() => result.current[1]('requested'))
-    })
-
-    expect(thrownBySetter).toBe(failure)
+    expect(writeRequested()).toBe(failure)
     expect(result.current[0]).toBe('initial')
     expect(set).not.toHaveBeenCalled()
   })
@@ -158,18 +162,13 @@ describe('write failures', () => {
   test('propagates a backend set failure unchanged, and shows the value held before the set', () => {
     const failure = new Error('set failed')
     const { set, definition } = setupSync()
-    const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
-    let thrownBySetter: unknown
+    const { result, writeRequested } = mountOnGamma(definition, 'initial')
 
     set.mockImplementationOnce(() => {
       throw failure
     })
 
-    act(() => {
-      thrownBySetter = catchThrown(() => result.current[1]('requested'))
-    })
-
-    expect(thrownBySetter).toBe(failure)
+    expect(writeRequested()).toBe(failure)
     expect(result.current[0]).toBe('initial')
   })
 

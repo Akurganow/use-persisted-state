@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import localStorageAdapter from '@plq/use-persisted-state/storages/local-storage'
 import sessionStorageAdapter from '@plq/use-persisted-state/storages/session-storage'
+import { CounterView } from './counter-view'
 
 const localCount = definePersistedState('count', localStorageAdapter)
 const sessionCount = definePersistedState('count', sessionStorageAdapter)
@@ -14,14 +15,7 @@ const definition =
 function Counter() {
   const [count, setCount] = usePersistedState(definition, 'count', 0)
 
-  return (
-    <>
-      <output>{count}</output>
-      <button type="button" onClick={() => setCount(previous => previous + 1)}>
-        Increment
-      </button>
-    </>
-  )
+  return <CounterView count={count} setCount={setCount} />
 }
 
 createRoot(document.getElementById('root') as HTMLElement).render(<Counter />)

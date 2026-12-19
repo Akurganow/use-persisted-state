@@ -21,20 +21,28 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps: &lint-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The other lint jobs reuse this list of steps. The test, e2e and build jobs reuse `&checkout`, `&setup-node`
+      # and `&install` by alias. `node-26` reuses `&checkout` and `&install`, because it sets up its own Node version.
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &setup-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           cache: 'npm'
           cache-dependency-path: 'package-lock.json'
           check-latest: true
           node-version-file: '.node-version'
 
-      - name: Install dependencies
+      - &install
+        name: Install dependencies
         run: npm ci --ignore-scripts
 
       - name: Lint
         run: npm run lint
+
+      - name: Find copied code
+        run: npm run lint:duplicates
 
   lint-macos:
     name: lint (macos-latest)
@@ -54,17 +62,11 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps: &test-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *checkout
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          cache: 'npm'
-          cache-dependency-path: 'package-lock.json'
-          check-latest: true
-          node-version-file: '.node-version'
+      - *setup-node
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - *install
 
       # Vitest strips types without checking them, so a type error in a
       # test would otherwise reach main unnoticed.
@@ -97,7 +99,7 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *checkout
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -106,8 +108,7 @@ jobs:
           check-latest: true
           node-version: '26'
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - *install
 
       - name: Run tests
         run: npm run test
@@ -134,17 +135,11 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *checkout
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          cache: 'npm'
-          cache-dependency-path: 'package-lock.json'
-          check-latest: true
-          node-version-file: '.node-version'
+      - *setup-node
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - *install
 
       # No browser cache. The system libraries cannot be cached, so a cache hit still installs them, and in #1050
       # that path took 20-36 s against 18-37 s for this install of browser and libraries.
@@ -160,17 +155,11 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps: &build-steps
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - *checkout
 
-    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-      with:
-        cache: 'npm'
-        cache-dependency-path: 'package-lock.json'
-        check-latest: true
-        node-version-file: '.node-version'
+    - *setup-node
 
-    - name: Install dependencies
-      run: npm ci --ignore-scripts
+    - *install
 
     - name: Build
       run: npm run build

@@ -7,6 +7,7 @@ import React from 'react'
 import { renderToString } from 'react-dom/server'
 import type * as Package from '../../src'
 import type * as LocalStorage from '../../src/storages/local-storage'
+import { createChangeListeners } from '../helpers/create-change-listeners'
 
 // Each test loads the package and hands the hooks over through these variables. React's rules forbid passing a hook
 // as a prop. Biome 2.6's `noComponentHookFactories` flags a hook defined inside the test. So `Counter` and
@@ -40,7 +41,7 @@ describe('a hook rendered on the server', () => {
 
   test('renders the initial value of an asynchronous storage without reading it', async () => {
     let getCalls = 0
-    const listeners = new Set<Package.StorageChangeListener>()
+    const { listeners, onChanged } = createChangeListeners()
     const storage: Package.AsyncStorage = {
       async get() {
         getCalls += 1
@@ -49,15 +50,7 @@ describe('a hook rendered on the server', () => {
       },
       async set() {},
       async remove() {},
-      onChanged: {
-        addListener: listener => {
-          listeners.add(listener)
-        },
-        removeListener: listener => {
-          listeners.delete(listener)
-        },
-        hasListener: listener => listeners.has(listener),
-      },
+      onChanged,
     }
 
     const consoleError = vi.spyOn(console, 'error')

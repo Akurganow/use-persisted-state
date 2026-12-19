@@ -3,9 +3,9 @@ import React, { useLayoutEffect, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from '../../../src/@types/hook'
-import { flushPendingWork } from '../../helpers/render-harness'
+import { type ActivityMode, flushPendingWork, renderUnderActivity } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
-import { setupAsync, visit } from './fixtures'
+import { landIncrement, setupAsync, visit } from './fixtures'
 
 describe('an update that waits for storage, for a visit that has ended or never ran', () => {
   test('does not reach a later visit of the same key', async () => {
@@ -170,15 +170,10 @@ describe('an updater whose hook has stopped listening, or listens again', () => 
   /** Renders a hook of key `a` inside `<Activity>`. Returns the holder of its latest setter and a way to hide and show it. */
   const renderHideable = (definition: AsyncPersistedStateDefinition) => {
     const held: { setter: UseAsyncPersistedState<number>[1] } = { setter: async () => undefined }
-    const view = (mode: 'visible' | 'hidden') => (
-      <React.Activity mode={mode}>
-        <SetterHolder definition={definition} held={held} />
-      </React.Activity>
-    )
-    const { rerender } = render(view('visible'))
-    const setMode = (mode: 'visible' | 'hidden'): void => {
+    const rerenderIn = renderUnderActivity(() => <SetterHolder definition={definition} held={held} />, 'visible')
+    const setMode = (mode: ActivityMode): void => {
       act(() => {
-        rerender(view(mode))
+        rerenderIn(mode)
       })
     }
 
@@ -197,9 +192,7 @@ describe('an updater whose hook has stopped listening, or listens again', () => 
     // would store 11.
     stored[entryKey] = JSON.stringify({ a: 40 })
 
-    await act(async () => {
-      await held.setter(previous => previous + 1)
-    })
+    await landIncrement(held.setter)
 
     expect(readEntry()).toEqual({ a: 41 })
 
@@ -259,9 +252,7 @@ describe('an updater whose hook has stopped listening, or listens again', () => 
 
     stored[entryKey] = JSON.stringify({ a: 40 })
 
-    await act(async () => {
-      await held.setter(previous => previous + 1)
-    })
+    await landIncrement(held.setter)
 
     expect(readEntry()).toEqual({ a: 11 })
   })
@@ -476,6 +467,8 @@ describe('a plain value set while an updater waits for storage', () => {
       startWrite(() => hook.result.current[1](7)),
     ]
 
+    // Repeats the closing steps of 'does not reach a later visit of the same key' above.
+    // jscpd:ignore-start
     await act(async () => {
       releaseReads()
       await Promise.all(writes)
@@ -484,6 +477,7 @@ describe('a plain value set while an updater waits for storage', () => {
 
     expect(readEntry()).toEqual({ a: 7 })
     expect(hook.result.current[0]).toBe(7)
+    // jscpd:ignore-end
   })
 })
 

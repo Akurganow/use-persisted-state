@@ -238,6 +238,19 @@ describe('create-web-storage', function () {
       globalThis.dispatchEvent(event)
     }
 
+    /** Returns an area that holds `key` and an adapter that has read it, so the adapter knows that key. */
+    function createAdapterKnowing(key: string): {
+      area: globalThis.Storage
+      adapter: ReturnType<typeof createWebStorage>
+    } {
+      const area = createMemoryArea({ [key]: 'value' })
+      const adapter = createWebStorage(area)
+
+      adapter.get(key)
+
+      return { area, adapter }
+    }
+
     test('should report every key it knew held a value as removed by a clear', function () {
       const area = createMemoryArea({ first: 'one', second: 'two', untouched: 'three' })
       const clearedStorage = createWebStorage(area)
@@ -334,11 +347,9 @@ describe('create-web-storage', function () {
     // type names no key and no clear, so acting on it either way reports something
     // that did not happen. The stale key makes a wrongly honoured clear observable.
     test('should ignore a storage event that carries no key at all', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const keyedStorage = createWebStorage(area)
+      const { area, adapter: keyedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
-      keyedStorage.get('known')
       keyedStorage.onChanged.addListener(listener)
 
       try {
@@ -361,11 +372,9 @@ describe('create-web-storage', function () {
     // without it cannot say which area was emptied, and `new StorageEvent('storage')`
     // with no init has a null key, so honouring it would empty every adapter's state.
     test('should act on a clear only when it names the area', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const clearedStorage = createWebStorage(area)
+      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
-      clearedStorage.get('known')
       clearedStorage.onChanged.addListener(listener)
 
       try {
@@ -383,15 +392,15 @@ describe('create-web-storage', function () {
     })
 
     test('should forget a key that get finds absent', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const clearedStorage = createWebStorage(area)
+      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
-      clearedStorage.get('known')
       area.removeItem('known')
       clearedStorage.get('known')
       clearedStorage.onChanged.addListener(listener)
 
+      // Repeats the try block of 'should not report a clear for a key that held nothing' above.
+      // jscpd:ignore-start
       try {
         area.setItem('other', 'value')
         area.clear()
@@ -401,18 +410,19 @@ describe('create-web-storage', function () {
       } finally {
         clearedStorage.onChanged.removeListener(listener)
       }
+      // jscpd:ignore-end
     })
 
     test('should forget a key that remove finds absent', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const clearedStorage = createWebStorage(area)
+      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
-      clearedStorage.get('known')
       area.removeItem('known')
       clearedStorage.remove('known')
       clearedStorage.onChanged.addListener(listener)
 
+      // Repeats the try block of 'should not report a clear for a key that held nothing' above.
+      // jscpd:ignore-start
       try {
         area.setItem('other', 'value')
         area.clear()
@@ -422,14 +432,13 @@ describe('create-web-storage', function () {
       } finally {
         clearedStorage.onChanged.removeListener(listener)
       }
+      // jscpd:ignore-end
     })
 
     test('should report a cleared key once, not again on a later clear', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const clearedStorage = createWebStorage(area)
+      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
-      clearedStorage.get('known')
       clearedStorage.onChanged.addListener(listener)
 
       try {

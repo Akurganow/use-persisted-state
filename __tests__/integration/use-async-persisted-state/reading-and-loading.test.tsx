@@ -3,7 +3,7 @@ import React from 'react'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncStorage } from '../../../src/@types/storage'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
-import { flushPendingWork } from '../../helpers/render-harness'
+import { flushPendingWork, renderUnderActivity } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
 import { createFakeAsyncStorage, setupAsync } from './fixtures'
 
@@ -35,8 +35,11 @@ describe('reference initial values', () => {
 // A load that took a stored falsy value for an absent one would show the initial value once it completes.
 describe('a stored falsy value', () => {
   test.each<[string, number | boolean, number | boolean]>([
+    // Repeats the table rows of '%s is shown in every render, from the first' in use-persisted-state/reading.test.tsx.
+    // jscpd:ignore-start
     ['0', 0, 7],
     ['false', false, true],
+    // jscpd:ignore-end
   ])('%s is shown once the load completes', async (_label, stored, initial) => {
     const { definition } = setupAsync({ flag: stored })
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'flag', initial)[0])
@@ -215,20 +218,15 @@ function renderInActivity(definition: AsyncPersistedStateDefinition): {
   hide: () => Promise<void>
   show: () => Promise<void>
 } {
-  const tree = (mode: 'visible' | 'hidden') => (
-    <React.Activity mode={mode}>
-      <ShownEntry definition={definition} />
-    </React.Activity>
-  )
-  const { rerender } = render(tree('visible'))
+  const rerenderIn = renderUnderActivity(() => <ShownEntry definition={definition} />, 'visible')
 
   return {
     hide: async () => {
-      rerender(tree('hidden'))
+      rerenderIn('hidden')
       await flushPendingWork()
     },
     show: async () => {
-      rerender(tree('visible'))
+      rerenderIn('visible')
       await flushPendingWork()
     },
   }
@@ -279,27 +277,54 @@ describe('a hook shown again while its earlier load is still in flight', () => {
   })
 })
 
+/**
+ * Delivers another writer's report of `entry` inside `act`, then flushes pending work. The flush waits one timer
+ * tick, so the hook has checked or skipped the report when the call returns.
+ */
+async function reportExternalWrite(
+  { entryKey, writeExternally }: Pick<ReturnType<typeof setupAsync>, 'entryKey' | 'writeExternally'>,
+  entry: string,
+): Promise<void> {
+  act(() => {
+    writeExternally({ [entryKey]: entry })
+  })
+  await flushPendingWork()
+}
+
 describe('a load whose read predates a skipped report', () => {
+  /**
+   * Shows `ShownEntry` over `item`, hides it, writes `hiddenEntry`, then shows it again with every read held, so the
+   * load that showing starts stays in flight.
+   */
+  async function showAfterHiddenWrite(item: object, hiddenEntry: string) {
+    const fixture = setupAsync(item)
+    const { hide, show } = renderInActivity(fixture.definition)
+
+    await flushPendingWork()
+    await hide()
+    // A hidden hook has no subscription, so the load that showing it starts is all that brings this change in.
+    fixture.writeExternally({ [fixture.entryKey]: hiddenEntry })
+    fixture.holdReads()
+    await show()
+
+    return { ...fixture, hide }
+  }
+
   test.each([
     { change: 'loses the item', laterEntry: JSON.stringify({ other: 1 }) },
     { change: 'holds an entry that does not parse', laterEntry: 'not json' },
   ])('shows the initial value when storage $change while the first load is in flight', async ({ laterEntry }) => {
     // An entry that does not parse is logged; these cases are about what the hook shows.
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { entryKey, heldReadCount, releaseAndSettle, writeExternally, definition } = setupAsync(
-      { k: 'stored' },
-      { deferredReads: 1 },
-    )
+    const fixture = setupAsync({ k: 'stored' }, { deferredReads: 1 })
+    const { heldReadCount, releaseAndSettle, definition } = fixture
 
     render(<ShownEntry definition={definition} />)
     await flushPendingWork()
 
     expect(heldReadCount()).toBe(1)
 
-    act(() => {
-      writeExternally({ [entryKey]: laterEntry })
-    })
-    await flushPendingWork()
+    await reportExternalWrite(fixture, laterEntry)
     // The held read settles with the entry as it stood when the read began. The skip sends the load to read again.
     await releaseAndSettle()
     await flushPendingWork()
@@ -308,25 +333,14 @@ describe('a load whose read predates a skipped report', () => {
   })
 
   test('keeps the shown item once storage returns to it', async () => {
-    const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
-      k: 'before',
-    })
-    const { hide, show } = renderInActivity(definition)
-
-    await flushPendingWork()
-    await hide()
-    writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
-    holdReads()
-    await show()
+    const fixture = await showAfterHiddenWrite({ k: 'before' }, JSON.stringify({ k: 'while hidden' }))
+    const { heldReadCount, releaseAndSettle } = fixture
 
     // The load started when the hook was shown holds 'while hidden'. The hook still shows 'before', so the report
     // of the return to it is skipped.
     expect(heldReadCount()).toBe(1)
 
-    act(() => {
-      writeExternally({ [entryKey]: JSON.stringify({ k: 'before' }) })
-    })
-    await flushPendingWork()
+    await reportExternalWrite(fixture, JSON.stringify({ k: 'before' }))
     await releaseAndSettle()
     await flushPendingWork()
 
@@ -358,24 +372,12 @@ describe('a load whose read predates a skipped report', () => {
     async ({ hiddenEntry, laterEntry }) => {
       // An entry that does not parse is logged; these cases are about what the hook shows.
       vi.spyOn(console, 'error').mockImplementation(() => {})
-      const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
-        k: 'before',
-      })
-      const { hide, show } = renderInActivity(definition)
-
-      await flushPendingWork()
-      await hide()
-      // A hidden hook has no subscription, so the load that showing it starts is all that brings this change in.
-      writeExternally({ [entryKey]: hiddenEntry })
-      holdReads()
-      await show()
+      const fixture = await showAfterHiddenWrite({ k: 'before' }, hiddenEntry)
+      const { heldReadCount, releaseAndSettle } = fixture
 
       expect(heldReadCount()).toBe(1)
 
-      act(() => {
-        writeExternally({ [entryKey]: laterEntry })
-      })
-      await flushPendingWork()
+      await reportExternalWrite(fixture, laterEntry)
       await releaseAndSettle()
       await flushPendingWork()
 
@@ -384,23 +386,11 @@ describe('a load whose read predates a skipped report', () => {
   )
 
   test('applies a read without the item although another key changed while it read', async () => {
-    const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
-      k: 'before',
-      j: 0,
-    })
-    const { hide, show } = renderInActivity(definition)
-
-    await flushPendingWork()
-    await hide()
-    writeExternally({ [entryKey]: JSON.stringify({ j: 0 }) })
-    holdReads()
-    await show()
+    const fixture = await showAfterHiddenWrite({ k: 'before', j: 0 }, JSON.stringify({ j: 0 }))
+    const { heldReadCount, releaseAndSettle } = fixture
 
     // A sibling's write to another key, skipped as absent: it cannot change a read that found no item.
-    act(() => {
-      writeExternally({ [entryKey]: JSON.stringify({ j: 1 }) })
-    })
-    await flushPendingWork()
+    await reportExternalWrite(fixture, JSON.stringify({ j: 1 }))
     await releaseAndSettle(1)
 
     expect(heldReadCount()).toBe(0)
@@ -408,28 +398,14 @@ describe('a load whose read predates a skipped report', () => {
   })
 
   test('reads as often as skips keep overtaking what it read', async () => {
-    const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
-      k: 'before',
-    })
-    const { hide, show } = renderInActivity(definition)
+    const fixture = await showAfterHiddenWrite({ k: 'before' }, JSON.stringify({ k: 'while hidden' }))
+    const { heldReadCount, releaseAndSettle } = fixture
 
-    await flushPendingWork()
-    await hide()
-    writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
-    holdReads()
-    await show()
-
-    act(() => {
-      writeExternally({ [entryKey]: JSON.stringify({ other: 1 }) })
-    })
-    await flushPendingWork()
+    await reportExternalWrite(fixture, JSON.stringify({ other: 1 }))
     // The first read settles with 'while hidden', and the second, held, reads the entry without the item.
     await releaseAndSettle(1)
 
-    act(() => {
-      writeExternally({ [entryKey]: JSON.stringify({ k: 'before' }) })
-    })
-    await flushPendingWork()
+    await reportExternalWrite(fixture, JSON.stringify({ k: 'before' }))
     // The return to 'before' is skipped as unchanged, so a third read is needed to find it.
     await releaseAndSettle(1)
 
@@ -443,18 +419,12 @@ describe('a load whose read predates a skipped report', () => {
   })
 
   test('keeps a value set while it reads again', async () => {
-    const { entryKey, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync(
-      { k: 'stored' },
-      { deferredReads: 1, ownChanges: 'unreported' },
-    )
+    const fixture = setupAsync({ k: 'stored' }, { deferredReads: 1, ownChanges: 'unreported' })
+    const { holdReads, releaseAndSettle, definition } = fixture
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'k', 'initial'))
 
     await flushPendingWork()
-
-    act(() => {
-      writeExternally({ [entryKey]: JSON.stringify({ other: 1 }) })
-    })
-    await flushPendingWork()
+    await reportExternalWrite(fixture, JSON.stringify({ other: 1 }))
     holdReads()
     await releaseAndSettle(1)
 
@@ -469,16 +439,14 @@ describe('a load whose read predates a skipped report', () => {
   })
 
   test('still applies a load that starts after a skip', async () => {
-    const { entryKey, writeExternally, definition } = setupAsync({ k: 'before' })
+    const fixture = setupAsync({ k: 'before' })
+    const { entryKey, writeExternally, definition } = fixture
     const { hide, show } = renderInActivity(definition)
 
     await flushPendingWork()
 
     // Skipped as unchanged, before any load of the next showing begins.
-    act(() => {
-      writeExternally({ [entryKey]: JSON.stringify({ k: 'before' }) })
-    })
-    await flushPendingWork()
+    await reportExternalWrite(fixture, JSON.stringify({ k: 'before' }))
     await hide()
     writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
     await show()
@@ -487,21 +455,10 @@ describe('a load whose read predates a skipped report', () => {
   })
 
   test('applies nothing once the hook is hidden while the load reads again', async () => {
-    const { entryKey, heldReadCount, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync({
-      k: 'before',
-    })
-    const { hide, show } = renderInActivity(definition)
+    const fixture = await showAfterHiddenWrite({ k: 'before' }, JSON.stringify({ k: 'while hidden' }))
+    const { heldReadCount, releaseAndSettle, hide } = fixture
 
-    await flushPendingWork()
-    await hide()
-    writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
-    holdReads()
-    await show()
-
-    act(() => {
-      writeExternally({ [entryKey]: JSON.stringify({ other: 1 }) })
-    })
-    await flushPendingWork()
+    await reportExternalWrite(fixture, JSON.stringify({ other: 1 }))
     // The first read settles with 'while hidden', and the skip sends the load to read again.
     await releaseAndSettle(1)
 

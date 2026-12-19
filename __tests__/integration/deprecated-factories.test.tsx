@@ -2,10 +2,11 @@ import React from 'react'
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 
 import createDefaultPersistedState, { createAsyncPersistedState, createPersistedState } from '../../src'
-import type { AsyncStorage, Storage, StorageChangeListener } from '../../src'
+import type { AsyncStorage, Storage } from '../../src'
 
 import storage from '../../src/storages/local-storage'
 import { local as asyncStorage } from '../../src/storages/browser-storage'
+import { createChangeListeners } from '../helpers/create-change-listeners'
 import { countRenders, createCountingStorage, settle } from '../helpers/render-loop'
 
 const [useDeprecatedSyncState, clearSync] = createDefaultPersistedState('test', storage)
@@ -101,6 +102,8 @@ describe('Integration Tests', () => {
 
     const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
     const clearButton = render(<ClearButton testId={clearButtonId} />)
+    // Repeats the counter steps of 'Component should rerender from change to local storage' above.
+    // jscpd:ignore-start
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
     expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
@@ -108,6 +111,7 @@ describe('Integration Tests', () => {
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
 
     expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue + 1))
+    // jscpd:ignore-end
 
     act(() => fireEvent.click(clearButton.getByTestId(clearButtonId)))
 
@@ -124,6 +128,8 @@ describe('Integration Tests', () => {
     const testInitialButton = render(
       <SetButton initialValue={initialValue} testId={testInitialButtonId} value={initialValue} />,
     )
+    // Repeats the counter steps of 'Component should rerender from change to local storage' above.
+    // jscpd:ignore-start
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
     expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
@@ -131,6 +137,7 @@ describe('Integration Tests', () => {
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
 
     expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue + 1))
+    // jscpd:ignore-end
 
     act(() => fireEvent.click(testInitialButton.getByTestId(testInitialButtonId)))
 
@@ -171,16 +178,7 @@ function createReportingStorages(values: { [name: string]: string }): {
 
   for (const [name, value] of Object.entries(values)) stored[toEntry(name)] = JSON.stringify({ k: value })
 
-  const listeners = new Set<StorageChangeListener>()
-  const onChanged = {
-    addListener: (listener: StorageChangeListener): void => {
-      listeners.add(listener)
-    },
-    removeListener: (listener: StorageChangeListener): void => {
-      listeners.delete(listener)
-    },
-    hasListener: (listener: StorageChangeListener): boolean => listeners.has(listener),
-  }
+  const { listeners, onChanged } = createChangeListeners()
 
   return {
     sync: { get: () => ({ ...stored }), set: () => undefined, remove: () => undefined, onChanged },

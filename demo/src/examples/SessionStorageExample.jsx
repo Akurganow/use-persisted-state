@@ -1,6 +1,7 @@
 import React from 'react'
 import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/session-storage'
+import { CounterButtons } from '../counter-buttons'
 import { logStorage } from '../storage-log'
 
 // Demo only: shows each call to this storage in the log below.
@@ -13,38 +14,11 @@ function Actions() {
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount - 1)
-        }}
-      >
-        -
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          clearPersistedState(sessionExample)
-        }}
-      >
-        Clear
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(initialValue)
-        }}
-      >
-        Initial
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount + 1)
-        }}
-      >
-        +
-      </button>
+      <CounterButtons
+        setCount={setCount}
+        initialValue={initialValue}
+        clear={() => clearPersistedState(sessionExample)}
+      />
     </div>
   )
 }

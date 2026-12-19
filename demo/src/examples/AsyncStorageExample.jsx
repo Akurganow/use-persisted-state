@@ -1,5 +1,6 @@
 import React from 'react'
 import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
+import { CounterButtons } from '../counter-buttons'
 import { logFailure, logStorage } from '../storage-log'
 
 // This is a minimal custom adapter over localStorage. It leaves out two things that docs/storage-api.md describes:
@@ -156,38 +157,11 @@ function Actions() {
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount - 1).catch(logFailure)
-        }}
-      >
-        -
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          clearPersistedState(asyncExample).catch(logFailure)
-        }}
-      >
-        Clear
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(initialValue).catch(logFailure)
-        }}
-      >
-        Initial
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount + 1).catch(logFailure)
-        }}
-      >
-        +
-      </button>
+      <CounterButtons
+        setCount={update => setCount(update).catch(logFailure)}
+        initialValue={initialValue}
+        clear={() => clearPersistedState(asyncExample).catch(logFailure)}
+      />
     </div>
   )
 }

@@ -2,6 +2,19 @@ import React, { type ReactNode, Suspense, startTransition, useState } from 'reac
 import { act, render, screen } from '@testing-library/react'
 import type { MockInstance } from 'vitest'
 
+export type ActivityMode = 'visible' | 'hidden'
+
+/**
+ * Renders `content()` inside `<Activity>` in `firstMode`. The returned function renders a fresh `content()` in the mode
+ * it is given, so the content re-renders on each change of mode.
+ */
+export function renderUnderActivity(content: () => ReactNode, firstMode: ActivityMode): (mode: ActivityMode) => void {
+  const view = (mode: ActivityMode) => <React.Activity mode={mode}>{content()}</React.Activity>
+  const { rerender } = render(view(firstMode))
+
+  return mode => rerender(view(mode))
+}
+
 /** What React logs in development for a state update on a component that has not mounted yet. */
 const NOT_MOUNTED_WARNING = "Can't perform a React state update on a component that hasn't mounted yet"
 

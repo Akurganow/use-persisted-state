@@ -19,15 +19,8 @@ them. A wrong type ships a wrong version to everyone who installs the package.
 <type>: <summary in present tense, not capitalised, no trailing period>
 ```
 
-| Type | Effect on the release |
-| --- | --- |
-| `fix:`, `perf:`, `revert:` | patch |
-| `feat:` | minor |
-| `BREAKING CHANGE:` in the body | major |
-| `chore:`, `docs:`, `test:`, `refactor:`, `build:`, `ci:` | no release |
-
-Use `feat:` for feature commits. The current release configuration also accepts the non-standard
-`feature:` compatibility alias as minor, pending a separate policy decision.
+The table under [Commit convention](../../CONTRIBUTING.md#commit-convention) in `CONTRIBUTING.md`
+says which type earns which release. Read it before you choose a type.
 
 The table is enforced by the `whatBump` in `.release-it.js`, not by the preset's default; see
 [project overview](project-overview.md) before changing either.

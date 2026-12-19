@@ -3,17 +3,10 @@ import storage from '../../../src/storages/local-storage'
 import React, { Profiler, useEffect, useLayoutEffect, useState } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
+import { LayoutRecorder } from '../../helpers/layout-recorder'
 import { LayoutSetter } from '../../helpers/layout-setter'
 import { catchThrown } from '../../helpers/outcomes'
 import { createFakeSyncStorage, setupSync } from './fixtures'
-
-const ShownRecorder = ({ itemKey, value, shown }: { itemKey: string; value: number; shown: string[] }) => {
-  useLayoutEffect(() => {
-    shown.push(`${itemKey}=${value}`)
-  }, [itemKey, value, shown])
-
-  return null
-}
 
 const FirstRenderParent = ({
   definition,
@@ -26,7 +19,7 @@ const FirstRenderParent = ({
 }) => {
   const [value] = usePersistedState<number>(definition, itemKey, 0)
 
-  return <ShownRecorder itemKey={itemKey} value={value} shown={shown} />
+  return <LayoutRecorder itemKey={itemKey} value={value} shown={shown} />
 }
 
 describe('changing key', () => {

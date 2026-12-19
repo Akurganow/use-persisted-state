@@ -1,10 +1,11 @@
 import { useAsyncPersistedState } from '../../../src'
-import React, { Suspense, startTransition, useLayoutEffect } from 'react'
+import React, { Suspense, startTransition } from 'react'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
+import { LayoutRecorder } from '../../helpers/layout-recorder'
 import { LayoutSetter } from '../../helpers/layout-setter'
 import { STRICT_MODES, type SuspenseGate, createSuspenseGate, flushPendingWork } from '../../helpers/render-harness'
-import { type DeferredResolve, setupAsync, visit } from './fixtures'
+import { type DeferredResolve, landIncrement, setupAsync, visit } from './fixtures'
 
 /** Reads `itemKey` and, for `second`, suspends on the gate until it settles. */
 const KeyedState = ({
@@ -130,15 +131,6 @@ describe('changing key', () => {
   })
 })
 
-/** Records what a layout effect sees on each commit, so a render with a stale value shows up. */
-const LayoutRecorder = ({ itemKey, value, shown }: { itemKey: string; value: number; shown: string[] }) => {
-  useLayoutEffect(() => {
-    shown.push(`${itemKey}=${value}`)
-  }, [itemKey, value, shown])
-
-  return null
-}
-
 const ShownRecorder = ({
   definition,
   itemKey,
@@ -180,9 +172,7 @@ describe('a key change before the new key has loaded', () => {
       expect(get).toHaveBeenCalledTimes(loads)
 
       // The load for `b` is held back while the updater runs.
-      await act(async () => {
-        await result.current[1](previous => previous + 1)
-      })
+      await landIncrement(result.current[1])
 
       expect(result.current[0]).toBe(1)
       expect(readEntry()).toEqual({ a: 10, b: 1 })
@@ -242,9 +232,14 @@ describe('a key change before the new key has loaded', () => {
 
     // The setter still writes the key it was handed out for; `b` is what this hook shows now, and it
     // does not even flash another value on the way.
+    // Repeats the assertions of
+    // 'keeps a setter returned for the previous key from changing what the new key shows'
+    // in use-persisted-state/key-changes.test.tsx.
+    // jscpd:ignore-start
     expect(readEntry()).toEqual({ a: 11, b: 20 })
     expect(result.current[0]).toBe(20)
     expect(rendered.filter(value => value !== 20)).toEqual([])
+    // jscpd:ignore-end
   })
 
   test('shows the new key initial value from the first render with that key', async () => {
@@ -268,7 +263,8 @@ describe('a key change before the new key has loaded', () => {
 })
 
 describe('a setter kept while the key changes and changes back', () => {
-  const mountRoundTripHook = (item?: object, initialValue = 0) => {
+  /** Loads a hook on `a` and hands out the setter of that first visit as `keptSetter`. */
+  const mountRoundTripHook = async (item?: object, initialValue = 0) => {
     const fixture = setupAsync(item, { ownChanges: 'unreported' })
     const hook = renderHook(
       ({ itemKey }) => useAsyncPersistedState<number>(fixture.definition, itemKey, initialValue),
@@ -277,15 +273,13 @@ describe('a setter kept while the key changes and changes back', () => {
       },
     )
 
-    return { ...fixture, hook }
+    await flushPendingWork()
+
+    return { ...fixture, hook, keptSetter: hook.result.current[1] }
   }
 
   test('still derives from and shows its key', async () => {
-    const { hook, readEntry } = mountRoundTripHook({ a: 10 })
-
-    await flushPendingWork()
-
-    const keptSetter = hook.result.current[1]
+    const { hook, keptSetter, readEntry } = await mountRoundTripHook({ a: 10 })
 
     await visit(hook, 'b')
 
@@ -295,9 +289,7 @@ describe('a setter kept while the key changes and changes back', () => {
       await hook.result.current[1](15)
     })
 
-    await act(async () => {
-      await keptSetter(previous => previous + 1)
-    })
+    await landIncrement(keptSetter)
 
     // The kept setter is from the first visit of `a`; it must start from the 15 set since.
     expect(readEntry()).toEqual({ a: 16 })
@@ -305,11 +297,7 @@ describe('a setter kept while the key changes and changes back', () => {
   })
 
   test('derives from what storage holds for a key the hook has not committed', async () => {
-    const { hook, entryKey, stored, readEntry } = mountRoundTripHook({ a: 10 })
-
-    await flushPendingWork()
-
-    const keptSetter = hook.result.current[1]
+    const { hook, keptSetter, entryKey, stored, readEntry } = await mountRoundTripHook({ a: 10 })
 
     hook.rerender({ itemKey: 'b' })
 
@@ -320,9 +308,7 @@ describe('a setter kept while the key changes and changes back', () => {
     // Another writer moves `a` while `b` is shown; fails if the setter starts from its record's 10.
     stored[entryKey] = JSON.stringify({ a: 30, b: 20 })
 
-    await act(async () => {
-      await keptSetter(previous => previous + 1)
-    })
+    await landIncrement(keptSetter)
 
     expect(readEntry()).toEqual({ a: 31, b: 20 })
     expect(hook.result.current[0]).toBe(20)
@@ -330,11 +316,7 @@ describe('a setter kept while the key changes and changes back', () => {
 
   test('falls back to the initial value given with its own key once storage no longer holds it', async () => {
     // Deriving from the earlier visit's memory, which last held 5, would store a: 6.
-    const { hook, entryKey, stored, readEntry } = mountRoundTripHook(undefined, 100)
-
-    await flushPendingWork()
-
-    const keptSetter = hook.result.current[1]
+    const { hook, keptSetter, entryKey, stored, readEntry } = await mountRoundTripHook(undefined, 100)
 
     await act(async () => {
       await keptSetter(5)
@@ -344,9 +326,7 @@ describe('a setter kept while the key changes and changes back', () => {
 
     stored[entryKey] = JSON.stringify({})
 
-    await act(async () => {
-      await keptSetter(previous => previous + 1)
-    })
+    await landIncrement(keptSetter)
 
     expect(readEntry()).toEqual({ a: 101 })
   })
@@ -367,19 +347,13 @@ describe('a setter kept while the key changes and changes back', () => {
     hook.rerender({ itemKey: 'b', initialValue: 200 })
     await flushPendingWork()
 
-    await act(async () => {
-      await keptSetter(previous => previous + 1)
-    })
+    await landIncrement(keptSetter)
 
     expect(readEntry()).toEqual({ a: 101 })
   })
 
   test('rejects for an entry it cannot read before calling the updater, leaving the entry', async () => {
-    const { hook, entryKey, stored } = mountRoundTripHook({ a: 1 })
-
-    await flushPendingWork()
-
-    const keptSetter = hook.result.current[1]
+    const { hook, keptSetter, entryKey, stored } = await mountRoundTripHook({ a: 1 })
 
     await visit(hook, 'b')
 
@@ -396,11 +370,7 @@ describe('a setter kept while the key changes and changes back', () => {
   })
 
   test('lands after the writes queued before it, so neither loses the other', async () => {
-    const { hook, readEntry } = mountRoundTripHook({ a: 10 })
-
-    await flushPendingWork()
-
-    const keptSetter = hook.result.current[1]
+    const { hook, keptSetter, readEntry } = await mountRoundTripHook({ a: 10 })
 
     hook.rerender({ itemKey: 'b' })
 
@@ -424,6 +394,8 @@ describe('a setter kept while the key changes and changes back', () => {
 
 type Item = { n: number }
 
+// Repeats `LayoutSetterParent` in use-persisted-state/key-changes.test.tsx, which calls the other hook.
+// jscpd:ignore-start
 const LayoutSetterParent = ({
   definition,
   itemKey,
@@ -443,6 +415,7 @@ const LayoutSetterParent = ({
 
   return <LayoutSetter itemKey={itemKey} atKey="b" setValue={setValue} value={value} onError={onError} />
 }
+// jscpd:ignore-end
 
 describe('a value set in a layout effect of the commit that changes the key', () => {
   test('comes back from the load as a copy decoded from storage, not as the object passed', async () => {

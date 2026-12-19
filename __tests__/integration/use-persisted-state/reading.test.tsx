@@ -74,11 +74,17 @@ describe('foreign entries under the factory key', () => {
   const entryKey = 'persisted_state_hook:foreign'
   const definition = definePersistedState('foreign', storage)
 
-  test('reports an empty stored entry and falls back to the initial value', () => {
-    localStorage.setItem(entryKey, '')
+  /** Stores `entry` as it is, then mounts a hook on `foo` with `console.error` silenced and spied on. */
+  const mountOnEntry = (entry: string, initialValue: string) => {
+    localStorage.setItem(entryKey, entry)
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { result } = renderHook(() => usePersistedState(definition, 'foo', initialValue))
 
-    const { result } = renderHook(() => usePersistedState(definition, 'foo', 'initial'))
+    return { consoleError, result }
+  }
+
+  test('reports an empty stored entry and falls back to the initial value', () => {
+    const { consoleError, result } = mountOnEntry('', 'initial')
 
     expect(result.current[0]).toBe('initial')
     expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(SyntaxError))
@@ -113,9 +119,7 @@ describe('foreign entries under the factory key', () => {
   })
 
   test('reports a non-object JSON entry and mounts on its initial value', () => {
-    localStorage.setItem(entryKey, '5')
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { result } = renderHook(() => usePersistedState(definition, 'foo', 'initial'))
+    const { consoleError, result } = mountOnEntry('5', 'initial')
 
     expect(result.current[0]).toBe('initial')
     expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(TypeError))

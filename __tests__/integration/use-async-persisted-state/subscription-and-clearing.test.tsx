@@ -4,9 +4,10 @@ import React from 'react'
 import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
 import type { AsyncStorage, StorageChange, StorageChangeListener } from '../../../src/@types/storage'
-import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
+import { STRICT_MODES, flushPendingWork, renderUnderActivity } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
-import { createFakeAsyncStorage, setupAsync, visit } from './fixtures'
+import { createChangeListeners } from '../../helpers/create-change-listeners'
+import { createFakeAsyncStorage, landIncrement, setupAsync, visit } from './fixtures'
 
 // The adapter registers its one extension listener when it is imported. `clearMocks` erases the record of that call
 // before each case, so the listener is read here, before the first case.
@@ -116,10 +117,14 @@ describe('subscription lifecycle', () => {
 
   // Here the write lands after the last hook has left, so no hook receives it.
   test('lets an outside write of a value no hook received reach a later hook', async () => {
+    // Repeats the setup of
+    // 'lets an outside write of a value it delivered reach a hook mounted after every hook left' above.
+    // jscpd:ignore-start
     const { entryKey, writeExternally, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
     const first = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
     await flushPendingWork()
+    // jscpd:ignore-end
 
     const setter = first.result.current[1]
 
@@ -127,6 +132,9 @@ describe('subscription lifecycle', () => {
     await act(async () => {
       await setter(7)
     })
+    // Repeats the closing steps of
+    // 'lets an outside write of a value it delivered reach a hook mounted after every hook left' above.
+    // jscpd:ignore-start
     writeExternally({ [entryKey]: JSON.stringify({ a: 8 }) })
 
     const second = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
@@ -138,6 +146,7 @@ describe('subscription lifecycle', () => {
     await flushPendingWork()
 
     expect(second.result.current[0]).toBe(7)
+    // jscpd:ignore-end
   })
 })
 
@@ -157,9 +166,7 @@ describe('a write or removal through the definition, on an adapter that does not
     })
     await flushPendingWork()
 
-    await act(async () => {
-      await a.result.current[1](previous => previous + 1)
-    })
+    await landIncrement(a.result.current[1])
 
     expect(readEntry()).toEqual({ a: 21 })
   })
@@ -179,9 +186,7 @@ describe('a write or removal through the definition, on an adapter that does not
 
     expect(result.current[0]).toBe(0)
 
-    await act(async () => {
-      await result.current[1](previous => previous + 1)
-    })
+    await landIncrement(result.current[1])
 
     expect(result.current[0]).toBe(1)
     expect(readEntry()).toEqual({ a: 1 })
@@ -249,35 +254,52 @@ describe('a write or removal through the definition, on an adapter that does not
   })
 })
 
-describe('a report dropped as the echo of one own write, while another own write of the same entry is under way', () => {
-  test('still delivers the other write, which two definitions made during render queue apart', async () => {
-    // Fails if a report the feed drops as an echo marks a pending write as reported: the sibling never receives the
-    // held write and keeps the outside 3, while storage holds 2.
-    const entryKey = 'persisted_state_hook:echo'
-    const fake = createFakeAsyncStorage({ entries: { [entryKey]: '{"a":1}' }, ownChanges: 'unreported' })
-    const first = definePersistedState('echo', fake.asyncStorage)
-    const second = definePersistedState('echo', fake.asyncStorage)
-    // The writer keeps the record, and so the feed, of `first` after it renders with `second`. The sibling listens to
-    // that feed too.
-    const writer = renderHook(({ definition }) => useAsyncPersistedState<number>(definition, 'a', 0), {
-      initialProps: { definition: first },
-    })
-    const sibling = renderHook(() => useAsyncPersistedState<number>(first, 'a', 0))
-    let releaseHeld: () => void = () => undefined
-    const held = new Promise<void>(resolve => {
-      releaseHeld = resolve
-    })
+/**
+ * Mounts a writer hook on `a` with the first of two definitions of `name` over one fake that holds `entry`. Returns
+ * `holdNextSetThroughSecond`, which rerenders the writer with the second definition and holds the next `set`.
+ */
+function renderWriterOnFirstOfTwoDefinitions(name: string, entry: string) {
+  const entryKey = `persisted_state_hook:${name}`
+  const fake = createFakeAsyncStorage({ entries: { [entryKey]: entry }, ownChanges: 'unreported' })
+  const first = definePersistedState(name, fake.asyncStorage)
+  const second = definePersistedState(name, fake.asyncStorage)
+  const writer = renderHook(({ definition }) => useAsyncPersistedState<number>(definition, 'a', 0), {
+    initialProps: { definition: first },
+  })
 
-    await flushPendingWork()
-
+  // Not async: the caller's next step must run in the same tick as the rerender and the held `set`.
+  const holdNextSetThroughSecond = () => {
+    const { promise: held, resolve: releaseHeld } = Promise.withResolvers<void>()
     const setThroughFirst = writer.result.current[1]
 
     writer.rerender({ definition: second })
-    // The held write goes through the queue of `second`. Its `set` starts and stores nothing until released.
     fake.set.mockImplementationOnce(async items => {
       await held
       Object.assign(fake.stored, items)
     })
+
+    return { setThroughFirst, releaseHeld }
+  }
+
+  return { entryKey, fake, first, writer, holdNextSetThroughSecond }
+}
+
+describe('a report dropped as the echo of one own write, while another own write of the same entry is under way', () => {
+  test('still delivers the other write, which two definitions made during render queue apart', async () => {
+    // Fails if a report the feed drops as an echo marks a pending write as reported: the sibling never receives the
+    // held write and keeps the outside 3, while storage holds 2.
+    const { entryKey, fake, first, writer, holdNextSetThroughSecond } = renderWriterOnFirstOfTwoDefinitions(
+      'echo',
+      '{"a":1}',
+    )
+    // The writer keeps the record, and so the feed, of `first` after it renders with `second`. The sibling listens to
+    // that feed too.
+    const sibling = renderHook(() => useAsyncPersistedState<number>(first, 'a', 0))
+
+    await flushPendingWork()
+
+    // The held write goes through the queue of `second`. Its `set` starts and stores nothing until released.
+    const { setThroughFirst, releaseHeld } = holdNextSetThroughSecond()
 
     const heldWrite = startWrite(() => writer.result.current[1](2))
 
@@ -314,28 +336,15 @@ describe('a value confirmed while an updater of the same hook is under way throu
   test('shows the value the updater computed at its turn, which its write stores', async () => {
     // Fails if the replay runs a computed updater again on the newly confirmed value: the hook shows 21 before the
     // updater's write stores 11.
-    const entryKey = 'persisted_state_hook:computed'
-    const fake = createFakeAsyncStorage({ entries: { [entryKey]: '{"a":10}' }, ownChanges: 'unreported' })
-    const first = definePersistedState('computed', fake.asyncStorage)
-    const second = definePersistedState('computed', fake.asyncStorage)
-    const writer = renderHook(({ definition }) => useAsyncPersistedState<number>(definition, 'a', 0), {
-      initialProps: { definition: first },
-    })
-    let releaseHeld: () => void = () => undefined
-    const held = new Promise<void>(resolve => {
-      releaseHeld = resolve
-    })
+    const { entryKey, fake, writer, holdNextSetThroughSecond } = renderWriterOnFirstOfTwoDefinitions(
+      'computed',
+      '{"a":10}',
+    )
 
     await flushPendingWork()
 
-    const setThroughFirst = writer.result.current[1]
-
-    writer.rerender({ definition: second })
     // The updater's write goes through the queue of `second`, computes 11 at its turn, and is held there.
-    fake.set.mockImplementationOnce(async items => {
-      await held
-      Object.assign(fake.stored, items)
-    })
+    const { setThroughFirst, releaseHeld } = holdNextSetThroughSecond()
 
     const heldWrite = startWrite(() => writer.result.current[1](previous => previous + 1))
 
@@ -402,9 +411,7 @@ describe('a late report of an older own write that matches a newer own write, wh
     expect(writer.result.current[0]).toBe(5)
     expect(sibling.result.current[0]).toBe(5)
 
-    await act(async () => {
-      await sibling.result.current[1](previous => previous + 1)
-    })
+    await landIncrement(sibling.result.current[1])
     await flushPendingWork()
 
     expect(readEntry()).toEqual({ a: 6 })
@@ -475,7 +482,7 @@ describe('an adapter that reuses one change object for every report', () => {
     // confirmed without a check, so the hook shows 5 while storage holds 9.
     const entryKey = 'persisted_state_hook:reused'
     const fake = createFakeAsyncStorage({ entries: { [entryKey]: '{"a":1}' }, ownChanges: 'unreported' })
-    const listeners = new Set<StorageChangeListener>()
+    const { listeners, onChanged } = createChangeListeners()
     const reused: StorageChange = {}
     const report = (newValue: string): void => {
       reused.newValue = newValue
@@ -489,15 +496,7 @@ describe('an adapter that reuses one change object for every report', () => {
         await fake.asyncStorage.set(items)
         report(items[entryKey])
       },
-      onChanged: {
-        addListener: listener => {
-          listeners.add(listener)
-        },
-        removeListener: listener => {
-          listeners.delete(listener)
-        },
-        hasListener: listener => listeners.has(listener),
-      },
+      onChanged,
     }
     const definition = definePersistedState('reused', storage)
     const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
@@ -683,12 +682,7 @@ describe('a report still being checked when its visit ends', () => {
       { k: 1 },
       { ownChanges: 'unreported' },
     )
-    const tree = (mode: 'visible' | 'hidden') => (
-      <React.Activity mode={mode}>
-        <ShownNumber definition={definition} />
-      </React.Activity>
-    )
-    const { rerender } = render(tree('visible'))
+    const rerenderIn = renderUnderActivity(() => <ShownNumber definition={definition} />, 'visible')
 
     await flushPendingWork()
 
@@ -704,14 +698,14 @@ describe('a report still being checked when its visit ends', () => {
 
     const checkBeforeHide = heldRead(0)
 
-    rerender(tree('hidden'))
+    rerenderIn('hidden')
 
     await flushPendingWork()
 
     // Hidden, the hook has no subscription, so this change reaches it only through the load on showing.
     writeExternally({ [entryKey]: JSON.stringify({ k: 3 }) })
 
-    rerender(tree('visible'))
+    rerenderIn('visible')
 
     await flushPendingWork()
 
@@ -740,6 +734,8 @@ describe('a report still being checked when a later report is skipped', () => {
     )
 
     render(<ShownNumber definition={definition} />)
+    // Repeats the steps of 'does not apply after <Activity> hides the hook and shows it again' above.
+    // jscpd:ignore-start
     await flushPendingWork()
 
     holdReads()
@@ -748,6 +744,7 @@ describe('a report still being checked when a later report is skipped', () => {
       writeExternally({ [entryKey]: JSON.stringify({ k: 2 }) })
     })
     await flushPendingWork()
+    // jscpd:ignore-end
 
     // The check of the report that carries 2 has read the entry while it held 2.
     expect(heldReadCount()).toBe(1)
@@ -965,10 +962,7 @@ describe.each([
         const fixture = setupAsync(item, { ownChanges: 'unreported' })
         const { stored, entryKey, writeExternally, definition } = fixture
         const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-        let settle: () => void = () => undefined
-        const held = new Promise<void>(resolve => {
-          settle = resolve
-        })
+        const { promise: held, resolve: settle } = Promise.withResolvers<void>()
 
         await flushPendingWork()
         await act(async () => {
@@ -995,76 +989,60 @@ describe.each([
   },
 )
 
+/**
+ * Flushes the loads, then starts `write` with its `set` held after it stored the items, lets another writer store
+ * `entry` meanwhile, and settles the write. Returns how many reads started from the write on.
+ */
+async function countReadsAroundHeldWrite(
+  { stored, entryKey, set, get, writeExternally }: ReturnType<typeof setupAsync>,
+  write: () => Promise<void>,
+  entry: object,
+): Promise<number> {
+  const { promise: held, resolve: settle } = Promise.withResolvers<void>()
+
+  set.mockImplementationOnce(async items => {
+    Object.assign(stored, items)
+    await held
+  })
+  await flushPendingWork()
+
+  const readsBefore = get.mock.calls.length
+  const ownWrite = startWrite(write)
+
+  await flushPendingWork()
+  writeExternally({ [entryKey]: JSON.stringify(entry) })
+
+  await act(async () => {
+    settle()
+    await ownWrite
+  })
+  await flushPendingWork()
+
+  return get.mock.calls.length - readsBefore
+}
+
 describe('another writer that removes the item the hook holds while an own write is under way', () => {
   test('starts no check, as with any report that lacks the item', async () => {
     // Fails if every skipped report starts a check while an own write is under way: the write reads, then the check.
-    const { stored, entryKey, set, get, writeExternally, definition } = setupAsync(
-      { a: 9 },
-      { ownChanges: 'unreported' },
-    )
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-    let settle: () => void = () => undefined
-    const held = new Promise<void>(resolve => {
-      settle = resolve
-    })
+    const fixture = setupAsync({ a: 9 }, { ownChanges: 'unreported' })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(fixture.definition, 'a', 0))
 
-    set.mockImplementationOnce(async items => {
-      Object.assign(stored, items)
-      await held
-    })
-    await flushPendingWork()
-
-    const readsBefore = get.mock.calls.length
-    const write = startWrite(() => result.current[1](6))
-
-    await flushPendingWork()
-    writeExternally({ [entryKey]: JSON.stringify({ b: 1 }) })
-
-    await act(async () => {
-      settle()
-      await write
-    })
-    await flushPendingWork()
-
-    expect(get.mock.calls.length - readsBefore).toBe(1)
+    expect(await countReadsAroundHeldWrite(fixture, () => result.current[1](6), { b: 1 })).toBe(1)
   })
 })
 
 describe("another writer's report while an own write of another key is under way", () => {
   test('starts no check for a hook whose item the write leaves as it was', async () => {
     // Fails if every hook checks a report of its item while any write of the definition is under way.
-    const { stored, entryKey, set, get, writeExternally, definition } = setupAsync(
-      { a: 1, b: 2 },
-      { ownChanges: 'unreported' },
-    )
-    renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-    const hookB = renderHook(() => useAsyncPersistedState<number>(definition, 'b', 0))
-    let settle: () => void = () => undefined
-    const held = new Promise<void>(resolve => {
-      settle = resolve
-    })
+    const fixture = setupAsync({ a: 1, b: 2 }, { ownChanges: 'unreported' })
 
-    set.mockImplementationOnce(async items => {
-      Object.assign(stored, items)
-      await held
-    })
-    await flushPendingWork()
-
-    const readsBefore = get.mock.calls.length
-    const write = startWrite(() => hookB.result.current[1](3))
-
-    await flushPendingWork()
-    // Leaves `a` as the hook of `a` holds it.
-    writeExternally({ [entryKey]: JSON.stringify({ a: 1, b: 3, c: 4 }) })
-
-    await act(async () => {
-      settle()
-      await write
-    })
-    await flushPendingWork()
+    renderHook(() => useAsyncPersistedState<number>(fixture.definition, 'a', 0))
+    const hookB = renderHook(() => useAsyncPersistedState<number>(fixture.definition, 'b', 0))
+    // The report leaves `a` as the hook of `a` holds it.
+    const reads = await countReadsAroundHeldWrite(fixture, () => hookB.result.current[1](3), { a: 1, b: 3, c: 4 })
 
     // The write's own read, then the check of the hook of `b`, which held 2 when the report brought 3.
-    expect(get.mock.calls.length - readsBefore).toBe(2)
+    expect(reads).toBe(2)
   })
 })
 
@@ -1072,8 +1050,10 @@ describe('an updater called from a storage listener when the entry changes', () 
   const entryKey = 'persisted_state_hook:count'
   const countOf = (entry: string | undefined): unknown => (entry === undefined ? undefined : JSON.parse(entry).count)
 
+  type CountSetter = (update: (previous: number) => number) => Promise<void>
+
   /** Calls `setCount(c => c + 1)` the first time it sees the stored count at 5. */
-  function incrementOnFive(getSetter: () => ((update: (previous: number) => number) => Promise<void>) | undefined) {
+  function incrementOnFive(getSetter: () => CountSetter | undefined) {
     let hasUpdated = false
 
     return (changes: { [key: string]: { newValue?: unknown } }): void => {
@@ -1086,24 +1066,50 @@ describe('an updater called from a storage listener when the entry changes', () 
     }
   }
 
+  /** Builds the `incrementOnFive` listener for a hook on `count`, and returns it with a function that mounts that hook. */
+  function createCounter(definition: AsyncPersistedStateDefinition) {
+    let setCount: CountSetter | undefined
+
+    return {
+      listener: incrementOnFive(() => setCount),
+      renderCount: (onRender?: (shown: number) => void) =>
+        renderHook(() => {
+          const hook = useAsyncPersistedState<number>(definition, 'count', 0)
+
+          setCount = hook[1]
+          onRender?.(hook[0])
+
+          return hook
+        }),
+    }
+  }
+
+  /** Runs `steps` with a counter whose listener sits on the chrome-storage adapter, and removes the listener after. */
+  async function withCounterOnExtension(
+    steps: (renderCount: ReturnType<typeof createCounter>['renderCount']) => Promise<void>,
+  ): Promise<void> {
+    const { listener, renderCount } = createCounter(definePersistedState('count', chromeLocal))
+
+    chromeLocal.onChanged.addListener(listener)
+
+    try {
+      await steps(renderCount)
+    } finally {
+      chromeLocal.onChanged.removeListener(listener)
+    }
+  }
+
   test('starts from the reported value when the listener runs after the hook', async () => {
     const fake = createFakeAsyncStorage({ entries: { [entryKey]: JSON.stringify({ count: 1 }) }, timing: 'microtask' })
-    const definition = definePersistedState('count', fake.asyncStorage)
-    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
-    const { result } = renderHook(() => {
-      const hook = useAsyncPersistedState<number>(definition, 'count', 0)
-
-      setCount = hook[1]
-
-      return hook
-    })
+    const { listener, renderCount } = createCounter(definePersistedState('count', fake.asyncStorage))
+    const { result } = renderCount()
 
     await flushPendingWork()
 
     expect(result.current[0]).toBe(1)
 
     // Subscribed after the hook, so the hook's own listener has started checking the report when this one runs.
-    fake.asyncStorage.onChanged.addListener(incrementOnFive(() => setCount))
+    fake.asyncStorage.onChanged.addListener(listener)
 
     await act(async () => {
       fake.writeExternally({ [entryKey]: JSON.stringify({ count: 5 }) })
@@ -1118,22 +1124,17 @@ describe('an updater called from a storage listener when the entry changes', () 
     // Fails if the write's read does not confirm the report still waiting for its check: the updater's write starts
     // from 1, so storage and the hook end at 2.
     const fake = createFakeAsyncStorage({ entries: { [entryKey]: JSON.stringify({ count: 1 }) }, timing: 'microtask' })
-    const definition = definePersistedState('count', fake.asyncStorage)
-    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
+    const { listener, renderCount } = createCounter(definePersistedState('count', fake.asyncStorage))
 
     // Subscribed before the hook mounts, so it runs before the hook's own listener sees the report.
-    fake.asyncStorage.onChanged.addListener(incrementOnFive(() => setCount))
+    fake.asyncStorage.onChanged.addListener(listener)
 
-    const { result } = renderHook(() => {
-      const hook = useAsyncPersistedState<number>(definition, 'count', 0)
-
-      setCount = hook[1]
-
-      return hook
-    })
+    const { result } = renderCount()
 
     await flushPendingWork()
 
+    // Repeats the steps of 'starts from the reported value when the listener runs after the hook' above.
+    // jscpd:ignore-start
     expect(result.current[0]).toBe(1)
 
     await act(async () => {
@@ -1143,25 +1144,18 @@ describe('an updater called from a storage listener when the entry changes', () 
 
     expect(countOf(fake.stored[entryKey])).toBe(6)
     expect(result.current[0]).toBe(6)
+    // jscpd:ignore-end
   })
 
   test('shows the updater only on the value before the change or on the change, when the listener runs before the hook', async () => {
     // Fails if the hook shows the reported 5 before its check confirms it.
     const fake = createFakeAsyncStorage({ entries: { [entryKey]: JSON.stringify({ count: 1 }) }, timing: 'microtask' })
-    const definition = definePersistedState('count', fake.asyncStorage)
+    const { listener, renderCount } = createCounter(definePersistedState('count', fake.asyncStorage))
     const shown: number[] = []
-    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
 
-    fake.asyncStorage.onChanged.addListener(incrementOnFive(() => setCount))
+    fake.asyncStorage.onChanged.addListener(listener)
 
-    const { result } = renderHook(() => {
-      const hook = useAsyncPersistedState<number>(definition, 'count', 0)
-
-      setCount = hook[1]
-      shown.push(hook[0])
-
-      return hook
-    })
+    const { result } = renderCount(value => shown.push(value))
 
     await flushPendingWork()
 
@@ -1183,21 +1177,17 @@ describe('an updater called from a storage listener when the entry changes', () 
   test("starts from the value before the change when the write's read finds that the entry no longer holds the change", async () => {
     // Fails if the write's read confirms the report without checking the entry: it stores 6. Fails too if the write
     // starts from what storage holds: it stores 51.
+    // Repeats the setup of 'starts from the reported value when the listener runs before the hook (P2, #1071)' above.
+    // jscpd:ignore-start
     const fake = createFakeAsyncStorage({ entries: { [entryKey]: JSON.stringify({ count: 1 }) }, timing: 'microtask' })
-    const definition = definePersistedState('count', fake.asyncStorage)
-    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
+    const { listener, renderCount } = createCounter(definePersistedState('count', fake.asyncStorage))
 
-    fake.asyncStorage.onChanged.addListener(incrementOnFive(() => setCount))
+    fake.asyncStorage.onChanged.addListener(listener)
 
-    const { result } = renderHook(() => {
-      const hook = useAsyncPersistedState<number>(definition, 'count', 0)
-
-      setCount = hook[1]
-
-      return hook
-    })
+    const { result } = renderCount()
 
     await flushPendingWork()
+    // jscpd:ignore-end
 
     await act(async () => {
       fake.writeExternally({ [entryKey]: JSON.stringify({ count: 5 }) })
@@ -1214,20 +1204,9 @@ describe('an updater called from a storage listener when the entry changes', () 
     // Fails if the adapter delivers to the listeners in the order they were added.
     await chrome.storage.local.set({ [entryKey]: JSON.stringify({ count: 1 }) })
 
-    const definition = definePersistedState('count', chromeLocal)
-    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
-    const listener = incrementOnFive(() => setCount)
-
-    chromeLocal.onChanged.addListener(listener)
-
-    try {
-      renderHook(() => {
-        const hook = useAsyncPersistedState<number>(definition, 'count', 0)
-
-        setCount = hook[1]
-
-        return hook
-      })
+    // `withCounterOnExtension` adds the listener before the callback mounts the hook.
+    await withCounterOnExtension(async renderCount => {
+      renderCount()
 
       await flushPendingWork()
 
@@ -1252,34 +1231,24 @@ describe('an updater called from a storage listener when the entry changes', () 
       // write reads. Had the listener run first, the updater's write would have taken its turn before the check. Then
       // only the write's own read would come before the updater's write.
       expect(readsBeforeUpdaterWrite).toHaveLength(2)
-    } finally {
-      chromeLocal.onChanged.removeListener(listener)
-    }
+    })
   })
 
   test('starts from the reported value on the bundled extension adapter, whatever the listener order', async () => {
     await chrome.storage.local.set({ [entryKey]: JSON.stringify({ count: 1 }) })
 
-    const definition = definePersistedState('count', chromeLocal)
-    let setCount: ((update: (previous: number) => number) => Promise<void>) | undefined
-    const listener = incrementOnFive(() => setCount)
-
     // Subscribed before the hook. The adapter hands a change to hook listeners before other listeners.
-    chromeLocal.onChanged.addListener(listener)
-
-    try {
-      const { result } = renderHook(() => {
-        const hook = useAsyncPersistedState<number>(definition, 'count', 0)
-
-        setCount = hook[1]
-
-        return hook
-      })
+    await withCounterOnExtension(async renderCount => {
+      const { result } = renderCount()
 
       await flushPendingWork()
 
       expect(result.current[0]).toBe(1)
 
+      // Repeats the act block of
+      // 'hands the change to the hook before a listener added earlier on the bundled chrome-storage extension adapter'
+      // above.
+      // jscpd:ignore-start
       await act(async () => {
         const newValue = JSON.stringify({ count: 5 })
 
@@ -1287,13 +1256,12 @@ describe('an updater called from a storage listener when the entry changes', () 
         fireExtensionChange({ [entryKey]: { newValue } }, 'local')
       })
       await flushPendingWork()
+      // jscpd:ignore-end
 
       const stored = (await chrome.storage.local.get(entryKey))[entryKey] as string
 
       expect(countOf(stored)).toBe(6)
       expect(result.current[0]).toBe(6)
-    } finally {
-      chromeLocal.onChanged.removeListener(listener)
-    }
+    })
   })
 })

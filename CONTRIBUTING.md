@@ -22,6 +22,11 @@ cd use-persisted-state
 npm ci
 ```
 
+`npm ci` also installs a pre-commit hook through [lefthook](https://lefthook.dev). The hook runs
+`npm run lint` and `npm run lint:duplicates` and stops the commit when either fails. Both check the files in the
+working tree, so a change you have not staged can stop the commit too. If you installed with `--ignore-scripts`,
+install the hook with `npx lefthook install`.
+
 The end-to-end tests need the browsers Playwright drives.
 
 Install them, and again after an upgrade of `@playwright/test`:
@@ -72,6 +77,7 @@ untouched.
 | Type-check the tests | `npm run typecheck` |
 | Lint (Biome) | `npm run lint` |
 | Lint and apply safe fixes | `npm run lint:fix` |
+| Find copied code (jscpd) | `npm run lint:duplicates` |
 | Build the library | `npm run build` |
 | Build in watch mode | `npm run build:watch` |
 | Check what would be published | `npm run check:package` (needs `npm run build` first) |
@@ -105,6 +111,45 @@ An unused suppression in a fixture means that the plugin did not fire on that li
 2. The plugin's `includes`, if it has one, lists the fixture.
 3. The name after `lint/plugin/` matches the plugin's file name.
 4. The pattern still matches the line.
+
+### Duplicate check
+
+`npm run lint:duplicates` runs [jscpd](https://github.com/kucherenko/jscpd) over the whole repository and
+fails on any clone it finds. A clone is code of 5 or more lines and 50 or more tokens that appears in two or
+more places. These are jscpd's default sizes.
+
+To fix a clone, move the shared code into one place: a utility in `src/utils/`, or a test helper where
+[the testing rule](.agents/rules/testing.md#where-a-test-goes) puts shared fixtures. Move only code that
+expresses one policy and changes together, as [DRY](.agents/rules/code-design-best-practices.md#dry) in the
+design rules says. A test helper sets up or acts, and the test asserts: a helper holds no `expect` and no
+value that the test checks. A helper may return what it observed, so the test can assert it.
+
+`.jscpd.json` holds the configuration. These stay out of the check:
+
+- `package-lock.json` and `CHANGELOG.md`, because npm and release-it write them.
+- The repeated examples in `README.md`, between `<!-- jscpd:ignore-start -->` and
+  `<!-- jscpd:ignore-end -->`. Each section keeps a complete example that a reader can copy as it is.
+- Test code that repeats other test code, between `// jscpd:ignore-start` and `// jscpd:ignore-end`. This
+  covers a test or a test component whose setup, steps, assertions or table of cases repeat another's. It
+  applies only when a helper for them would break the helper rule in the paragraph above. One example is a
+  contract tested in both hook suites, `__tests__/integration/use-persisted-state/` and
+  `__tests__/integration/use-async-persisted-state/`. Another is a test that ends the way an earlier test ends.
+  Each copy keeps its own code, so a test reads without a jump to a helper.
+
+Add an exception only with the maintainer's agreement, and write its reason in the list above.
+
+One copy of repeated test code stays unmarked, so the check still sees it, and every other copy gets the
+markers. The first of these rules that fits picks the unmarked copy:
+
+1. Across the two hook suites, the copy in `use-persisted-state/` stays unmarked.
+2. In one file, the first copy stays unmarked.
+3. Across other files, the copy in the file whose path sorts first stays unmarked.
+
+A comment above each pair of markers names the unmarked copy. It quotes the test title or names the component.
+It adds the file when the copy is in another file. Keep the quoted title on one line, so `git grep` finds it.
+
+When you rename the unmarked copy, `git grep` its old name and update the comments. When you delete it, the
+rules above pick a new unmarked copy among the rest. Move the markers off that copy, and update the comments.
 
 ## Testing
 
@@ -158,8 +203,8 @@ Use the body to explain **why** the change was made. The diff already shows what
    dependencies — the package deliberately has exactly one (`@plq/is`) and is chosen for being
    small. Do not edit `lib/` (build output) or `CHANGELOG.md` (generated on release), and do not
    bump the version in `package.json` — releases handle both.
-4. **Verify locally:** `npm run lint`, `npm run typecheck`, `npm test` and `npm run build` must all
-   pass. CI runs those four on Linux, macOS and Windows for every pull request, and
+4. **Verify locally:** `npm run lint`, `npm run lint:duplicates`, `npm run typecheck`, `npm test` and
+   `npm run build` must all pass. CI runs those five on Linux, macOS and Windows for every pull request, and
    `npm run check:package` on the build output. For published-path or compatibility changes, run
    `npm run build` followed by `npm run check:package` in clean checkouts of both the base and changed
    revisions; `tsc` does not remove stale ignored `lib/` files. Add an explicit

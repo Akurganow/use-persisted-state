@@ -107,6 +107,16 @@ describe('storage round-trips', () => {
 })
 
 describe('changes a backend reports after the write that caused them', () => {
+  /** A loaded hook on `c`, on an adapter that queues the reports of its own writes. */
+  async function renderOnQueuedReports<T>(initialValue: T) {
+    const fixture = setupAsync(undefined, { ownChanges: 'queued' })
+    const { result } = renderHook(() => useAsyncPersistedState<T>(fixture.definition, 'c', initialValue))
+
+    await flushPendingWork()
+
+    return { ...fixture, result }
+  }
+
   test.each(STRICT_MODES)(
     'does not roll back to an echo a newer write has superseded (%s)',
     async (_, reactStrictMode) => {
@@ -136,12 +146,7 @@ describe('changes a backend reports after the write that caused them', () => {
   )
 
   test('does not apply a report that a write made while it was being checked has overtaken', async () => {
-    const { deliverChanges, deliverAndSettle, readEntry, definition } = setupAsync(undefined, {
-      ownChanges: 'queued',
-    })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
-
-    await flushPendingWork()
+    const { deliverChanges, deliverAndSettle, readEntry, result } = await renderOnQueuedReports(0)
 
     await act(async () => {
       await result.current[1](1)
@@ -163,10 +168,7 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('does not reset to a removal that its own later write has replaced', async () => {
-    const { deliverAndSettle, readEntry, definition } = setupAsync(undefined, { ownChanges: 'queued' })
-    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
-
-    await flushPendingWork()
+    const { deliverAndSettle, readEntry, result, definition } = await renderOnQueuedReports('initial')
 
     await act(async () => {
       await result.current[1]('before clear')
@@ -185,12 +187,8 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('does not take a value from a report whose entry has since been removed', async () => {
-    const { entryKey, deliverChanges, deliverAndSettle, writeExternally, remove, definition } = setupAsync(undefined, {
-      ownChanges: 'queued',
-    })
-    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
-
-    await flushPendingWork()
+    const { entryKey, deliverChanges, deliverAndSettle, writeExternally, remove, result } =
+      await renderOnQueuedReports('initial')
 
     writeExternally({ [entryKey]: JSON.stringify({ c: 'from a tab' }) })
 
@@ -208,10 +206,7 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('resets on a removal that storage still reflects', async () => {
-    const { deliverAndSettle, definition } = setupAsync(undefined, { ownChanges: 'queued' })
-    const { result } = renderHook(() => useAsyncPersistedState<string>(definition, 'c', 'initial'))
-
-    await flushPendingWork()
+    const { deliverAndSettle, result, definition } = await renderOnQueuedReports('initial')
 
     await act(async () => {
       await result.current[1]('set')
@@ -286,12 +281,7 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('checks a report only once its own pending write has landed', async () => {
-    const { set, deliverAndSettle, holdWrites, releaseWrites, readEntry, definition } = setupAsync(undefined, {
-      ownChanges: 'queued',
-    })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
-
-    await flushPendingWork()
+    const { set, deliverAndSettle, holdWrites, releaseWrites, readEntry, result } = await renderOnQueuedReports(0)
 
     await act(async () => {
       await result.current[1](1)
@@ -323,12 +313,16 @@ describe('changes a backend reports after the write that caused them', () => {
     })
     await flushPendingWork()
 
+    // Repeats the closing steps of
+    // 'does not apply a report that a write made while it was being checked has overtaken' above.
+    // jscpd:ignore-start
     expect(result.current[0]).toBe(2)
 
     await deliverAndSettle()
 
     expect(result.current[0]).toBe(2)
     expect(readEntry()).toEqual({ c: 2 })
+    // jscpd:ignore-end
   })
 
   test('keeps its value and reports the failure when checking a report cannot read', async () => {
@@ -402,13 +396,8 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('does not apply a report when the entry it reads back cannot be parsed', async () => {
-    const { entryKey, deliverAndSettle, writeExternally, definition } = setupAsync(undefined, {
-      ownChanges: 'queued',
-    })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-
-    await flushPendingWork()
+    const { entryKey, deliverAndSettle, writeExternally, result } = await renderOnQueuedReports(0)
 
     writeExternally({ [entryKey]: JSON.stringify({ c: 5 }) })
     writeExternally({ [entryKey]: '{"c":' })
@@ -425,10 +414,7 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('shows its latest write as the backend stored it once the write lands', async () => {
-    const { deliverAndSettle, definition } = setupAsync(undefined, { ownChanges: 'queued' })
-    const { result } = renderHook(() => useAsyncPersistedState<number | null>(definition, 'c', 0))
-
-    await flushPendingWork()
+    const { deliverAndSettle, result } = await renderOnQueuedReports<number | null>(0)
 
     await act(async () => {
       await result.current[1](1)
@@ -444,12 +430,7 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('takes another tab write that lands after its own', async () => {
-    const { entryKey, deliverAndSettle, writeExternally, readEntry, definition } = setupAsync(undefined, {
-      ownChanges: 'queued',
-    })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
-
-    await flushPendingWork()
+    const { entryKey, deliverAndSettle, writeExternally, readEntry, result } = await renderOnQueuedReports(0)
 
     await act(async () => {
       await result.current[1](1)
@@ -470,12 +451,7 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('keeps its own write over another tab write that its write replaced', async () => {
-    const { entryKey, deliverAndSettle, writeExternally, readEntry, definition } = setupAsync(undefined, {
-      ownChanges: 'queued',
-    })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
-
-    await flushPendingWork()
+    const { entryKey, deliverAndSettle, writeExternally, readEntry, result } = await renderOnQueuedReports(0)
 
     await act(async () => {
       await result.current[1](1)

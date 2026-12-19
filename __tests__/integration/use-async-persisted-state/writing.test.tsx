@@ -263,9 +263,13 @@ describe('hooks that share one entry', () => {
     const after = stored[entryKey]
 
     // The write parses the entry it merges into afresh, so it never hands storage an object a hook holds.
+    // Repeats the assertions of 'parse the entry once, however many hooks read it'
+    // in use-persisted-state/writing.test.tsx.
+    // jscpd:ignore-start
     expect(parsesOf(before)).toBe(2)
     expect(parsesOf(after)).toBe(1)
     expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(5).fill('after'))
+    // jscpd:ignore-end
   })
 
   test('serialize an item once on mount and once per change, however many hooks hold its key', async () => {
@@ -286,8 +290,13 @@ describe('hooks that share one entry', () => {
     })
     await flushPendingWork()
 
+    // Repeats the assertions of
+    // 'serialize an item once on mount and once per change, however many hooks hold its key'
+    // in use-persisted-state/writing.test.tsx.
+    // jscpd:ignore-start
     expect(countItemSerializations(stringify)).toBe(1)
     expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(3).fill({ marker: 'item', count: 2 }))
+    // jscpd:ignore-end
   })
 
   test('keep a value a hook mutates in place out of the entry a sibling writes', async () => {

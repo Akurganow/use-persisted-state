@@ -1,12 +1,12 @@
 import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../../../src'
 import React from 'react'
-import { renderHook, render, act } from '@testing-library/react'
+import { renderHook, act } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from '../../../src/@types/hook'
 import type { AsyncStorage } from '../../../src/@types/storage'
 import type { MockInstance } from 'vitest'
-import { flushPendingWork } from '../../helpers/render-harness'
+import { flushPendingWork, renderUnderActivity } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
-import { setupAsync, visit } from './fixtures'
+import { landIncrement, setupAsync, visit } from './fixtures'
 
 describe('a backend that fails the read', () => {
   let consoleError: MockInstance
@@ -63,18 +63,27 @@ function renderInActivity(definition: AsyncPersistedStateDefinition) {
     setter: async () => undefined,
     shown: 0,
   }
-  const view = (mode: 'visible' | 'hidden') => (
-    <React.Activity mode={mode}>
-      <ActivityHolder definition={definition} held={held} />
-    </React.Activity>
-  )
-  const { rerender } = render(view('visible'))
+  const rerenderIn = renderUnderActivity(() => <ActivityHolder definition={definition} held={held} />, 'visible')
 
   return {
     held,
-    hide: () => act(() => rerender(view('hidden'))),
-    show: () => act(() => rerender(view('visible'))),
+    hide: () => act(() => rerenderIn('hidden')),
+    show: () => act(() => rerenderIn('visible')),
   }
+}
+
+/**
+ * Loads a hook on `a` over `item`, on an adapter that does not report its own writes, then makes the next `set`
+ * reject with `failure`.
+ */
+async function renderWithFailingSet(failure: Error, item: { a: number }, options: { deferredReads?: number } = {}) {
+  const fixture = setupAsync(item, { ...options, ownChanges: 'unreported' })
+  const { result } = renderHook(() => useAsyncPersistedState<number>(fixture.definition, 'a', 0))
+
+  await flushPendingWork()
+  fixture.rejectNextSet(failure)
+
+  return { ...fixture, result }
 }
 
 describe('write failures', () => {
@@ -259,12 +268,15 @@ describe('write failures', () => {
     await flushPendingWork()
     set.mockRejectedValueOnce(failure)
 
+    // Repeats the steps of 'propagates a write-time backend get failure, rolls back, and recovers the queue' above.
+    // jscpd:ignore-start
     await act(async () => {
       await expect(result.current[1]('requested')).rejects.toBe(failure)
     })
 
     expect(result.current[0]).toBe('initial')
     expect(stored[entryKey]).toBeUndefined()
+    // jscpd:ignore-end
 
     await act(async () => {
       await result.current[1]('accepted')
@@ -275,14 +287,10 @@ describe('write failures', () => {
 
   test('shows its confirmed value once a write fails, not a change nobody reported', async () => {
     const failure = new Error('set failed')
-    const { entryKey, set, stored, readEntry, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
+    const { entryKey, stored, readEntry, result } = await renderWithFailingSet(failure, { a: 5 })
 
     // Another writer changes the entry without a report. Only a read could tell the hook 6.
     stored[entryKey] = JSON.stringify({ a: 6 })
-    set.mockRejectedValueOnce(failure)
 
     await act(async () => {
       await expect(result.current[1](7)).rejects.toBe(failure)
@@ -317,11 +325,7 @@ describe('write failures', () => {
 
   test('shows the value from before a failed updater at once, and lands the next updater on it', async () => {
     const failure = new Error('set failed')
-    const { set, readEntry, definition } = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-    set.mockRejectedValueOnce(failure)
+    const { readEntry, result } = await renderWithFailingSet(failure, { a: 10 })
 
     await act(async () => {
       await expect(result.current[1](previous => previous + 1)).rejects.toBe(failure)
@@ -330,9 +334,7 @@ describe('write failures', () => {
     // No flush in between: a handled rejection finds the screen already rolled back.
     expect(result.current[0]).toBe(10)
 
-    await act(async () => {
-      await result.current[1](previous => previous + 1)
-    })
+    await landIncrement(result.current[1])
 
     expect(result.current[0]).toBe(11)
     expect(readEntry()).toEqual({ a: 11 })
@@ -342,11 +344,7 @@ describe('write failures', () => {
     // Fails if the failed set drops the confirmed value, so the updater starts from what storage holds: it stores 51.
     // Below, storage moves to 50 while the hook shows 10, so the two starting points give different results.
     const failure = new Error('set failed')
-    const { entryKey, set, stored, readEntry, definition } = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
-    set.mockRejectedValueOnce(failure)
+    const { entryKey, stored, readEntry, result } = await renderWithFailingSet(failure, { a: 10 })
 
     await act(async () => {
       await expect(result.current[1](7)).rejects.toBe(failure)
@@ -355,9 +353,7 @@ describe('write failures', () => {
     // Another writer changes the entry without a report.
     stored[entryKey] = JSON.stringify({ a: 50 })
 
-    await act(async () => {
-      await result.current[1](previous => previous + 1)
-    })
+    await landIncrement(result.current[1])
 
     expect(result.current[0]).toBe(11)
     expect(readEntry()).toEqual({ a: 11 })
@@ -366,19 +362,18 @@ describe('write failures', () => {
   test('shows a change nobody reported once a later report of the entry brings it, after a failed write', async () => {
     // Fails if the failed write keeps the hook from applying a later report: it stays on 5.
     const failure = new Error('set failed')
-    const { entryKey, set, stored, writeExternally, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+    const { entryKey, stored, writeExternally, result } = await renderWithFailingSet(failure, { a: 5 })
 
-    await flushPendingWork()
-
+    // Repeats the steps of 'shows its confirmed value once a write fails, not a change nobody reported' above.
+    // jscpd:ignore-start
     stored[entryKey] = JSON.stringify({ a: 6 })
-    set.mockRejectedValueOnce(failure)
 
     await act(async () => {
       await expect(result.current[1](7)).rejects.toBe(failure)
     })
 
     expect(result.current[0]).toBe(5)
+    // jscpd:ignore-end
 
     // Another writer's report of another key carries the whole entry, `a` included.
     act(() => {
@@ -459,14 +454,11 @@ describe('write failures', () => {
     'shows the initial value once the write of %s fails while the load is held, then the load',
     async (_name, newState) => {
       const failure = new Error('set failed')
-      const { set, readEntry, releaseAndSettle, definition } = setupAsync(
+      const { readEntry, releaseAndSettle, result } = await renderWithFailingSet(
+        failure,
         { a: 10 },
-        { deferredReads: 1, ownChanges: 'unreported' },
+        { deferredReads: 1 },
       )
-      const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-      await flushPendingWork()
-      set.mockRejectedValueOnce(failure)
 
       await act(async () => {
         await expect(result.current[1](newState)).rejects.toBe(failure)
@@ -485,14 +477,10 @@ describe('write failures', () => {
 
   test('replays the sets made after a failed write on its confirmed value', async () => {
     const failure = new Error('set failed')
-    const { entryKey, stored, set, readEntry, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
-
-    await flushPendingWork()
+    const { entryKey, stored, readEntry, result } = await renderWithFailingSet(failure, { a: 5 })
 
     // Another writer changes the entry without a report, so a read after the failure would start the updater from 50.
     stored[entryKey] = JSON.stringify({ a: 50 })
-    set.mockRejectedValueOnce(failure)
 
     await act(async () => {
       const failedWrite = result.current[1](7)
@@ -509,17 +497,14 @@ describe('write failures', () => {
 
   test('keeps showing a later plain value when the write of an earlier waiting updater fails', async () => {
     const failure = new Error('set failed')
-    const { set, holdWrites, releaseWrites, readEntry, releaseAndSettle, definition } = setupAsync(
+    const { holdWrites, releaseWrites, readEntry, releaseAndSettle, result } = await renderWithFailingSet(
+      failure,
       { a: 10 },
-      { deferredReads: 1, ownChanges: 'unreported' },
+      { deferredReads: 1 },
     )
-    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
 
-    await flushPendingWork()
-
-    // The first write fails. The later writes are held, so nothing changes the screen between the failure and the
-    // assertion after it.
-    set.mockRejectedValueOnce(failure)
+    // `renderWithFailingSet` set the next `set` to reject, so the first write below fails. The later writes are
+    // held, so nothing changes the screen between the failure and the assertion after it.
     holdWrites()
 
     // The load is held, so the updaters wait for a value, and the plain 5 shows at once.
@@ -709,9 +694,7 @@ describe('write failures', () => {
 
     expect(hook.result.current[0]).toBe(6)
 
-    await act(async () => {
-      await hook.result.current[1](previous => previous + 1)
-    })
+    await landIncrement(hook.result.current[1])
 
     expect(readEntry()).toEqual({ a: 7 })
   })
