@@ -23,8 +23,9 @@ npm ci
 ```
 
 `npm ci` also installs a pre-commit hook through [lefthook](https://lefthook.dev). The hook runs
-`npm run lint` and `npm run lint:duplicates` and stops the commit when either fails. If you
-installed with `--ignore-scripts`, install the hook with `npx lefthook install`.
+`npm run lint` and `npm run lint:duplicates` and stops the commit when either fails. Both check the files in the
+working tree, so a change you have not staged can stop the commit too. If you installed with `--ignore-scripts`,
+install the hook with `npx lefthook install`.
 
 The end-to-end tests need the browsers Playwright drives.
 
@@ -114,15 +115,25 @@ An unused suppression in a fixture means that the plugin did not fire on that li
 ### Duplicate check
 
 `npm run lint:duplicates` runs [jscpd](https://github.com/kucherenko/jscpd) over the whole repository and
-fails on any clone it finds. A clone is 5 or more lines with 50 or more tokens that appear twice, jscpd's
-default sizes. To fix a clone, move the shared code into one place: a utility in `src/utils/`, or a test
-helper where [the testing rule](.agents/rules/testing.md#where-a-test-goes) puts shared fixtures.
+fails on any clone it finds. A clone is code of 5 or more lines and 50 or more tokens that appears in two or
+more places. These are jscpd's default sizes.
 
-`.jscpd.json` holds the configuration. Two kinds of code stay out of the check, each for a reason:
+To fix a clone, move the shared code into one place: a utility in `src/utils/`, or a test helper where
+[the testing rule](.agents/rules/testing.md#where-a-test-goes) puts shared fixtures. Move only code that
+expresses one policy and changes together, as [DRY](.agents/rules/code-design-best-practices.md#dry) in the
+design rules says. A test helper sets up or acts, and the test asserts: a helper holds no `expect` and no
+value that the test checks.
 
-- `package-lock.json`, because npm writes it.
+`.jscpd.json` holds the configuration. These stay out of the check:
+
+- `package-lock.json` and `CHANGELOG.md`, because npm and release-it write them.
 - The repeated examples in `README.md`, between `<!-- jscpd:ignore-start -->` and
   `<!-- jscpd:ignore-end -->`. Each section keeps a complete example that a reader can copy as it is.
+- Tests that repeat another test's steps or assertions, between `// jscpd:ignore-start` and
+  `// jscpd:ignore-end`. Such a test checks the same contract as another, for example the same behaviour of
+  `usePersistedState` and `useAsyncPersistedState`, or ends the way the test before it ends. Each test keeps
+  its own steps and assertions, so it reads without a jump to a helper. The markers go around the later copy
+  only, so the earlier copy stays in the check.
 
 Add an exception only with the maintainer's agreement, and write its reason in this list.
 

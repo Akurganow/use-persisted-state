@@ -3,9 +3,8 @@ import storage from '../../../src/storages/local-storage'
 import React, { Profiler, useEffect, useLayoutEffect, useState } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
-import { expectPreviousKeyWrittenAlone } from '../../helpers/expect-previous-key-written-alone'
 import { LayoutRecorder } from '../../helpers/layout-recorder'
-import { LayoutSetterParent } from '../../helpers/layout-setter'
+import { LayoutSetterParent } from '../../helpers/layout-setter-parent'
 import { catchThrown } from '../../helpers/outcomes'
 import { createFakeSyncStorage, setupSync } from './fixtures'
 
@@ -118,7 +117,9 @@ describe('changing key', () => {
 
     // The setter still writes the key it was handed out for, from that key's own value; `b` is what this
     // hook shows now, and it does not even flash another value on the way.
-    expectPreviousKeyWrittenAlone(readEntry(), result.current[0], rendered)
+    expect(readEntry()).toEqual({ a: 11, b: 20 })
+    expect(result.current[0]).toBe(20)
+    expect(rendered.filter(value => value !== 20)).toEqual([])
   })
 
   test('shows the new key stored value from the first render with that key', () => {
@@ -430,7 +431,7 @@ describe('a value set in a layout effect of the commit that changes the key', ()
     const errors: unknown[] = []
     const parent = (itemKey: string) => (
       <LayoutSetterParent
-        readState={key => usePersistedState<Item>(definition, key, { n: 0 })}
+        useItemState={key => usePersistedState<Item>(definition, key, { n: 0 })}
         itemKey={itemKey}
         value={value}
         onRender={rendered => {

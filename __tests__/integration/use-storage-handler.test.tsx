@@ -128,6 +128,7 @@ describe('use-storage-handler', () => {
       consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     })
 
+    /** Mounts the handler, delivers `newValue` as the entry of the storage key, and returns the `applyValue` spy. */
     function deliverEntry(newValue: string): Mock {
       const { options, fire } = createSpyChanges()
       const applyValue = vi.fn()

@@ -1,4 +1,4 @@
 {
   "exitCode": 1,
-  "ignore": ["**/package-lock.json"]
+  "ignore": ["**/package-lock.json", "**/CHANGELOG.md"]
 }

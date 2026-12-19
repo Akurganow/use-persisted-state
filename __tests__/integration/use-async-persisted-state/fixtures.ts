@@ -1,7 +1,8 @@
 import { act } from '@testing-library/react'
 import { definePersistedState } from '../../../src'
 import type { UseAsyncPersistedState } from '../../../src/@types/hook'
-import type { AsyncStorage, StorageChange, StorageChangeListener } from '../../../src/@types/storage'
+import type { AsyncStorage, StorageChange } from '../../../src/@types/storage'
+import { createChangeListeners } from '../../helpers/change-listeners'
 import { flushPendingWork } from '../../helpers/render-harness'
 
 export type DeferredResolve = () => void
@@ -49,7 +50,7 @@ export function createFakeAsyncStorage({
   timing = 'macrotask',
 }: FakeAsyncStorageOptions = {}) {
   const stored: { [key: string]: string } = { ...entries }
-  const listeners = new Set<StorageChangeListener>()
+  const { listeners, onChanged } = createChangeListeners()
   const heldResolves: DeferredResolve[] = []
   const resolveByHandle = new WeakMap<HeldRead, DeferredResolve>()
   const queuedChanges: { [key: string]: StorageChange }[] = []
@@ -148,15 +149,7 @@ export function createFakeAsyncStorage({
     get,
     set,
     remove,
-    onChanged: {
-      addListener: listener => {
-        listeners.add(listener)
-      },
-      removeListener: listener => {
-        listeners.delete(listener)
-      },
-      hasListener: listener => listeners.has(listener),
-    },
+    onChanged,
   }
   const releaseReads = (count?: number): void => {
     if (count === undefined) isHoldingReads = false

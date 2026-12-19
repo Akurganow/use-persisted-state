@@ -3,7 +3,7 @@ import { type ChangeNotifier, createChangeNotifier } from './change-notifier'
 
 const TRACKED_AREAS = ['local', 'sync', 'managed'] as const
 
-export type Area = (typeof TRACKED_AREAS)[number]
+type Area = (typeof TRACKED_AREAS)[number]
 
 // Both browsers also report `session`, an area this library does not expose; dispatching one would throw.
 function isTrackedArea(area: string): area is Area {
@@ -19,7 +19,10 @@ export function toStoredValue(value: unknown): string | null | undefined {
 
 type ExtensionStorageChanges = { [key: string]: { oldValue?: unknown; newValue?: unknown } }
 
-/** The part of a `StorageArea` the adapters call, in its promise form. */
+/**
+ * The part of a `StorageArea` the adapters call. They pass no callback, which selects the promise form. The callback
+ * form leaves failures in `runtime.lastError`.
+ */
 interface ExtensionStorageArea {
   get(keys: string | string[]): Promise<{ [key: string]: unknown }>
   set(items: { [key: string]: string }): Promise<void>
@@ -27,7 +30,7 @@ interface ExtensionStorageArea {
 }
 
 /** `chrome.storage` or `browser.storage`, typed here because core code must not name either global. */
-export type ExtensionStorageNamespace = { [area in Area]: ExtensionStorageArea } & {
+type ExtensionStorageNamespace = { [area in Area]: ExtensionStorageArea } & {
   onChanged: { addListener(listener: (changes: ExtensionStorageChanges, area: string) => void): void }
 }
 
@@ -74,8 +77,8 @@ export function createListenerRegistry(): ListenerRegistry {
 }
 
 /**
- * Builds the `local`, `sync` and `managed` adapters of one extension's storage. It registers the extension's one
- * `onChanged` listener and reads each area once, when called.
+ * Builds the `local`, `sync` and `managed` adapters of one extension's storage. When called, it registers the
+ * extension's one `onChanged` listener and looks up each area once, without reading storage.
  */
 export function createExtensionStorages(storage: ExtensionStorageNamespace): { [area in Area]: AsyncStorage } {
   const registry = createListenerRegistry()

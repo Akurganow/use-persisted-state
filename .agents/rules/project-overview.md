@@ -42,8 +42,9 @@ a tarball, runs the maintained public and compatibility smoke matrix, then check
 declarations, `publint` and `attw`; see [packaging](../../docs/packaging.md).
 
 `npm ci` installs a lefthook pre-commit hook that runs `lint` and `lint:duplicates`. The hook lives in the
-clone's shared `.git`, so it runs in every worktree. `npm ci --ignore-scripts` installs no hook, and CI
-installs that way.
+clone's shared `.git`, so it runs in every worktree. In a worktree without `node_modules` it cannot find Biome
+or jscpd and stops every commit, so run `npm ci --ignore-scripts` there first. That install adds no hook, and
+CI installs that way.
 
 ### Versioning
 

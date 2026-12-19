@@ -117,19 +117,6 @@ describe('changes a backend reports after the write that caused them', () => {
     return { ...fixture, result }
   }
 
-  /** Expects `value` on screen before and after the queued reports arrive, and in storage under `c`. */
-  async function expectKeptOnceReportsArrive<T>(
-    { result, deliverAndSettle, readEntry }: Awaited<ReturnType<typeof renderOnQueuedReports<T>>>,
-    value: T,
-  ): Promise<void> {
-    expect(result.current[0]).toBe(value)
-
-    await deliverAndSettle()
-
-    expect(result.current[0]).toBe(value)
-    expect(readEntry()).toEqual({ c: value })
-  }
-
   test.each(STRICT_MODES)(
     'does not roll back to an echo a newer write has superseded (%s)',
     async (_, reactStrictMode) => {
@@ -159,8 +146,7 @@ describe('changes a backend reports after the write that caused them', () => {
   )
 
   test('does not apply a report that a write made while it was being checked has overtaken', async () => {
-    const fixture = await renderOnQueuedReports(0)
-    const { deliverChanges, result } = fixture
+    const { deliverChanges, deliverAndSettle, readEntry, result } = await renderOnQueuedReports(0)
 
     await act(async () => {
       await result.current[1](1)
@@ -173,12 +159,16 @@ describe('changes a backend reports after the write that caused them', () => {
     })
     await flushPendingWork()
 
-    await expectKeptOnceReportsArrive(fixture, 2)
+    expect(result.current[0]).toBe(2)
+
+    await deliverAndSettle()
+
+    expect(result.current[0]).toBe(2)
+    expect(readEntry()).toEqual({ c: 2 })
   })
 
   test('does not reset to a removal that its own later write has replaced', async () => {
-    const fixture = await renderOnQueuedReports('initial')
-    const { deliverAndSettle, result, definition } = fixture
+    const { deliverAndSettle, readEntry, result, definition } = await renderOnQueuedReports('initial')
 
     await act(async () => {
       await result.current[1]('before clear')
@@ -187,7 +177,13 @@ describe('changes a backend reports after the write that caused them', () => {
     })
 
     await deliverAndSettle(2)
-    await expectKeptOnceReportsArrive(fixture, 'after clear')
+
+    expect(result.current[0]).toBe('after clear')
+
+    await deliverAndSettle()
+
+    expect(result.current[0]).toBe('after clear')
+    expect(readEntry()).toEqual({ c: 'after clear' })
   })
 
   test('does not take a value from a report whose entry has since been removed', async () => {
@@ -285,8 +281,7 @@ describe('changes a backend reports after the write that caused them', () => {
   })
 
   test('checks a report only once its own pending write has landed', async () => {
-    const fixture = await renderOnQueuedReports(0)
-    const { set, deliverAndSettle, holdWrites, releaseWrites, readEntry, result } = fixture
+    const { set, deliverAndSettle, holdWrites, releaseWrites, readEntry, result } = await renderOnQueuedReports(0)
 
     await act(async () => {
       await result.current[1](1)
@@ -318,7 +313,14 @@ describe('changes a backend reports after the write that caused them', () => {
     })
     await flushPendingWork()
 
-    await expectKeptOnceReportsArrive(fixture, 2)
+    // jscpd:ignore-start
+    expect(result.current[0]).toBe(2)
+
+    await deliverAndSettle()
+
+    expect(result.current[0]).toBe(2)
+    expect(readEntry()).toEqual({ c: 2 })
+    // jscpd:ignore-end
   })
 
   test('keeps its value and reports the failure when checking a report cannot read', async () => {

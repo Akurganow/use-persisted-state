@@ -6,7 +6,6 @@ import { renderHook, render, act } from '@testing-library/react'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
 import { setupSync } from './fixtures'
 import { countItemSerializations } from '../../helpers/count-item-serializations'
-import { expectEveryHookToShow } from '../../helpers/expect-every-hook-to-show'
 import { renderUnderActivity } from '../../helpers/render-harness'
 
 describe('hook defined correctly', () => {
@@ -277,7 +276,7 @@ describe('hooks that share one entry', () => {
     // The write parses the entry it merges into afresh, so it never hands storage an object a hook holds.
     expect(parsesOf(before)).toBe(2)
     expect(parsesOf(after)).toBe(1)
-    expectEveryHookToShow(hooks, 'after')
+    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(5).fill('after'))
   })
 
   test('serialize an item once on mount and once per change, however many hooks hold its key', () => {
@@ -300,7 +299,7 @@ describe('hooks that share one entry', () => {
     })
 
     expect(countItemSerializations(stringify)).toBe(1)
-    expectEveryHookToShow(hooks, { marker: 'item', count: 2 })
+    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(3).fill({ marker: 'item', count: 2 }))
   })
 
   test('keep a value a hook mutates in place out of the entry a sibling writes', () => {

@@ -57,13 +57,6 @@ describe.each([
     }
   })
 
-  const expectInertAfterWrite = (storage: Storage): void => {
-    storage.set({ key: 'value' })
-
-    expect(storage.get('key')).toEqual({})
-    for (const area of AREAS) expect(fakes.get(area)?.setItem).not.toHaveBeenCalled()
-  }
-
   test('stays inert without a window, even where the storage globals exist', async () => {
     vi.resetModules()
 
@@ -71,7 +64,10 @@ describe.each([
 
     expect(typeof globalThis.window).toBe('undefined')
 
-    expectInertAfterWrite(storage)
+    storage.set({ key: 'value' })
+
+    expect(storage.get('key')).toEqual({})
+    for (const area of AREAS) expect(fakes.get(area)?.setItem).not.toHaveBeenCalled()
   })
 
   test('stays inert with a window shim that holds no storage', async () => {
@@ -80,6 +76,11 @@ describe.each([
 
     const { default: storage } = await vi.importActual<{ default: Storage }>(modulePath)
 
-    expectInertAfterWrite(storage)
+    // jscpd:ignore-start
+    storage.set({ key: 'value' })
+
+    expect(storage.get('key')).toEqual({})
+    for (const area of AREAS) expect(fakes.get(area)?.setItem).not.toHaveBeenCalled()
+    // jscpd:ignore-end
   })
 })

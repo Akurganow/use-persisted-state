@@ -5,6 +5,7 @@ import React, { useLayoutEffect } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
 import type { StorageChange } from '../../../src/@types/storage'
+import { createChangeListeners } from '../../helpers/change-listeners'
 import { catchThrown } from '../../helpers/outcomes'
 import { setupSync } from './fixtures'
 
@@ -515,7 +516,7 @@ describe("a clear's late report after a set that failed without writing", () => 
     // the initial value factory runs once more.
     const entryKey = 'persisted_state_hook:late-removal'
     const stored: { [key: string]: string } = { [entryKey]: '{"draft":"saved"}' }
-    const listeners = new Set<(changes: { [key: string]: StorageChange }) => void>()
+    const { listeners, onChanged } = createChangeListeners()
     const set = vi.fn((items: { [key: string]: string }) => {
       Object.assign(stored, items)
     })
@@ -532,15 +533,7 @@ describe("a clear's late report after a set that failed without writing", () => 
       remove: keys => {
         for (const key of Array.isArray(keys) ? keys : [keys]) delete stored[key]
       },
-      onChanged: {
-        addListener: listener => {
-          listeners.add(listener)
-        },
-        removeListener: listener => {
-          listeners.delete(listener)
-        },
-        hasListener: listener => listeners.has(listener),
-      },
+      onChanged,
     })
     const initialValue = vi.fn(() => ({ draft: '' }))
     const { result } = renderHook(() => usePersistedState(definition, 'draft', initialValue))

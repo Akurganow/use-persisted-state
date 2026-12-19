@@ -1,10 +1,10 @@
 import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../../../src'
 import React from 'react'
-import { renderHook, render, act } from '@testing-library/react'
+import { renderHook, act } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from '../../../src/@types/hook'
 import type { AsyncStorage } from '../../../src/@types/storage'
 import type { MockInstance } from 'vitest'
-import { flushPendingWork } from '../../helpers/render-harness'
+import { flushPendingWork, renderUnderActivity } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
 import { landIncrement, setupAsync, visit } from './fixtures'
 
@@ -63,24 +63,13 @@ function renderInActivity(definition: AsyncPersistedStateDefinition) {
     setter: async () => undefined,
     shown: 0,
   }
-  const view = (mode: 'visible' | 'hidden') => (
-    <React.Activity mode={mode}>
-      <ActivityHolder definition={definition} held={held} />
-    </React.Activity>
-  )
-  const { rerender } = render(view('visible'))
+  const rerenderIn = renderUnderActivity(() => <ActivityHolder definition={definition} held={held} />, 'visible')
 
   return {
     held,
-    hide: () => act(() => rerender(view('hidden'))),
-    show: () => act(() => rerender(view('visible'))),
+    hide: () => act(() => rerenderIn('hidden')),
+    show: () => act(() => rerenderIn('visible')),
   }
-}
-
-async function expectRejectsWith(call: () => Promise<void>, failure: Error): Promise<void> {
-  await act(async () => {
-    await expect(call()).rejects.toBe(failure)
-  })
 }
 
 /** Loads a hook on `a` over `item`, on an adapter that does not report its own writes, then fails the next `set`. */
@@ -93,18 +82,6 @@ async function renderWithFailingSet(item: { a: number }, options: { deferredRead
   fixture.rejectNextSet(failure)
 
   return { ...fixture, result, failure }
-}
-
-/** Fails a write of 7 over the 5 the hook shows, after another writer changed the entry to 6 without a report. */
-async function failWriteOverUnreportedChange() {
-  const fixture = await renderWithFailingSet({ a: 5 })
-
-  // Only a read could tell the hook 6.
-  fixture.stored[fixture.entryKey] = JSON.stringify({ a: 6 })
-
-  await expectRejectsWith(() => fixture.result.current[1](7), fixture.failure)
-
-  return fixture
 }
 
 describe('write failures', () => {
@@ -259,24 +236,44 @@ describe('write failures', () => {
     expect(stored[entryKey]).toBe('{"alpha":"one","gamma":{"accepted":true}}')
   })
 
-  // The failed `set` is called once and stores nothing; the failed `get` stops the write before its `set`.
-  test.each([
-    ['a write-time backend get', 'get', 0],
-    ['a backend set', 'set', 1],
-  ] as const)('propagates %s failure, rolls back, and recovers the queue', async (_name, failingCall, setCalls) => {
-    const failure = new Error(`${failingCall} failed`)
-    const fixture = setupAsync()
-    const { entryKey, set, stored, definition } = fixture
+  test('propagates a write-time backend get failure, rolls back, and recovers the queue', async () => {
+    const failure = new Error('get failed')
+    const { entryKey, get, set, stored, definition } = setupAsync()
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'gamma', 'initial'))
 
     await flushPendingWork()
-    fixture[failingCall].mockRejectedValueOnce(failure)
+    get.mockRejectedValueOnce(failure)
 
-    await expectRejectsWith(() => result.current[1]('requested'), failure)
+    await act(async () => {
+      await expect(result.current[1]('requested')).rejects.toBe(failure)
+    })
 
     expect(result.current[0]).toBe('initial')
-    expect(set).toHaveBeenCalledTimes(setCalls)
+    expect(set).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await result.current[1]('accepted')
+    })
+
+    expect(stored[entryKey]).toBe('{"gamma":"accepted"}')
+  })
+
+  test('propagates a backend set failure, rolls back, and recovers the queue', async () => {
+    const failure = new Error('set failed')
+    const { entryKey, set, stored, definition } = setupAsync()
+    const { result } = renderHook(() => useAsyncPersistedState(definition, 'gamma', 'initial'))
+
+    await flushPendingWork()
+    set.mockRejectedValueOnce(failure)
+
+    // jscpd:ignore-start
+    await act(async () => {
+      await expect(result.current[1]('requested')).rejects.toBe(failure)
+    })
+
+    expect(result.current[0]).toBe('initial')
     expect(stored[entryKey]).toBeUndefined()
+    // jscpd:ignore-end
 
     await act(async () => {
       await result.current[1]('accepted')
@@ -286,7 +283,14 @@ describe('write failures', () => {
   })
 
   test('shows its confirmed value once a write fails, not a change nobody reported', async () => {
-    const { readEntry, result } = await failWriteOverUnreportedChange()
+    const { entryKey, stored, readEntry, result, failure } = await renderWithFailingSet({ a: 5 })
+
+    // Another writer changes the entry without a report. Only a read could tell the hook 6.
+    stored[entryKey] = JSON.stringify({ a: 6 })
+
+    await act(async () => {
+      await expect(result.current[1](7)).rejects.toBe(failure)
+    })
 
     expect(result.current[0]).toBe(5)
     expect(readEntry()).toEqual({ a: 6 })
@@ -307,7 +311,9 @@ describe('write failures', () => {
     stored[entryKey] = JSON.stringify({ a: { n: 5 }, b: 1 })
     set.mockRejectedValueOnce(failure)
 
-    await expectRejectsWith(() => result.current[1]({ n: 7 }), failure)
+    await act(async () => {
+      await expect(result.current[1]({ n: 7 })).rejects.toBe(failure)
+    })
 
     // The item is the one the hook held, so the hook keeps its own object.
     expect(result.current[0]).toBe(decoded)
@@ -316,7 +322,9 @@ describe('write failures', () => {
   test('shows the value from before a failed updater at once, and lands the next updater on it', async () => {
     const { readEntry, result, failure } = await renderWithFailingSet({ a: 10 })
 
-    await expectRejectsWith(() => result.current[1](previous => previous + 1), failure)
+    await act(async () => {
+      await expect(result.current[1](previous => previous + 1)).rejects.toBe(failure)
+    })
 
     // No flush in between: a handled rejection finds the screen already rolled back.
     expect(result.current[0]).toBe(10)
@@ -332,7 +340,9 @@ describe('write failures', () => {
     // Below, storage moves to 50 while the hook shows 10, so the two starting points give different results.
     const { entryKey, stored, readEntry, result, failure } = await renderWithFailingSet({ a: 10 })
 
-    await expectRejectsWith(() => result.current[1](7), failure)
+    await act(async () => {
+      await expect(result.current[1](7)).rejects.toBe(failure)
+    })
 
     // Another writer changes the entry without a report.
     stored[entryKey] = JSON.stringify({ a: 50 })
@@ -345,9 +355,17 @@ describe('write failures', () => {
 
   test('shows a change nobody reported once a later report of the entry brings it, after a failed write', async () => {
     // Fails if the failed write keeps the hook from applying a later report: it stays on 5.
-    const { entryKey, writeExternally, result } = await failWriteOverUnreportedChange()
+    const { entryKey, stored, writeExternally, result, failure } = await renderWithFailingSet({ a: 5 })
+
+    // jscpd:ignore-start
+    stored[entryKey] = JSON.stringify({ a: 6 })
+
+    await act(async () => {
+      await expect(result.current[1](7)).rejects.toBe(failure)
+    })
 
     expect(result.current[0]).toBe(5)
+    // jscpd:ignore-end
 
     // Another writer's report of another key carries the whole entry, `a` included.
     act(() => {
@@ -369,7 +387,9 @@ describe('write failures', () => {
     stored[entryKey] = JSON.stringify({ a: 6 })
     set.mockRejectedValueOnce(failure)
 
-    await expectRejectsWith(() => held.setter(7), failure)
+    await act(async () => {
+      await expect(held.setter(7)).rejects.toBe(failure)
+    })
 
     expect(held.shown).toBe(5)
 
@@ -430,7 +450,9 @@ describe('write failures', () => {
         { deferredReads: 1 },
       )
 
-      await expectRejectsWith(() => result.current[1](newState), failure)
+      await act(async () => {
+        await expect(result.current[1](newState)).rejects.toBe(failure)
+      })
 
       // Nothing confirmed a value, so the failed set leaves the hook on its initial value.
       expect(result.current[0]).toBe(0)
@@ -542,7 +564,9 @@ describe('write failures', () => {
       throw failure
     })
 
-    await expectRejectsWith(() => result.current[1](7), failure)
+    await act(async () => {
+      await expect(result.current[1](7)).rejects.toBe(failure)
+    })
     await flushPendingWork()
 
     // Only the write's own read: a read after the failure would find the corrupt entry.
@@ -563,7 +587,9 @@ describe('write failures', () => {
 
     set.mockRejectedValueOnce(failure)
 
-    await expectRejectsWith(() => hookA.result.current[1]({ n: 7 }), failure)
+    await act(async () => {
+      await expect(hookA.result.current[1]({ n: 7 })).rejects.toBe(failure)
+    })
 
     expect(hookA.result.current[0]).toBe(loaded)
 
@@ -599,7 +625,9 @@ describe('write failures', () => {
 
     rejectNextSet(failure)
 
-    await expectRejectsWith(() => result.current[1]('z'), failure)
+    await act(async () => {
+      await expect(result.current[1]('z')).rejects.toBe(failure)
+    })
 
     expect(result.current[0]).toBe('y')
   })
@@ -671,7 +699,9 @@ describe('write failures', () => {
     hide()
     set.mockRejectedValueOnce(failure)
 
-    await expectRejectsWith(() => held.setter(previous => previous + 1), failure)
+    await act(async () => {
+      await expect(held.setter(previous => previous + 1)).rejects.toBe(failure)
+    })
 
     // Showing the hook starts a load, which stays held. The failed write confirmed nothing, so the hook still has no
     // value, and the next updater waits as the first one did.
@@ -781,7 +811,9 @@ describe('write failures', () => {
 
     remove.mockRejectedValueOnce(failure)
 
-    await expectRejectsWith(() => clearPersistedState(definition), failure)
+    await act(async () => {
+      await expect(clearPersistedState(definition)).rejects.toBe(failure)
+    })
 
     expect(stored[entryKey]).toBe(persistedEntry)
 

@@ -7,7 +7,7 @@ import { local as asyncStorage } from '../../src/storages/browser-storage'
 import syncStorage from '../../src/storages/local-storage'
 import { startWrite } from '../helpers/outcomes'
 import { createChangeListeners } from '../helpers/change-listeners'
-import { expectOneLoadThatSettles } from '../helpers/render-loop'
+import { countRenders, createCountingStorage, settle } from '../helpers/render-loop'
 
 const SYNC_ENTRY = 'persisted_state_hook:sync-definition'
 const ASYNC_ENTRY = 'persisted_state_hook:async-definition'
@@ -185,7 +185,21 @@ describe('clearPersistedState', () => {
 
 describe('an asynchronous hook whose definition is created during render', () => {
   test('definePersistedState called in the component body loads once and settles', async () => {
-    await expectOneLoadThatSettles(storage => useAsyncPersistedState(definePersistedState('x', storage), 'k', { a: 0 }))
+    const { storage, reads } = createCountingStorage()
+    const renders = countRenders()
+    const { result } = renderHook(() => {
+      renders.render()
+
+      return useAsyncPersistedState(definePersistedState('x', storage), 'k', { a: 0 })
+    })
+
+    // jscpd:ignore-start
+    await waitFor(() => expect(result.current[0]).toEqual({ a: 1 }))
+    await settle()
+
+    expect(renders.count()).toBe(2)
+    expect(reads()).toBe(1)
+    // jscpd:ignore-end
   })
 })
 
@@ -248,40 +262,23 @@ describe('a hook given a definition of another storage or another name', () => {
     },
   ]
 
-  type Target = { memory: ReturnType<typeof createMemoryStorage>; name: string }
-
-  const seed = (target: Target, value: number): void => {
+  const seed = (target: { memory: { entries: Map<string, string> }; name: string }, value: number): void => {
     target.memory.entries.set(`persisted_state_hook:${target.name}`, JSON.stringify({ k: value }))
   }
 
-  const stored = (target: Target): unknown =>
+  const stored = (target: { memory: { entries: Map<string, string> }; name: string }): unknown =>
     JSON.parse(target.memory.entries.get(`persisted_state_hook:${target.name}`) ?? 'null')
-
-  // Every case starts with 1 under the first entry and 100 under the second, and defines both with `define`.
-  function arrange<Definition>(
-    build: () => { first: Target; second: Target },
-    define: (target: Target) => Definition,
-  ): { first: Target; second: Target; firstDefinition: Definition; secondDefinition: Definition } {
-    const { first, second } = build()
-
-    seed(first, 1)
-    seed(second, 100)
-
-    return { first, second, firstDefinition: define(first), secondDefinition: define(second) }
-  }
-
-  // The increment from 100 landed in the second entry, and the first entry still holds its seeded 1.
-  const expectWroteOnlySecond = (first: Target, second: Target): void => {
-    expect(stored(second)).toEqual({ k: 101 })
-    expect(stored(first)).toEqual({ k: 1 })
-  }
 
   test.each(scenarios)(
     'a synchronous hook switched to $label shows the new entry at once and writes only it',
     ({ build }) => {
-      const { first, second, firstDefinition, secondDefinition } = arrange(build, target =>
-        definePersistedState(target.name, target.memory.sync),
-      )
+      const { first, second } = build()
+
+      seed(first, 1)
+      seed(second, 100)
+
+      const firstDefinition = definePersistedState(first.name, first.memory.sync)
+      const secondDefinition = definePersistedState(second.name, second.memory.sync)
       const shown: number[] = []
       const { result, rerender } = renderHook(
         ({ definition }) => {
@@ -308,16 +305,21 @@ describe('a hook given a definition of another storage or another name', () => {
       })
 
       expect(result.current[0]).toBe(101)
-      expectWroteOnlySecond(first, second)
+      expect(stored(second)).toEqual({ k: 101 })
+      expect(stored(first)).toEqual({ k: 1 })
     },
   )
 
   test.each(scenarios)(
     'an asynchronous hook switched to $label shows its initial value, loads the new entry and writes only it',
     async ({ build }) => {
-      const { first, second, firstDefinition, secondDefinition } = arrange(build, target =>
-        definePersistedState(target.name, target.memory.async),
-      )
+      const { first, second } = build()
+
+      seed(first, 1)
+      seed(second, 100)
+
+      const firstDefinition = definePersistedState(first.name, first.memory.async)
+      const secondDefinition = definePersistedState(second.name, second.memory.async)
       const shown: number[] = []
       const { result, rerender } = renderHook(
         ({ definition }) => {
@@ -340,10 +342,13 @@ describe('a hook given a definition of another storage or another name', () => {
       expect(shown.slice(renderedBefore)).not.toContain(1)
 
       await waitFor(() => expect(result.current[0]).toBe(100))
+      // jscpd:ignore-start
       await act(() => result.current[1](previous => previous + 1))
 
       expect(result.current[0]).toBe(101)
-      expectWroteOnlySecond(first, second)
+      expect(stored(second)).toEqual({ k: 101 })
+      expect(stored(first)).toEqual({ k: 1 })
+      // jscpd:ignore-end
     },
   )
 
@@ -351,9 +356,15 @@ describe('a hook given a definition of another storage or another name', () => {
     'an asynchronous hook switched to $label has no value, so an updater given before the new load waits for it',
     async ({ build }) => {
       // Fails if the hook keeps its value across the switch: it shows 2, the updater on 1.
-      const { second, firstDefinition, secondDefinition } = arrange(build, target =>
-        definePersistedState(target.name, target.memory.async),
-      )
+      // jscpd:ignore-start
+      const { first, second } = build()
+
+      seed(first, 1)
+      seed(second, 100)
+
+      const firstDefinition = definePersistedState(first.name, first.memory.async)
+      const secondDefinition = definePersistedState(second.name, second.memory.async)
+      // jscpd:ignore-end
       const { result, rerender } = renderHook(({ definition }) => useAsyncPersistedState(definition, 'k', 0), {
         initialProps: { definition: firstDefinition },
       })

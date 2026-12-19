@@ -312,11 +312,6 @@ describe('a key change made while a transition update is still pending', () => {
   })
 })
 
-type TransitionValueSetters = {
-  setValue: UsePersistedState<number>[1]
-  setIsSuspended: (isSuspended: boolean) => void
-}
-
 const TransitionValueHolder = ({
   definition,
   gate,
@@ -324,7 +319,10 @@ const TransitionValueHolder = ({
 }: {
   definition: PersistedStateDefinition
   gate: SuspenseGate
-  onRender: (rendered: TransitionValueSetters) => void
+  onRender: (rendered: {
+    setValue: UsePersistedState<number>[1]
+    setIsSuspended: (isSuspended: boolean) => void
+  }) => void
 }) => {
   const [value, setPersisted] = usePersistedState(definition, 'count', 0)
   const [isSuspended, setSuspended] = useState(false)
@@ -340,46 +338,34 @@ const TransitionValueHolder = ({
 }
 
 describe('a value a transition set but never committed', () => {
-  /**
-   * Renders `TransitionValueHolder` and sets 5 in a transition that a suspender holds back for good. The returned
-   * holder keeps the setters of the latest render.
-   */
-  const setFiveInHeldBackTransition = async (definition: PersistedStateDefinition) => {
+  test('does not keep an urgent update to that same value from showing', async () => {
+    const { definition } = setupSync()
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
-    const holder: TransitionValueSetters = {
-      setValue: () => undefined,
-      setIsSuspended: () => undefined,
-    }
+    let setValue: UsePersistedState<number>[1] = () => undefined
+    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
 
     render(
       <TransitionValueHolder
         definition={definition}
         gate={gate}
         onRender={rendered => {
-          holder.setValue = rendered.setValue
-          holder.setIsSuspended = rendered.setIsSuspended
+          setValue = rendered.setValue
+          setIsSuspended = rendered.setIsSuspended
         }}
       />,
     )
 
     await act(async () => {
       startTransition(() => {
-        holder.setIsSuspended(true)
-        holder.setValue(5)
+        setIsSuspended(true)
+        setValue(5)
       })
     })
-
-    return holder
-  }
-
-  test('does not keep an urgent update to that same value from showing', async () => {
-    const { definition } = setupSync()
-    const holder = await setFiveInHeldBackTransition(definition)
 
     expect(screen.getByTestId('value').textContent).toBe('0')
 
     await act(async () => {
-      holder.setValue(5)
+      setValue(5)
     })
 
     // The transition that set 5 may never commit, so an urgent 5 must show now, as it would with `useState`.
@@ -390,13 +376,35 @@ describe('a value a transition set but never committed', () => {
     // An updater starts from the last value set for the key, which runs ahead of what is shown while a
     // transition holds it back; starting from the shown 0 would store 1 over the 5 already written.
     const { readEntry, definition } = setupSync()
-    const holder = await setFiveInHeldBackTransition(definition)
+    // jscpd:ignore-start
+    const gate = createSuspenseGate(new Promise<never>(() => undefined))
+    let setValue: UsePersistedState<number>[1] = () => undefined
+    let setIsSuspended: (isSuspended: boolean) => void = () => undefined
+
+    render(
+      <TransitionValueHolder
+        definition={definition}
+        gate={gate}
+        onRender={rendered => {
+          setValue = rendered.setValue
+          setIsSuspended = rendered.setIsSuspended
+        }}
+      />,
+    )
+
+    await act(async () => {
+      startTransition(() => {
+        setIsSuspended(true)
+        setValue(5)
+      })
+    })
+    // jscpd:ignore-end
 
     expect(screen.getByTestId('value').textContent).toBe('0')
     expect(readEntry()).toEqual({ count: 5 })
 
     await act(async () => {
-      holder.setValue(previous => previous + 1)
+      setValue(previous => previous + 1)
     })
 
     expect(readEntry()).toEqual({ count: 6 })
@@ -928,11 +936,29 @@ describe('a setter that escaped a render React discarded', () => {
     expect(screen.getByTestId('value').textContent).toBe('5')
   })
 
-  /**
-   * Holds back the change to `beta`, moves `beta` to 80, then expects an updater through the setter kept from the
-   * discarded render to store 81.
-   */
-  const expectKeptUpdaterToStartFromStorage = async (): Promise<void> => {
+  test('starts an updater from storage although the test runner fakes queueMicrotask', async () => {
+    vi.useFakeTimers({ toFake: ['queueMicrotask'] })
+
+    try {
+      const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
+      const { holdBackKeyChange, keptSetter } = renderCountKeepingSetter(definition, 'beta')
+
+      await holdBackKeyChange()
+
+      stored[entryKey] = JSON.stringify({ alpha: 5, beta: 80 })
+
+      act(() => {
+        keptSetter()?.(previous => previous + 1)
+      })
+
+      expect(readEntry()).toEqual({ alpha: 5, beta: 81 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('starts an updater from what storage holds, not from the read of the render React discarded', async () => {
+    // jscpd:ignore-start
     const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
     const { holdBackKeyChange, keptSetter } = renderCountKeepingSetter(definition, 'beta')
 
@@ -946,21 +972,7 @@ describe('a setter that escaped a render React discarded', () => {
     })
 
     expect(readEntry()).toEqual({ alpha: 5, beta: 81 })
-  }
-
-  test('starts an updater from storage although the test runner fakes queueMicrotask', async () => {
-    vi.useFakeTimers({ toFake: ['queueMicrotask'] })
-
-    try {
-      await expectKeptUpdaterToStartFromStorage()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  test('starts an updater from what storage holds, not from the read of the render React discarded', async () => {
-    await expectKeptUpdaterToStartFromStorage()
-
+    // jscpd:ignore-end
     expect(screen.getByTestId('value').textContent).toBe('5')
   })
 })

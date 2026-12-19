@@ -16,6 +16,7 @@ jobs:
   # operating system. A matrix job that `needs` another matrix job waits for every operating system. A failure in
   # one chain does not stop the other chains, and `node-26` and `e2e` wait for the Ubuntu lint only. Each `name`
   # is a status check that the `main` branch requires, so a rename needs the same change in the branch ruleset.
+  # The steps marked `&checkout`, `&setup-node` and `&install` below are reused by alias in the other jobs.
   lint-ubuntu:
     name: lint (ubuntu-latest)
     timeout-minutes: 60

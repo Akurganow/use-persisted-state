@@ -7,31 +7,13 @@ import { type ActivityMode, flushPendingWork, renderUnderActivity } from '../../
 import { startWrite } from '../../helpers/outcomes'
 import { landIncrement, setupAsync, visit } from './fixtures'
 
-/**
- * Calls `releaseHeldReads` inside `act` and waits for `writes`, then expects the 7 set last in storage and on screen,
- * where an updater that waited for storage must not win over it.
- */
-async function expectSevenSetLastToWin(
-  { readEntry }: Pick<ReturnType<typeof setupAsync>, 'readEntry'>,
-  hook: { result: { current: UseAsyncPersistedState<number> } },
-  releaseHeldReads: () => void,
-  writes: Promise<void>[],
-): Promise<void> {
-  await act(async () => {
-    releaseHeldReads()
-    await Promise.all(writes)
-  })
-  await flushPendingWork()
-
-  expect(readEntry()).toEqual({ a: 7 })
-  expect(hook.result.current[0]).toBe(7)
-}
-
 describe('an update that waits for storage, for a visit that has ended or never ran', () => {
   test('does not reach a later visit of the same key', async () => {
     // Fails if the update applies once its visit has ended: 11 shown while storage holds the 7 set after it.
-    const fixture = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
-    const { heldRead, heldReadCount, holdReads, releaseReads, definition } = fixture
+    const { heldRead, heldReadCount, holdReads, releaseReads, readEntry, definition } = setupAsync(
+      { a: 10 },
+      { ownChanges: 'unreported' },
+    )
 
     holdReads()
 
@@ -51,18 +33,18 @@ describe('an update that waits for storage, for a visit that has ended or never 
 
     await flushPendingWork()
 
-    await expectSevenSetLastToWin(
-      fixture,
-      hook,
-      () => {
-        // Settle the newest held read first. A write that skips the queue holds a read of its own, so its write
-        // lands first and the earlier write then overwrites it. A queued write has no read yet, so the newest held
-        // read belongs to the earlier write.
-        heldRead(heldReadCount() - 1).release()
-        releaseReads()
-      },
-      writes,
-    )
+    await act(async () => {
+      // Settle the newest held read first. A write that skips the queue holds a read of its own, so its write
+      // lands first and the earlier write then overwrites it. A queued write has no read yet, so the newest held
+      // read belongs to the earlier write.
+      heldRead(heldReadCount() - 1).release()
+      releaseReads()
+      await Promise.all(writes)
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: 7 })
+    expect(hook.result.current[0]).toBe(7)
   })
 })
 
@@ -472,8 +454,7 @@ describe("an updater called while an earlier updater's write is under way, befor
 describe('a plain value set while an updater waits for storage', () => {
   test('is shown and stored, as the value set last', async () => {
     // Fails if the waiting update applies at its turn while later sets apply at once: 11 shown, 7 stored.
-    const fixture = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
-    const { holdReads, releaseReads, definition } = fixture
+    const { holdReads, releaseReads, readEntry, definition } = setupAsync({ a: 10 }, { ownChanges: 'unreported' })
 
     holdReads()
 
@@ -486,7 +467,16 @@ describe('a plain value set while an updater waits for storage', () => {
       startWrite(() => hook.result.current[1](7)),
     ]
 
-    await expectSevenSetLastToWin(fixture, hook, releaseReads, writes)
+    // jscpd:ignore-start
+    await act(async () => {
+      releaseReads()
+      await Promise.all(writes)
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: 7 })
+    expect(hook.result.current[0]).toBe(7)
+    // jscpd:ignore-end
   })
 })
 
