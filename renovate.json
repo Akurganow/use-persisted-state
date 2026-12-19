@@ -1,10 +1,56 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "enabled": false,
+  "extends": [
+    "config:best-practices",
+    "schedule:weekly",
+    ":semanticCommits",
+    ":semanticCommitTypeAll(chore)"
+  ],
   "description": [
-    "Dependency updates are handled by Dependabot (.github/dependabot.yml).",
-    "Running both bots produces competing pull requests for the same dependency.",
-    "This file is kept rather than deleted: with no config present Renovate falls",
-    "back to its defaults and re-runs onboarding, so disabling has to be explicit."
+    "Conventional commits drive the released version, so a dependency update must not read as a feature or a fix.",
+    ":semanticCommitTypeAll(chore) overrides config:recommended inside config:best-practices, which gives runtime dependencies the fix type."
+  ],
+  "internalChecksFilter": "strict",
+  "prConcurrentLimit": 5,
+  "packageRules": [
+    {
+      "description": [
+        "A version younger than 7 days gets no pull request. This rule raises the 3 days that security:minimumReleaseAgeNpm in config:best-practices gives npm.",
+        "It names update types instead of setting a top-level age, because a top-level age also reaches lock file maintenance. That update has no release date, so with internalChecksFilter strict its branch would never be created."
+      ],
+      "matchUpdateTypes": ["major", "minor", "patch", "digest"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "One pull request per toolchain instead of one per package: these move together.",
+      "matchPackageNames": ["@types/**"],
+      "groupName": "types"
+    },
+    {
+      "matchPackageNames": ["jest", "jest-*", "ts-jest", "@types/jest"],
+      "groupName": "jest"
+    },
+    {
+      "matchPackageNames": ["react", "react-dom", "@types/react", "@types/react-dom", "@testing-library/**"],
+      "groupName": "react"
+    },
+    {
+      "matchPackageNames": ["vite", "@vitejs/**", "typescript", "@biomejs/**"],
+      "groupName": "build-tooling"
+    },
+    {
+      "matchPackageNames": ["release-it", "@release-it/**"],
+      "groupName": "release-tooling"
+    },
+    {
+      "description": "ts-jest declares a TypeScript range below 7, and taking 7 would need --legacy-peer-deps or an overrides entry, which this repository forbids.",
+      "matchPackageNames": ["typescript"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "semanticCommitType": "ci"
+    }
   ]
 }
