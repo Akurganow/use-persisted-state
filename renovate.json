@@ -18,7 +18,7 @@
         "A version younger than 7 days gets no pull request. This rule raises the 3 days that security:minimumReleaseAgeNpm in config:best-practices gives npm.",
         "It names update types instead of setting a top-level age, because a top-level age also reaches lock file maintenance. That update has no release date, so with internalChecksFilter strict its branch would never be created."
       ],
-      "matchUpdateTypes": ["major", "minor", "patch"],
+      "matchUpdateTypes": ["major", "minor", "patch", "digest"],
       "minimumReleaseAge": "7 days"
     },
     {
