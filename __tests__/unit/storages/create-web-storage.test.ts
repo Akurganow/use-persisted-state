@@ -238,6 +238,34 @@ describe('create-web-storage', function () {
       globalThis.dispatchEvent(event)
     }
 
+    // The adapter knows only the keys it has seen hold a value, so it reads `known` before the case starts.
+    function createAdapterKnowingKey(): { area: globalThis.Storage; adapter: ReturnType<typeof createWebStorage> } {
+      const area = createMemoryArea({ known: 'value' })
+      const adapter = createWebStorage(area)
+
+      adapter.get('known')
+
+      return { area, adapter }
+    }
+
+    // Another document writes a key the adapter never saw, then clears the area. The case's own steps must have left the
+    // adapter knowing no key that holds a value, so the clear has nothing to report.
+    function expectClearReportsNothing(area: globalThis.Storage, adapter: ReturnType<typeof createWebStorage>): void {
+      const listener = vi.fn()
+
+      adapter.onChanged.addListener(listener)
+
+      try {
+        area.setItem('other', 'value')
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+
+        expect(listener).not.toHaveBeenCalled()
+      } finally {
+        adapter.onChanged.removeListener(listener)
+      }
+    }
+
     test('should report every key it knew held a value as removed by a clear', function () {
       const area = createMemoryArea({ first: 'one', second: 'two', untouched: 'three' })
       const clearedStorage = createWebStorage(area)
@@ -266,21 +294,11 @@ describe('create-web-storage', function () {
     test('should not report a clear for a key that held nothing', function () {
       const area = createMemoryArea({ removed: 'value' })
       const clearedStorage = createWebStorage(area)
-      const listener = vi.fn()
 
       clearedStorage.get(['absent', 'removed'])
       clearedStorage.remove('removed')
-      clearedStorage.onChanged.addListener(listener)
 
-      try {
-        area.setItem('other', 'value')
-        area.clear()
-        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
-
-        expect(listener).not.toHaveBeenCalled()
-      } finally {
-        clearedStorage.onChanged.removeListener(listener)
-      }
+      expectClearReportsNothing(area, clearedStorage)
     })
 
     // Events are queued tasks, so the area can already hold a write made after the
@@ -334,11 +352,9 @@ describe('create-web-storage', function () {
     // type names no key and no clear, so acting on it either way reports something
     // that did not happen. The stale key makes a wrongly honoured clear observable.
     test('should ignore a storage event that carries no key at all', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const keyedStorage = createWebStorage(area)
+      const { area, adapter: keyedStorage } = createAdapterKnowingKey()
       const listener = vi.fn()
 
-      keyedStorage.get('known')
       keyedStorage.onChanged.addListener(listener)
 
       try {
@@ -361,11 +377,9 @@ describe('create-web-storage', function () {
     // without it cannot say which area was emptied, and `new StorageEvent('storage')`
     // with no init has a null key, so honouring it would empty every adapter's state.
     test('should act on a clear only when it names the area', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const clearedStorage = createWebStorage(area)
+      const { area, adapter: clearedStorage } = createAdapterKnowingKey()
       const listener = vi.fn()
 
-      clearedStorage.get('known')
       clearedStorage.onChanged.addListener(listener)
 
       try {
@@ -383,53 +397,27 @@ describe('create-web-storage', function () {
     })
 
     test('should forget a key that get finds absent', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const clearedStorage = createWebStorage(area)
-      const listener = vi.fn()
+      const { area, adapter: clearedStorage } = createAdapterKnowingKey()
 
-      clearedStorage.get('known')
       area.removeItem('known')
       clearedStorage.get('known')
-      clearedStorage.onChanged.addListener(listener)
 
-      try {
-        area.setItem('other', 'value')
-        area.clear()
-        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
-
-        expect(listener).not.toHaveBeenCalled()
-      } finally {
-        clearedStorage.onChanged.removeListener(listener)
-      }
+      expectClearReportsNothing(area, clearedStorage)
     })
 
     test('should forget a key that remove finds absent', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const clearedStorage = createWebStorage(area)
-      const listener = vi.fn()
+      const { area, adapter: clearedStorage } = createAdapterKnowingKey()
 
-      clearedStorage.get('known')
       area.removeItem('known')
       clearedStorage.remove('known')
-      clearedStorage.onChanged.addListener(listener)
 
-      try {
-        area.setItem('other', 'value')
-        area.clear()
-        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
-
-        expect(listener).not.toHaveBeenCalled()
-      } finally {
-        clearedStorage.onChanged.removeListener(listener)
-      }
+      expectClearReportsNothing(area, clearedStorage)
     })
 
     test('should report a cleared key once, not again on a later clear', function () {
-      const area = createMemoryArea({ known: 'value' })
-      const clearedStorage = createWebStorage(area)
+      const { area, adapter: clearedStorage } = createAdapterKnowingKey()
       const listener = vi.fn()
 
-      clearedStorage.get('known')
       clearedStorage.onChanged.addListener(listener)
 
       try {

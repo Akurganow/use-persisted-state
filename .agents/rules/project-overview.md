@@ -31,6 +31,7 @@ compatibility checks described in [packaging](../../docs/packaging.md).
 | Test | `npm test` |
 | Type check | `npm run typecheck` |
 | Lint | `npm run lint` |
+| Find copied code | `npm run lint:duplicates` |
 | Build | `npm run build` |
 | Check the published package | `npm run check:package` (needs `npm run build` first) |
 | Demo dev server | `npm run demo` |
@@ -39,6 +40,10 @@ compatibility checks described in [packaging](../../docs/packaging.md).
 without checking them, so a type error in a test reaches `main` unnoticed without it. `check:package` packs
 a tarball, runs the maintained public and compatibility smoke matrix, then checks the wrapper
 declarations, `publint` and `attw`; see [packaging](../../docs/packaging.md).
+
+`npm ci` installs a lefthook pre-commit hook that runs `lint` and `lint:duplicates`. The hook lives in the
+clone's shared `.git`, so it runs in every worktree. `npm ci --ignore-scripts` installs no hook, and CI
+installs that way.
 
 ### Versioning
 

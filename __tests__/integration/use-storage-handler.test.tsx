@@ -3,7 +3,7 @@ import useStorageHandler from '../../src/utils/use-storage-handler'
 import type { StorageChange, StorageChangeEvent, StorageChangeListener } from '../../src/@types/storage'
 import { INITIAL_SOURCE, type ValueSource } from '../../src/utils/get-persisted-value'
 import parsePersistedEntry from '../../src/utils/parse-persisted-entry'
-import type { MockInstance } from 'vitest'
+import type { Mock, MockInstance } from 'vitest'
 
 const storageKey = 'persisted_state_hook:test'
 const itemKey = 'foo'
@@ -128,43 +128,35 @@ describe('use-storage-handler', () => {
       consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
     })
 
-    test('reports an entry that will not parse', () => {
+    function deliverEntry(newValue: string): Mock {
       const { options, fire } = createSpyChanges()
       const applyValue = vi.fn()
 
       renderHook(() => useStorageHandler<string>(itemKey, applyValue, 'initial', valueSource, options))
 
       act(() => {
-        fire({ [storageKey]: { oldValue: null, newValue: 'not json' } })
+        fire({ [storageKey]: { oldValue: null, newValue } })
       })
+
+      return applyValue
+    }
+
+    test('reports an entry that will not parse', () => {
+      const applyValue = deliverEntry('not json')
 
       expect(consoleError).toHaveBeenCalled()
       expect(applyValue).not.toHaveBeenCalled()
     })
 
     test('reports a non-object JSON entry', () => {
-      const { options, fire } = createSpyChanges()
-      const applyValue = vi.fn()
-
-      renderHook(() => useStorageHandler<string>(itemKey, applyValue, 'initial', valueSource, options))
-
-      act(() => {
-        fire({ [storageKey]: { oldValue: null, newValue: '5' } })
-      })
+      const applyValue = deliverEntry('5')
 
       expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(TypeError))
       expect(applyValue).not.toHaveBeenCalled()
     })
 
     test('says nothing about an entry that simply does not carry the key', () => {
-      const { options, fire } = createSpyChanges()
-      const applyValue = vi.fn()
-
-      renderHook(() => useStorageHandler<string>(itemKey, applyValue, 'initial', valueSource, options))
-
-      act(() => {
-        fire({ [storageKey]: { oldValue: null, newValue: JSON.stringify({ other: 'value' }) } })
-      })
+      const applyValue = deliverEntry(JSON.stringify({ other: 'value' }))
 
       expect(consoleError).not.toHaveBeenCalled()
       expect(applyValue).not.toHaveBeenCalled()

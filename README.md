@@ -322,6 +322,7 @@ function Counter() {
 
 The [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md) is similar to the WebExtensions `browser.storage` API, with a few differences. Any object implementing it works:
 
+<!-- jscpd:ignore-start -->
 ```jsx
 import { definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 
@@ -346,6 +347,7 @@ function Counter() {
   return <button onClick={() => setCount(count + 1)}>{count}</button>
 }
 ```
+<!-- jscpd:ignore-end -->
 
 This storage is synchronous. If its methods return promises, use `useAsyncPersistedState` with the definition instead.
 
@@ -396,6 +398,7 @@ itself an `AggregateError` when several listeners threw.
 - If your extension runs only in Chromium-based browsers, you can use this adapter without the polyfill.
 - You must declare the "storage" permission in the [extension manifest](https://developer.chrome.com/docs/extensions/reference/manifest) to use this adapter.
 
+<!-- jscpd:ignore-start -->
 ```jsx
 import { definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
 import { local } from '@plq/use-persisted-state/storages/chrome-storage'
@@ -408,6 +411,7 @@ function Counter() {
   return <button onClick={() => setCount(count + 1).catch(console.error)}>{count}</button>
 }
 ```
+<!-- jscpd:ignore-end -->
 
 ## Server-side rendering
 

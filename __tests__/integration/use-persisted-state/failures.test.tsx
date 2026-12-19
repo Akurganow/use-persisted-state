@@ -136,21 +136,32 @@ describe('write failures', () => {
     expect(consoleError).not.toHaveBeenCalled()
   })
 
+  /** Mounts a hook on `gamma`; `writeRequested` sets 'requested' inside `act` and returns what the setter threw. */
+  const mountOnGamma = (definition: PersistedStateDefinition) => {
+    const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
+    const writeRequested = (): unknown => {
+      let thrownBySetter: unknown
+
+      act(() => {
+        thrownBySetter = catchThrown(() => result.current[1]('requested'))
+      })
+
+      return thrownBySetter
+    }
+
+    return { result, writeRequested }
+  }
+
   test('propagates a write-time backend get failure unchanged, and shows the value held before the set', () => {
     const failure = new Error('get failed')
     const { get, set, definition } = setupSync()
-    const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
-    let thrownBySetter: unknown
+    const { result, writeRequested } = mountOnGamma(definition)
 
     get.mockImplementationOnce(() => {
       throw failure
     })
 
-    act(() => {
-      thrownBySetter = catchThrown(() => result.current[1]('requested'))
-    })
-
-    expect(thrownBySetter).toBe(failure)
+    expect(writeRequested()).toBe(failure)
     expect(result.current[0]).toBe('initial')
     expect(set).not.toHaveBeenCalled()
   })
@@ -158,18 +169,13 @@ describe('write failures', () => {
   test('propagates a backend set failure unchanged, and shows the value held before the set', () => {
     const failure = new Error('set failed')
     const { set, definition } = setupSync()
-    const { result } = renderHook(() => usePersistedState(definition, 'gamma', 'initial'))
-    let thrownBySetter: unknown
+    const { result, writeRequested } = mountOnGamma(definition)
 
     set.mockImplementationOnce(() => {
       throw failure
     })
 
-    act(() => {
-      thrownBySetter = catchThrown(() => result.current[1]('requested'))
-    })
-
-    expect(thrownBySetter).toBe(failure)
+    expect(writeRequested()).toBe(failure)
     expect(result.current[0]).toBe('initial')
   })
 

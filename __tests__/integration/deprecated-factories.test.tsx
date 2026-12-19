@@ -1,12 +1,14 @@
 import React from 'react'
 import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
+import type { RenderResult } from '@testing-library/react'
 
 import createDefaultPersistedState, { createAsyncPersistedState, createPersistedState } from '../../src'
-import type { AsyncStorage, Storage, StorageChangeListener } from '../../src'
+import type { AsyncStorage, Storage } from '../../src'
 
 import storage from '../../src/storages/local-storage'
 import { local as asyncStorage } from '../../src/storages/browser-storage'
-import { countRenders, createCountingStorage, settle } from '../helpers/render-loop'
+import { createChangeListeners } from '../helpers/change-listeners'
+import { expectOneLoadThatSettles } from '../helpers/render-loop'
 
 const [useDeprecatedSyncState, clearSync] = createDefaultPersistedState('test', storage)
 const [useDeprecatedAsyncState, clearAsync] = createDefaultPersistedState('test', asyncStorage)
@@ -46,6 +48,27 @@ const ClearButton = ({ testId }: { testId: string }) => (
 )
 
 describe('Integration Tests', () => {
+  const initialValue = 0
+  const testComponentId = 'test_count_component'
+  const testButtonId = 'test_count_button'
+
+  /**
+   * Renders the counter after the controls the case rendered, so it must read what they share through storage.
+   * Expects it to show the initial value, and one more after a click on the button with `testButtonId`.
+   */
+  function renderCounterAndIncrement(testButton: RenderResult): () => string | null {
+    const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
+    const shown = (): string | null => testComponent.getByTestId(testComponentId).textContent
+
+    expect(shown()).toBe(String(initialValue))
+
+    act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
+
+    expect(shown()).toBe(String(initialValue + 1))
+
+    return shown
+  }
+
   test('should create async hook if provided async storage', async function () {
     const { result } = renderHook(() => useDeprecatedAsyncState('foo', 'bar'))
     const [, setValue] = result.current
@@ -65,25 +88,10 @@ describe('Integration Tests', () => {
   })
 
   test('Component should rerender from change to local storage', () => {
-    const initialValue = 0
-    const testComponentId = 'test_count_component'
-    const testButtonId = 'test_count_button'
-
-    const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
-    const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
-
-    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
-
-    act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
-
-    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue + 1))
+    renderCounterAndIncrement(render(<IncrementButton initialValue={initialValue} testId={testButtonId} />))
   })
 
   test('Component should render with persisted state', () => {
-    const initialValue = 0
-    const testComponentId = 'test_count_component'
-    const testButtonId = 'test_count_button'
-
     const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
 
     act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
@@ -94,66 +102,39 @@ describe('Integration Tests', () => {
   })
 
   test('Should clear persisted state', () => {
-    const initialValue = 0
-    const testComponentId = 'test_count_component'
-    const testButtonId = 'test_count_button'
     const clearButtonId = 'test_clear_button'
 
     const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
     const clearButton = render(<ClearButton testId={clearButtonId} />)
-    const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
-
-    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
-
-    act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
-
-    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue + 1))
+    const shown = renderCounterAndIncrement(testButton)
 
     act(() => fireEvent.click(clearButton.getByTestId(clearButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
+    expect(shown()).toBe(String(initialValue))
   })
 
   test('Should change state when set initial value', () => {
-    const initialValue = 0
-    const testComponentId = 'test_count_component'
-    const testButtonId = 'test_count_button'
     const testInitialButtonId = 'test_count_initial_button'
 
     const testButton = render(<SetButton initialValue={initialValue} testId={testButtonId} value={initialValue + 1} />)
     const testInitialButton = render(
       <SetButton initialValue={initialValue} testId={testInitialButtonId} value={initialValue} />,
     )
-    const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
-
-    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
-
-    act(() => fireEvent.click(testButton.getByTestId(testButtonId)))
-
-    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue + 1))
+    const shown = renderCounterAndIncrement(testButton)
 
     act(() => fireEvent.click(testInitialButton.getByTestId(testInitialButtonId)))
 
-    expect(testComponent.getByTestId(testComponentId).textContent).toBe(String(initialValue))
+    expect(shown()).toBe(String(initialValue))
   })
 })
 
 describe('an asynchronous hook whose definition is created during render', () => {
   test('createAsyncPersistedState called in the component body loads once and settles', async () => {
-    const { storage: countingStorage, reads } = createCountingStorage()
-    const renders = countRenders()
-    const { result } = renderHook(() => {
-      renders.render()
+    await expectOneLoadThatSettles(countingStorage => {
       const [useBodyState] = createAsyncPersistedState('x', countingStorage)
 
       return useBodyState('k', { a: 0 })
     })
-
-    await waitFor(() => expect(result.current[0]).toEqual({ a: 1 }))
-    await settle()
-
-    expect(renders.count()).toBe(2)
-    expect(reads()).toBe(1)
   })
 })
 
@@ -171,16 +152,7 @@ function createReportingStorages(values: { [name: string]: string }): {
 
   for (const [name, value] of Object.entries(values)) stored[toEntry(name)] = JSON.stringify({ k: value })
 
-  const listeners = new Set<StorageChangeListener>()
-  const onChanged = {
-    addListener: (listener: StorageChangeListener): void => {
-      listeners.add(listener)
-    },
-    removeListener: (listener: StorageChangeListener): void => {
-      listeners.delete(listener)
-    },
-    hasListener: (listener: StorageChangeListener): boolean => listeners.has(listener),
-  }
+  const { listeners, onChanged } = createChangeListeners()
 
   return {
     sync: { get: () => ({ ...stored }), set: () => undefined, remove: () => undefined, onChanged },

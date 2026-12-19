@@ -1,11 +1,11 @@
-import { act } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 
 import type { AsyncStorage } from '../../src'
 
 const LOOP_GUARD = 50
 
 // A render loop would repeat for as long as the test waits; the guard turns it into a failure.
-export const countRenders = (): { render: () => void; count: () => number } => {
+const countRenders = (): { render: () => void; count: () => number } => {
   let renders = 0
 
   return {
@@ -18,7 +18,7 @@ export const countRenders = (): { render: () => void; count: () => number } => {
 }
 
 /** Waits 50 ms inside `act`, so promises and state updates the hook started finish before the test asserts. */
-export const settle = (): Promise<void> => act(() => new Promise<void>(resolve => setTimeout(resolve, 50)))
+const settle = (): Promise<void> => act(() => new Promise<void>(resolve => setTimeout(resolve, 50)))
 
 const COUNTING_ENTRY = 'persisted_state_hook:x'
 
@@ -27,7 +27,7 @@ const COUNTING_ENTRY = 'persisted_state_hook:x'
  * detecting the storage's kind calls nothing and every counted read is the hook's. The entry belongs to the name
  * `'x'`, so a caller must name its definition or factory `'x'`.
  */
-export const createCountingStorage = (): { storage: AsyncStorage; reads: () => number } => {
+const createCountingStorage = (): { storage: AsyncStorage; reads: () => number } => {
   let reads = 0
   const storage: AsyncStorage = {
     get: async () => {
@@ -41,4 +41,27 @@ export const createCountingStorage = (): { storage: AsyncStorage; reads: () => n
   }
 
   return { storage, reads: () => reads }
+}
+
+/**
+ * Renders `readState` over a storage from `createCountingStorage`, and expects the hook to show the stored `{ a: 1 }`
+ * after one read and two renders, then to stay settled. `readState` builds its definition or factory in the render,
+ * named `'x'`, and reads the key `k`.
+ */
+export async function expectOneLoadThatSettles(
+  readState: (storage: AsyncStorage) => [unknown, unknown],
+): Promise<void> {
+  const { storage, reads } = createCountingStorage()
+  const renders = countRenders()
+  const { result } = renderHook(() => {
+    renders.render()
+
+    return readState(storage)
+  })
+
+  await waitFor(() => expect(result.current[0]).toEqual({ a: 1 }))
+  await settle()
+
+  expect(renders.count()).toBe(2)
+  expect(reads()).toBe(1)
 }

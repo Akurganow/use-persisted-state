@@ -6,6 +6,8 @@ import { renderHook, render, act } from '@testing-library/react'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
 import { setupSync } from './fixtures'
 import { countItemSerializations } from '../../helpers/count-item-serializations'
+import { expectEveryHookToShow } from '../../helpers/expect-every-hook-to-show'
+import { renderUnderActivity } from '../../helpers/render-harness'
 
 describe('hook defined correctly', () => {
   const definition = definePersistedState('test', storage)
@@ -230,16 +232,11 @@ describe('an updater given while <Activity> hides the hook', () => {
   ])("starts from another hook's write of the same key, hidden $hiding", async ({ firstMode }) => {
     const { readEntry, definition } = setupSync({ a: 1 })
     const held: { setter: UsePersistedState<number>[1] } = { setter: () => undefined }
-    const view = (mode: 'visible' | 'hidden') => (
-      <React.Activity mode={mode}>
-        <SetterHolder definition={definition} held={held} />
-      </React.Activity>
-    )
-    const { rerender } = render(view(firstMode))
+    const rerenderIn = renderUnderActivity(() => <SetterHolder definition={definition} held={held} />, firstMode)
     const other = renderHook(() => usePersistedState<number>(definition, 'a', 0))
 
     // Hides the hook of the row that mounted visible.
-    rerender(view('hidden'))
+    rerenderIn('hidden')
 
     // For the row hidden from its mount: waits for the first microtask after the render. Until then, a hook that has
     // not listened yet starts an updater from the value it holds.
@@ -280,7 +277,7 @@ describe('hooks that share one entry', () => {
     // The write parses the entry it merges into afresh, so it never hands storage an object a hook holds.
     expect(parsesOf(before)).toBe(2)
     expect(parsesOf(after)).toBe(1)
-    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(5).fill('after'))
+    expectEveryHookToShow(hooks, 'after')
   })
 
   test('serialize an item once on mount and once per change, however many hooks hold its key', () => {
@@ -303,7 +300,7 @@ describe('hooks that share one entry', () => {
     })
 
     expect(countItemSerializations(stringify)).toBe(1)
-    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(3).fill({ marker: 'item', count: 2 }))
+    expectEveryHookToShow(hooks, { marker: 'item', count: 2 })
   })
 
   test('keep a value a hook mutates in place out of the entry a sibling writes', () => {

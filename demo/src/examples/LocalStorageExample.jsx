@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/local-storage'
+import { CounterButtons } from '../counter-buttons'
 import { logStorage } from '../storage-log'
 
 // Demo only: shows each call to this storage in the log below.
@@ -26,38 +27,7 @@ function Actions() {
           <option value="number">Number</option>
         </select>
       </div>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount - 1)
-        }}
-      >
-        -
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          clearPersistedState(localExample)
-        }}
-      >
-        Clear
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(initialValue)
-        }}
-      >
-        Initial
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount + 1)
-        }}
-      >
-        +
-      </button>
+      <CounterButtons setCount={setCount} initialValue={initialValue} clear={() => clearPersistedState(localExample)} />
     </div>
   )
 }

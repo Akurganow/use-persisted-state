@@ -7,6 +7,7 @@ import { flushPendingWork } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
 import { createFakeAsyncStorage, setupAsync, visit } from './fixtures'
 import { countItemSerializations } from '../../helpers/count-item-serializations'
+import { expectEveryHookToShow } from '../../helpers/expect-every-hook-to-show'
 
 describe('hook defined correctly', () => {
   const definition = definePersistedState('test', storage)
@@ -265,7 +266,7 @@ describe('hooks that share one entry', () => {
     // The write parses the entry it merges into afresh, so it never hands storage an object a hook holds.
     expect(parsesOf(before)).toBe(2)
     expect(parsesOf(after)).toBe(1)
-    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(5).fill('after'))
+    expectEveryHookToShow(hooks, 'after')
   })
 
   test('serialize an item once on mount and once per change, however many hooks hold its key', async () => {
@@ -287,7 +288,7 @@ describe('hooks that share one entry', () => {
     await flushPendingWork()
 
     expect(countItemSerializations(stringify)).toBe(1)
-    expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(3).fill({ marker: 'item', count: 2 }))
+    expectEveryHookToShow(hooks, { marker: 'item', count: 2 })
   })
 
   test('keep a value a hook mutates in place out of the entry a sibling writes', async () => {

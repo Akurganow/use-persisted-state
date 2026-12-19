@@ -3,17 +3,11 @@ import storage from '../../../src/storages/local-storage'
 import React, { Profiler, useEffect, useLayoutEffect, useState } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
-import { LayoutSetter } from '../../helpers/layout-setter'
+import { expectPreviousKeyWrittenAlone } from '../../helpers/expect-previous-key-written-alone'
+import { LayoutRecorder } from '../../helpers/layout-recorder'
+import { LayoutSetterParent } from '../../helpers/layout-setter'
 import { catchThrown } from '../../helpers/outcomes'
 import { createFakeSyncStorage, setupSync } from './fixtures'
-
-const ShownRecorder = ({ itemKey, value, shown }: { itemKey: string; value: number; shown: string[] }) => {
-  useLayoutEffect(() => {
-    shown.push(`${itemKey}=${value}`)
-  }, [itemKey, value, shown])
-
-  return null
-}
 
 const FirstRenderParent = ({
   definition,
@@ -26,7 +20,7 @@ const FirstRenderParent = ({
 }) => {
   const [value] = usePersistedState<number>(definition, itemKey, 0)
 
-  return <ShownRecorder itemKey={itemKey} value={value} shown={shown} />
+  return <LayoutRecorder itemKey={itemKey} value={value} shown={shown} />
 }
 
 describe('changing key', () => {
@@ -124,9 +118,7 @@ describe('changing key', () => {
 
     // The setter still writes the key it was handed out for, from that key's own value; `b` is what this
     // hook shows now, and it does not even flash another value on the way.
-    expect(readEntry()).toEqual({ a: 11, b: 20 })
-    expect(result.current[0]).toBe(20)
-    expect(rendered.filter(value => value !== 20)).toEqual([])
+    expectPreviousKeyWrittenAlone(readEntry(), result.current[0], rendered)
   })
 
   test('shows the new key stored value from the first render with that key', () => {
@@ -427,26 +419,6 @@ describe('a lazy initial value of a key the hook has left', () => {
 
 type Item = { n: number }
 
-const LayoutSetterParent = ({
-  definition,
-  itemKey,
-  value,
-  onRender,
-  onError,
-}: {
-  definition: PersistedStateDefinition
-  itemKey: string
-  value: Item
-  onRender: (shown: Item) => void
-  onError: (error: unknown) => void
-}) => {
-  const [shown, setValue] = usePersistedState<Item>(definition, itemKey, { n: 0 })
-
-  onRender(shown)
-
-  return <LayoutSetter itemKey={itemKey} atKey="b" setValue={setValue} value={value} onError={onError} />
-}
-
 describe('a value set in a layout effect of the commit that changes the key', () => {
   const seed = { a: { n: 1 }, b: { n: 2 } }
 
@@ -458,7 +430,7 @@ describe('a value set in a layout effect of the commit that changes the key', ()
     const errors: unknown[] = []
     const parent = (itemKey: string) => (
       <LayoutSetterParent
-        definition={definition}
+        readState={key => usePersistedState<Item>(definition, key, { n: 0 })}
         itemKey={itemKey}
         value={value}
         onRender={rendered => {

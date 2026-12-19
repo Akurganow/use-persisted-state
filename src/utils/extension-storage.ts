@@ -1,4 +1,4 @@
-import type { StorageChange, StorageChangeEvent } from '../@types/storage'
+import type { AsyncStorage, StorageChange, StorageChangeEvent } from '../@types/storage'
 import { type ChangeNotifier, createChangeNotifier } from './change-notifier'
 
 const TRACKED_AREAS = ['local', 'sync', 'managed'] as const
@@ -17,7 +17,21 @@ export function toStoredValue(value: unknown): string | null | undefined {
   return typeof value === 'string' ? value : null
 }
 
-export function toStorageChanges(changes: { [key: string]: { oldValue?: unknown; newValue?: unknown } }): {
+type ExtensionStorageChanges = { [key: string]: { oldValue?: unknown; newValue?: unknown } }
+
+/** The part of a `StorageArea` the adapters call, in its promise form. */
+interface ExtensionStorageArea {
+  get(keys: string | string[]): Promise<{ [key: string]: unknown }>
+  set(items: { [key: string]: string }): Promise<void>
+  remove(keys: string | string[]): Promise<void>
+}
+
+/** `chrome.storage` or `browser.storage`, typed here because core code must not name either global. */
+export type ExtensionStorageNamespace = { [area in Area]: ExtensionStorageArea } & {
+  onChanged: { addListener(listener: (changes: ExtensionStorageChanges, area: string) => void): void }
+}
+
+export function toStorageChanges(changes: ExtensionStorageChanges): {
   [key: string]: StorageChange
 } {
   return Object.fromEntries(
@@ -57,4 +71,32 @@ export function createListenerRegistry(): ListenerRegistry {
       return notifiers[area].onChanged
     },
   }
+}
+
+/**
+ * Builds the `local`, `sync` and `managed` adapters of one extension's storage. It registers the extension's one
+ * `onChanged` listener and reads each area once, when called.
+ */
+export function createExtensionStorages(storage: ExtensionStorageNamespace): { [area in Area]: AsyncStorage } {
+  const registry = createListenerRegistry()
+
+  storage.onChanged.addListener((changes, area) => {
+    registry.fire(toStorageChanges(changes), area)
+  })
+
+  // Called through the area: a torn-off `StorageArea` method throws `Illegal invocation` in Chrome, also when Chrome
+  // 148 or later provides `browser`. `get` stays `async` so asking whether this storage is asynchronous costs no
+  // round trip to the extension.
+  const createStorage = (area: Area): AsyncStorage => {
+    const storageArea = storage[area]
+
+    return {
+      get: async keys => toStoredItems(await storageArea.get(keys)),
+      set: items => storageArea.set(items),
+      remove: keys => storageArea.remove(keys),
+      onChanged: registry.createOnChanged(area),
+    }
+  }
+
+  return { local: createStorage('local'), sync: createStorage('sync'), managed: createStorage('managed') }
 }

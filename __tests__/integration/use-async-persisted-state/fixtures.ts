@@ -1,4 +1,6 @@
+import { act } from '@testing-library/react'
 import { definePersistedState } from '../../../src'
+import type { UseAsyncPersistedState } from '../../../src/@types/hook'
 import type { AsyncStorage, StorageChange, StorageChangeListener } from '../../../src/@types/storage'
 import { flushPendingWork } from '../../helpers/render-harness'
 
@@ -265,4 +267,11 @@ export function setupAsync(item?: object, options: Omit<FakeAsyncStorageOptions,
 export async function visit(hook: { rerender: (props: { itemKey: string }) => void }, itemKey: string): Promise<void> {
   hook.rerender({ itemKey })
   await flushPendingWork()
+}
+
+/** Calls `setter` inside `act` with an updater that adds one, and waits for its write to land. */
+export async function landIncrement(setter: UseAsyncPersistedState<number>[1]): Promise<void> {
+  await act(async () => {
+    await setter(previous => previous + 1)
+  })
 }
