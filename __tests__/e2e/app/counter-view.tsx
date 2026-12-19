@@ -1,6 +1,6 @@
 import React from 'react'
 
-/** What both pages show; the tests find the count by the `status` role of `<output>`. */
+/** What both pages show. The tests find the count by the `status` role of `<output>`. */
 export function CounterView({
   count,
   setCount,

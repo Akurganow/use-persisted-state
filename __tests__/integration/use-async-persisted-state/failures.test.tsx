@@ -72,16 +72,18 @@ function renderInActivity(definition: AsyncPersistedStateDefinition) {
   }
 }
 
-/** Loads a hook on `a` over `item`, on an adapter that does not report its own writes, then fails the next `set`. */
-async function renderWithFailingSet(item: { a: number }, options: { deferredReads?: number } = {}) {
+/**
+ * Loads a hook on `a` over `item`, on an adapter that does not report its own writes, then makes the next `set`
+ * reject with `failure`.
+ */
+async function renderWithFailingSet(failure: Error, item: { a: number }, options: { deferredReads?: number } = {}) {
   const fixture = setupAsync(item, { ...options, ownChanges: 'unreported' })
   const { result } = renderHook(() => useAsyncPersistedState<number>(fixture.definition, 'a', 0))
-  const failure = new Error('set failed')
 
   await flushPendingWork()
   fixture.rejectNextSet(failure)
 
-  return { ...fixture, result, failure }
+  return { ...fixture, result }
 }
 
 describe('write failures', () => {
@@ -266,6 +268,7 @@ describe('write failures', () => {
     await flushPendingWork()
     set.mockRejectedValueOnce(failure)
 
+    // Repeats the steps of 'propagates a write-time backend get failure, rolls back, and recovers the queue' above.
     // jscpd:ignore-start
     await act(async () => {
       await expect(result.current[1]('requested')).rejects.toBe(failure)
@@ -283,7 +286,8 @@ describe('write failures', () => {
   })
 
   test('shows its confirmed value once a write fails, not a change nobody reported', async () => {
-    const { entryKey, stored, readEntry, result, failure } = await renderWithFailingSet({ a: 5 })
+    const failure = new Error('set failed')
+    const { entryKey, stored, readEntry, result } = await renderWithFailingSet(failure, { a: 5 })
 
     // Another writer changes the entry without a report. Only a read could tell the hook 6.
     stored[entryKey] = JSON.stringify({ a: 6 })
@@ -320,7 +324,8 @@ describe('write failures', () => {
   })
 
   test('shows the value from before a failed updater at once, and lands the next updater on it', async () => {
-    const { readEntry, result, failure } = await renderWithFailingSet({ a: 10 })
+    const failure = new Error('set failed')
+    const { readEntry, result } = await renderWithFailingSet(failure, { a: 10 })
 
     await act(async () => {
       await expect(result.current[1](previous => previous + 1)).rejects.toBe(failure)
@@ -338,7 +343,8 @@ describe('write failures', () => {
   test('starts an updater given after a failed set from the value it shows, not from a change nobody reported', async () => {
     // Fails if the failed set drops the confirmed value, so the updater starts from what storage holds: it stores 51.
     // Below, storage moves to 50 while the hook shows 10, so the two starting points give different results.
-    const { entryKey, stored, readEntry, result, failure } = await renderWithFailingSet({ a: 10 })
+    const failure = new Error('set failed')
+    const { entryKey, stored, readEntry, result } = await renderWithFailingSet(failure, { a: 10 })
 
     await act(async () => {
       await expect(result.current[1](7)).rejects.toBe(failure)
@@ -355,8 +361,10 @@ describe('write failures', () => {
 
   test('shows a change nobody reported once a later report of the entry brings it, after a failed write', async () => {
     // Fails if the failed write keeps the hook from applying a later report: it stays on 5.
-    const { entryKey, stored, writeExternally, result, failure } = await renderWithFailingSet({ a: 5 })
+    const failure = new Error('set failed')
+    const { entryKey, stored, writeExternally, result } = await renderWithFailingSet(failure, { a: 5 })
 
+    // Repeats the steps of 'shows its confirmed value once a write fails, not a change nobody reported' above.
     // jscpd:ignore-start
     stored[entryKey] = JSON.stringify({ a: 6 })
 
@@ -445,7 +453,9 @@ describe('write failures', () => {
   ])(
     'shows the initial value once the write of %s fails while the load is held, then the load',
     async (_name, newState) => {
-      const { readEntry, releaseAndSettle, result, failure } = await renderWithFailingSet(
+      const failure = new Error('set failed')
+      const { readEntry, releaseAndSettle, result } = await renderWithFailingSet(
+        failure,
         { a: 10 },
         { deferredReads: 1 },
       )
@@ -466,7 +476,8 @@ describe('write failures', () => {
   )
 
   test('replays the sets made after a failed write on its confirmed value', async () => {
-    const { entryKey, stored, readEntry, result, failure } = await renderWithFailingSet({ a: 5 })
+    const failure = new Error('set failed')
+    const { entryKey, stored, readEntry, result } = await renderWithFailingSet(failure, { a: 5 })
 
     // Another writer changes the entry without a report, so a read after the failure would start the updater from 50.
     stored[entryKey] = JSON.stringify({ a: 50 })
@@ -485,13 +496,15 @@ describe('write failures', () => {
   })
 
   test('keeps showing a later plain value when the write of an earlier waiting updater fails', async () => {
-    const { holdWrites, releaseWrites, readEntry, releaseAndSettle, result, failure } = await renderWithFailingSet(
+    const failure = new Error('set failed')
+    const { holdWrites, releaseWrites, readEntry, releaseAndSettle, result } = await renderWithFailingSet(
+      failure,
       { a: 10 },
       { deferredReads: 1 },
     )
 
-    // The first write fails. The later writes are held, so nothing changes the screen between the failure and the
-    // assertion after it.
+    // The helper made the first write fail. The later writes are held, so nothing changes the screen between the
+    // failure and the assertion after it.
     holdWrites()
 
     // The load is held, so the updaters wait for a value, and the plain 5 shows at once.

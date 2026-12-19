@@ -122,18 +122,20 @@ To fix a clone, move the shared code into one place: a utility in `src/utils/`, 
 [the testing rule](.agents/rules/testing.md#where-a-test-goes) puts shared fixtures. Move only code that
 expresses one policy and changes together, as [DRY](.agents/rules/code-design-best-practices.md#dry) in the
 design rules says. A test helper sets up or acts, and the test asserts: a helper holds no `expect` and no
-value that the test checks.
+value that the test checks. A helper may return what it observed, so the test can assert it.
 
 `.jscpd.json` holds the configuration. These stay out of the check:
 
 - `package-lock.json` and `CHANGELOG.md`, because npm and release-it write them.
 - The repeated examples in `README.md`, between `<!-- jscpd:ignore-start -->` and
   `<!-- jscpd:ignore-end -->`. Each section keeps a complete example that a reader can copy as it is.
-- Tests that repeat another test's steps or assertions, between `// jscpd:ignore-start` and
+- Tests that repeat another test's steps, assertions or table of cases, between `// jscpd:ignore-start` and
   `// jscpd:ignore-end`. Such a test checks the same contract as another, for example the same behaviour of
-  `usePersistedState` and `useAsyncPersistedState`, or ends the way the test before it ends. Each test keeps
-  its own steps and assertions, so it reads without a jump to a helper. The markers go around the later copy
-  only, so the earlier copy stays in the check.
+  `usePersistedState` and `useAsyncPersistedState`. Or it repeats the final steps and assertions of the test
+  before it. Each test keeps its own steps and assertions, so it reads without a jump to a helper.
+  The markers go around the later copy only, so the earlier copy stays in the check. The later copy is the
+  second of two tests in one file, or the copy in `use-async-persisted-state/` when the two hook suites repeat
+  each other. A comment above the markers names the copy they repeat.
 
 Add an exception only with the maintainer's agreement, and write its reason in this list.
 

@@ -77,8 +77,8 @@ export function createListenerRegistry(): ListenerRegistry {
 }
 
 /**
- * Builds the `local`, `sync` and `managed` adapters of one extension's storage. When called, it registers the
- * extension's one `onChanged` listener and looks up each area once, without reading storage.
+ * Builds the `local`, `sync` and `managed` adapters of one extension's storage. It registers the extension's one
+ * `onChanged` listener and looks up each area once, without reading storage.
  */
 export function createExtensionStorages(storage: ExtensionStorageNamespace): { [area in Area]: AsyncStorage } {
   const registry = createListenerRegistry()
@@ -87,9 +87,9 @@ export function createExtensionStorages(storage: ExtensionStorageNamespace): { [
     registry.fire(toStorageChanges(changes), area)
   })
 
-  // Called through the area: a torn-off `StorageArea` method throws `Illegal invocation` in Chrome, also when Chrome
-  // 148 or later provides `browser`. `get` stays `async` so asking whether this storage is asynchronous costs no
-  // round trip to the extension.
+  // Each method is called through its area, because a torn-off `StorageArea` method throws `Illegal invocation` in
+  // Chrome, also when Chrome 148 or later provides `browser`. `get` stays `async` so asking whether this storage is
+  // asynchronous costs no round trip to the extension.
   const createStorage = (area: Area): AsyncStorage => {
     const storageArea = storage[area]
 

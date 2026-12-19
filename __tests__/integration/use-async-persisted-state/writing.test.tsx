@@ -263,6 +263,7 @@ describe('hooks that share one entry', () => {
     const after = stored[entryKey]
 
     // The write parses the entry it merges into afresh, so it never hands storage an object a hook holds.
+    // Repeats the assertions of the same test in use-persisted-state/writing.test.tsx.
     // jscpd:ignore-start
     expect(parsesOf(before)).toBe(2)
     expect(parsesOf(after)).toBe(1)
@@ -288,6 +289,7 @@ describe('hooks that share one entry', () => {
     })
     await flushPendingWork()
 
+    // Repeats the assertions of the same test in use-persisted-state/writing.test.tsx.
     // jscpd:ignore-start
     expect(countItemSerializations(stringify)).toBe(1)
     expect(hooks.map(hook => hook.result.current[0])).toEqual(Array(3).fill({ marker: 'item', count: 2 }))

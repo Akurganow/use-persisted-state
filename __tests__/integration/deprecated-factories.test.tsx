@@ -6,7 +6,7 @@ import type { AsyncStorage, Storage } from '../../src'
 
 import storage from '../../src/storages/local-storage'
 import { local as asyncStorage } from '../../src/storages/browser-storage'
-import { createChangeListeners } from '../helpers/change-listeners'
+import { createChangeListeners } from '../helpers/create-change-listeners'
 import { countRenders, createCountingStorage, settle } from '../helpers/render-loop'
 
 const [useDeprecatedSyncState, clearSync] = createDefaultPersistedState('test', storage)
@@ -102,6 +102,7 @@ describe('Integration Tests', () => {
 
     const testButton = render(<IncrementButton initialValue={initialValue} testId={testButtonId} />)
     const clearButton = render(<ClearButton testId={clearButtonId} />)
+    // Repeats the counter steps of 'Component should rerender from change to local storage' above.
     // jscpd:ignore-start
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 
@@ -127,6 +128,7 @@ describe('Integration Tests', () => {
     const testInitialButton = render(
       <SetButton initialValue={initialValue} testId={testInitialButtonId} value={initialValue} />,
     )
+    // Repeats the counter steps of 'Component should rerender from change to local storage' above.
     // jscpd:ignore-start
     const testComponent = render(<Counter initialValue={initialValue} testId={testComponentId} />)
 

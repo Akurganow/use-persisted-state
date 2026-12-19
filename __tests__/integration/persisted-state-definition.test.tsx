@@ -6,7 +6,7 @@ import { clearPersistedState, definePersistedState, useAsyncPersistedState, useP
 import { local as asyncStorage } from '../../src/storages/browser-storage'
 import syncStorage from '../../src/storages/local-storage'
 import { startWrite } from '../helpers/outcomes'
-import { createChangeListeners } from '../helpers/change-listeners'
+import { createChangeListeners } from '../helpers/create-change-listeners'
 import { countRenders, createCountingStorage, settle } from '../helpers/render-loop'
 
 const SYNC_ENTRY = 'persisted_state_hook:sync-definition'
@@ -193,6 +193,7 @@ describe('an asynchronous hook whose definition is created during render', () =>
       return useAsyncPersistedState(definePersistedState('x', storage), 'k', { a: 0 })
     })
 
+    // Repeats the assertions of 'createAsyncPersistedState called in the component body loads once and settles' in deprecated-factories.test.tsx.
     // jscpd:ignore-start
     await waitFor(() => expect(result.current[0]).toEqual({ a: 1 }))
     await settle()
@@ -342,6 +343,7 @@ describe('a hook given a definition of another storage or another name', () => {
       expect(shown.slice(renderedBefore)).not.toContain(1)
 
       await waitFor(() => expect(result.current[0]).toBe(100))
+      // Repeats the closing steps of 'a synchronous hook switched to $label shows the new entry at once and writes only it' above.
       // jscpd:ignore-start
       await act(() => result.current[1](previous => previous + 1))
 
@@ -356,6 +358,7 @@ describe('a hook given a definition of another storage or another name', () => {
     'an asynchronous hook switched to $label has no value, so an updater given before the new load waits for it',
     async ({ build }) => {
       // Fails if the hook keeps its value across the switch: it shows 2, the updater on 1.
+      // Repeats the setup of 'an asynchronous hook switched to $label shows its initial value, loads the new entry and writes only it' above.
       // jscpd:ignore-start
       const { first, second } = build()
 

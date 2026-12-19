@@ -18,19 +18,19 @@ import { setupSync } from './fixtures'
 
 /**
  * Mounts a count on `alpha` through `renderWithHeldBackKeyChange` and keeps the setter of the renders of `keptKey`.
- * React retries the held-back render on its own, so `keptSetter` returns the setter of the latest such render.
+ * React retries the held-back render on its own, so `latestSetter` returns the setter of the latest such render.
  */
 function renderCountKeepingSetter(definition: PersistedStateDefinition, keptKey: 'alpha' | 'beta') {
-  let keptSetter: UsePersistedState<number>[1] | undefined
+  let latestSetter: UsePersistedState<number>[1] | undefined
   const { holdBackKeyChange } = renderWithHeldBackKeyChange(({ itemKey }) => {
     const [count, setCount] = usePersistedState(definition, itemKey, 0)
 
-    if (itemKey === keptKey) keptSetter = setCount
+    if (itemKey === keptKey) latestSetter = setCount
 
     return <span data-testid="value">{count}</span>
   })
 
-  return { holdBackKeyChange, keptSetter: () => keptSetter }
+  return { holdBackKeyChange, latestSetter: () => latestSetter }
 }
 
 /**
@@ -89,7 +89,7 @@ describe('a write while a key change is held back', () => {
 
   test('derives an update from the value it shows, not from what storage holds', async () => {
     const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
-    const { holdBackKeyChange, keptSetter } = renderCountKeepingSetter(definition, 'alpha')
+    const { holdBackKeyChange, latestSetter } = renderCountKeepingSetter(definition, 'alpha')
 
     // Another writer moves `alpha` on without a report, so the hook still shows 5, as it should until
     // something tells it otherwise.
@@ -98,7 +98,7 @@ describe('a write while a key change is held back', () => {
     await holdBackKeyChange()
 
     act(() => {
-      keptSetter()?.(previous => previous + 1)
+      latestSetter()?.(previous => previous + 1)
     })
 
     // The discarded render prepared `beta` but never committed it, so `alpha` is still the key on screen
@@ -109,7 +109,7 @@ describe('a write while a key change is held back', () => {
 
   test('shows the value it held before the set when the write throws', async () => {
     const { set, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
-    const { holdBackKeyChange, keptSetter } = renderCountKeepingSetter(definition, 'alpha')
+    const { holdBackKeyChange, latestSetter } = renderCountKeepingSetter(definition, 'alpha')
 
     await holdBackKeyChange()
 
@@ -118,7 +118,7 @@ describe('a write while a key change is held back', () => {
     })
 
     act(() => {
-      expect(() => keptSetter()?.(6)).toThrow('quota exceeded')
+      expect(() => latestSetter()?.(6)).toThrow('quota exceeded')
     })
 
     // The failed write rolls back to what `alpha` held, not to what the held-back `beta` render would show.
@@ -376,6 +376,7 @@ describe('a value a transition set but never committed', () => {
     // An updater starts from the last value set for the key, which runs ahead of what is shown while a
     // transition holds it back; starting from the shown 0 would store 1 over the 5 already written.
     const { readEntry, definition } = setupSync()
+    // Repeats the setup of 'does not keep an urgent update to that same value from showing' above.
     // jscpd:ignore-start
     const gate = createSuspenseGate(new Promise<never>(() => undefined))
     let setValue: UsePersistedState<number>[1] = () => undefined
@@ -898,14 +899,14 @@ describe('a setter that escaped a render React discarded', () => {
     // is taken for a pending visit, so its value reaches the reducer, which drops it for any key but the one it
     // holds; without that, `alpha` would show 99.
     const { readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
-    const { holdBackKeyChange, keptSetter } = renderCountKeepingSetter(definition, 'beta')
+    const { holdBackKeyChange, latestSetter } = renderCountKeepingSetter(definition, 'beta')
 
     await holdBackKeyChange()
 
-    expect(keptSetter()).toBeTypeOf('function')
+    expect(latestSetter()).toBeTypeOf('function')
 
     act(() => {
-      keptSetter()?.(99)
+      latestSetter()?.(99)
     })
 
     expect(readEntry()).toEqual({ alpha: 5, beta: 99 })
@@ -941,14 +942,14 @@ describe('a setter that escaped a render React discarded', () => {
 
     try {
       const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
-      const { holdBackKeyChange, keptSetter } = renderCountKeepingSetter(definition, 'beta')
+      const { holdBackKeyChange, latestSetter } = renderCountKeepingSetter(definition, 'beta')
 
       await holdBackKeyChange()
 
       stored[entryKey] = JSON.stringify({ alpha: 5, beta: 80 })
 
       act(() => {
-        keptSetter()?.(previous => previous + 1)
+        latestSetter()?.(previous => previous + 1)
       })
 
       expect(readEntry()).toEqual({ alpha: 5, beta: 81 })
@@ -958,9 +959,10 @@ describe('a setter that escaped a render React discarded', () => {
   })
 
   test('starts an updater from what storage holds, not from the read of the render React discarded', async () => {
+    // Repeats the steps of 'starts an updater from storage although the test runner fakes queueMicrotask' above.
     // jscpd:ignore-start
     const { entryKey, stored, readEntry, definition } = setupSync({ alpha: 5, beta: 50 })
-    const { holdBackKeyChange, keptSetter } = renderCountKeepingSetter(definition, 'beta')
+    const { holdBackKeyChange, latestSetter } = renderCountKeepingSetter(definition, 'beta')
 
     await holdBackKeyChange()
 
@@ -968,7 +970,7 @@ describe('a setter that escaped a render React discarded', () => {
     stored[entryKey] = JSON.stringify({ alpha: 5, beta: 80 })
 
     act(() => {
-      keptSetter()?.(previous => previous + 1)
+      latestSetter()?.(previous => previous + 1)
     })
 
     expect(readEntry()).toEqual({ alpha: 5, beta: 81 })

@@ -3,7 +3,7 @@ import React, { Suspense, startTransition } from 'react'
 import { renderHook, act, render, screen, waitFor } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition } from '../../../src/@types/hook'
 import { LayoutRecorder } from '../../helpers/layout-recorder'
-import { LayoutSetterParent } from '../../helpers/layout-setter-parent'
+import { LayoutSetter } from '../../helpers/layout-setter'
 import { STRICT_MODES, type SuspenseGate, createSuspenseGate, flushPendingWork } from '../../helpers/render-harness'
 import { type DeferredResolve, landIncrement, setupAsync, visit } from './fixtures'
 
@@ -232,6 +232,7 @@ describe('a key change before the new key has loaded', () => {
 
     // The setter still writes the key it was handed out for; `b` is what this hook shows now, and it
     // does not even flash another value on the way.
+    // Repeats the assertions of the same test in use-persisted-state/key-changes.test.tsx.
     // jscpd:ignore-start
     expect(readEntry()).toEqual({ a: 11, b: 20 })
     expect(result.current[0]).toBe(20)
@@ -391,6 +392,29 @@ describe('a setter kept while the key changes and changes back', () => {
 
 type Item = { n: number }
 
+// Repeats `LayoutSetterParent` in use-persisted-state/key-changes.test.tsx, which calls the other hook.
+// jscpd:ignore-start
+const LayoutSetterParent = ({
+  definition,
+  itemKey,
+  value,
+  onRender,
+  onError,
+}: {
+  definition: AsyncPersistedStateDefinition
+  itemKey: string
+  value: Item
+  onRender: (shown: Item) => void
+  onError: (error: unknown) => void
+}) => {
+  const [shown, setValue] = useAsyncPersistedState<Item>(definition, itemKey, { n: 0 })
+
+  onRender(shown)
+
+  return <LayoutSetter itemKey={itemKey} atKey="b" setValue={setValue} value={value} onError={onError} />
+}
+// jscpd:ignore-end
+
 describe('a value set in a layout effect of the commit that changes the key', () => {
   test('comes back from the load as a copy decoded from storage, not as the object passed', async () => {
     // Silent, so no report of the write reaches the hook and the load alone brings the stored copy.
@@ -400,7 +424,7 @@ describe('a value set in a layout effect of the commit that changes the key', ()
     const errors: unknown[] = []
     const parent = (itemKey: string) => (
       <LayoutSetterParent
-        useItemState={key => useAsyncPersistedState<Item>(definition, key, { n: 0 })}
+        definition={definition}
         itemKey={itemKey}
         value={passed}
         onRender={rendered => {

@@ -2,7 +2,7 @@ import { act } from '@testing-library/react'
 import { definePersistedState } from '../../../src'
 import type { UseAsyncPersistedState } from '../../../src/@types/hook'
 import type { AsyncStorage, StorageChange } from '../../../src/@types/storage'
-import { createChangeListeners } from '../../helpers/change-listeners'
+import { createChangeListeners } from '../../helpers/create-change-listeners'
 import { flushPendingWork } from '../../helpers/render-harness'
 
 export type DeferredResolve = () => void

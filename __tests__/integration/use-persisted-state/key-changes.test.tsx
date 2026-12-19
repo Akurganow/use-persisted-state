@@ -4,7 +4,7 @@ import React, { Profiler, useEffect, useLayoutEffect, useState } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
 import { LayoutRecorder } from '../../helpers/layout-recorder'
-import { LayoutSetterParent } from '../../helpers/layout-setter-parent'
+import { LayoutSetter } from '../../helpers/layout-setter'
 import { catchThrown } from '../../helpers/outcomes'
 import { createFakeSyncStorage, setupSync } from './fixtures'
 
@@ -420,6 +420,26 @@ describe('a lazy initial value of a key the hook has left', () => {
 
 type Item = { n: number }
 
+const LayoutSetterParent = ({
+  definition,
+  itemKey,
+  value,
+  onRender,
+  onError,
+}: {
+  definition: PersistedStateDefinition
+  itemKey: string
+  value: Item
+  onRender: (shown: Item) => void
+  onError: (error: unknown) => void
+}) => {
+  const [shown, setValue] = usePersistedState<Item>(definition, itemKey, { n: 0 })
+
+  onRender(shown)
+
+  return <LayoutSetter itemKey={itemKey} atKey="b" setValue={setValue} value={value} onError={onError} />
+}
+
 describe('a value set in a layout effect of the commit that changes the key', () => {
   const seed = { a: { n: 1 }, b: { n: 2 } }
 
@@ -431,7 +451,7 @@ describe('a value set in a layout effect of the commit that changes the key', ()
     const errors: unknown[] = []
     const parent = (itemKey: string) => (
       <LayoutSetterParent
-        useItemState={key => usePersistedState<Item>(definition, key, { n: 0 })}
+        definition={definition}
         itemKey={itemKey}
         value={value}
         onRender={rendered => {

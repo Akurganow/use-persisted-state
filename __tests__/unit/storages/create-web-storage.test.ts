@@ -238,12 +238,15 @@ describe('create-web-storage', function () {
       globalThis.dispatchEvent(event)
     }
 
-    // Returns an area that holds `known` and an adapter that has read it, so the adapter knows that key.
-    function createAdapterKnowingKey(): { area: globalThis.Storage; adapter: ReturnType<typeof createWebStorage> } {
-      const area = createMemoryArea({ known: 'value' })
+    /** Returns an area that holds `key` and an adapter that has read it, so the adapter knows that key. */
+    function createAdapterKnowing(key: string): {
+      area: globalThis.Storage
+      adapter: ReturnType<typeof createWebStorage>
+    } {
+      const area = createMemoryArea({ [key]: 'value' })
       const adapter = createWebStorage(area)
 
-      adapter.get('known')
+      adapter.get(key)
 
       return { area, adapter }
     }
@@ -344,7 +347,7 @@ describe('create-web-storage', function () {
     // type names no key and no clear, so acting on it either way reports something
     // that did not happen. The stale key makes a wrongly honoured clear observable.
     test('should ignore a storage event that carries no key at all', function () {
-      const { area, adapter: keyedStorage } = createAdapterKnowingKey()
+      const { area, adapter: keyedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
       keyedStorage.onChanged.addListener(listener)
@@ -369,7 +372,7 @@ describe('create-web-storage', function () {
     // without it cannot say which area was emptied, and `new StorageEvent('storage')`
     // with no init has a null key, so honouring it would empty every adapter's state.
     test('should act on a clear only when it names the area', function () {
-      const { area, adapter: clearedStorage } = createAdapterKnowingKey()
+      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
       clearedStorage.onChanged.addListener(listener)
@@ -389,13 +392,14 @@ describe('create-web-storage', function () {
     })
 
     test('should forget a key that get finds absent', function () {
-      const { area, adapter: clearedStorage } = createAdapterKnowingKey()
+      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
       area.removeItem('known')
       clearedStorage.get('known')
       clearedStorage.onChanged.addListener(listener)
 
+      // Repeats the try block of 'should not report a clear for a key that held nothing' above.
       // jscpd:ignore-start
       try {
         area.setItem('other', 'value')
@@ -410,13 +414,14 @@ describe('create-web-storage', function () {
     })
 
     test('should forget a key that remove finds absent', function () {
-      const { area, adapter: clearedStorage } = createAdapterKnowingKey()
+      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
       area.removeItem('known')
       clearedStorage.remove('known')
       clearedStorage.onChanged.addListener(listener)
 
+      // Repeats the try block of 'should forget a key that get finds absent' above.
       // jscpd:ignore-start
       try {
         area.setItem('other', 'value')
@@ -431,7 +436,7 @@ describe('create-web-storage', function () {
     })
 
     test('should report a cleared key once, not again on a later clear', function () {
-      const { area, adapter: clearedStorage } = createAdapterKnowingKey()
+      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
       const listener = vi.fn()
 
       clearedStorage.onChanged.addListener(listener)

@@ -35,6 +35,7 @@ describe('reference initial values', () => {
 // A load that took a stored falsy value for an absent one would show the initial value once it completes.
 describe('a stored falsy value', () => {
   test.each<[string, number | boolean, number | boolean]>([
+    // Repeats the rows of the table in use-persisted-state/reading.test.tsx.
     // jscpd:ignore-start
     ['0', 0, 7],
     ['false', false, true],
@@ -276,7 +277,10 @@ describe('a hook shown again while its earlier load is still in flight', () => {
   })
 })
 
-/** Another writer's report of `entry`, delivered inside `act`, then a flush of the check or skip it starts. */
+/**
+ * Delivers another writer's report of `entry` inside `act`, then flushes pending work. The hook checks the report or
+ * skips it, and the flush waits one timer tick, so that step has finished when the call returns.
+ */
 async function reportExternalWrite(
   { entryKey, writeExternally }: Pick<ReturnType<typeof setupAsync>, 'entryKey' | 'writeExternally'>,
   entry: string,

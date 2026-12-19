@@ -4,7 +4,7 @@ import React, { Component, type ReactNode } from 'react'
 import { renderHook, render, act } from '@testing-library/react'
 import type { Storage as StorageAdapter } from '../../../src/@types/storage'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
-import { createChangeListeners } from '../../helpers/change-listeners'
+import { createChangeListeners } from '../../helpers/create-change-listeners'
 import { catchThrown } from '../../helpers/outcomes'
 import { setupSync } from './fixtures'
 
@@ -129,7 +129,7 @@ describe('write failures', () => {
     expect(consoleError).not.toHaveBeenCalled()
   })
 
-  /** Mounts a hook on `gamma`; `writeRequested` sets 'requested' inside `act` and returns what the setter threw. */
+  /** Mounts a hook on `gamma`. `writeRequested` sets 'requested' inside `act` and returns what the setter threw. */
   const mountOnGamma = (definition: PersistedStateDefinition, initialValue: string) => {
     const { result } = renderHook(() => usePersistedState(definition, 'gamma', initialValue))
     const writeRequested = (): unknown => {

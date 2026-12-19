@@ -5,7 +5,7 @@ import React, { useLayoutEffect } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
 import type { StorageChange } from '../../../src/@types/storage'
-import { createChangeListeners } from '../../helpers/change-listeners'
+import { createChangeListeners } from '../../helpers/create-change-listeners'
 import { catchThrown } from '../../helpers/outcomes'
 import { setupSync } from './fixtures'
 

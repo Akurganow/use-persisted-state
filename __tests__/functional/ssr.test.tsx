@@ -7,7 +7,7 @@ import React from 'react'
 import { renderToString } from 'react-dom/server'
 import type * as Package from '../../src'
 import type * as LocalStorage from '../../src/storages/local-storage'
-import { createChangeListeners } from '../helpers/change-listeners'
+import { createChangeListeners } from '../helpers/create-change-listeners'
 
 // Each test loads the package and hands the hooks over through these variables. React's rules forbid passing a hook
 // as a prop. Biome 2.6's `noComponentHookFactories` flags a hook defined inside the test. So `Counter` and

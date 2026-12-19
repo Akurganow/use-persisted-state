@@ -467,6 +467,7 @@ describe('a plain value set while an updater waits for storage', () => {
       startWrite(() => hook.result.current[1](7)),
     ]
 
+    // Repeats the closing steps of 'does not reach a later visit of the same key' above.
     // jscpd:ignore-start
     await act(async () => {
       releaseReads()

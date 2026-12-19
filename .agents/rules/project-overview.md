@@ -43,8 +43,8 @@ declarations, `publint` and `attw`; see [packaging](../../docs/packaging.md).
 
 `npm ci` installs a lefthook pre-commit hook that runs `lint` and `lint:duplicates`. The hook lives in the
 clone's shared `.git`, so it runs in every worktree. In a worktree without `node_modules` it cannot find Biome
-or jscpd and stops every commit, so run `npm ci --ignore-scripts` there first. That install adds no hook, and
-CI installs that way.
+or jscpd and stops every commit, so run `npm ci --ignore-scripts` there first. That install adds no hook. CI
+installs the same way.
 
 ### Versioning
 
