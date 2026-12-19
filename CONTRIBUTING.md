@@ -130,23 +130,26 @@ value that the test checks. A helper may return what it observed, so the test ca
 - The repeated examples in `README.md`, between `<!-- jscpd:ignore-start -->` and
   `<!-- jscpd:ignore-end -->`. Each section keeps a complete example that a reader can copy as it is.
 - Test code that repeats other test code, between `// jscpd:ignore-start` and `// jscpd:ignore-end`. This
-  covers a test or a test component whose setup, steps, assertions or table of cases repeat another's, when
-  moving them into a helper would break the rules above. One example is a contract tested for both
-  `usePersistedState` and `useAsyncPersistedState`. Another is a test that ends the way an earlier test ends.
+  covers a test or a test component whose setup, steps, assertions or table of cases repeat another's. It
+  applies only when a helper for them would break the helper rule in the paragraph above. One example is a
+  contract tested in both hook suites, `__tests__/integration/use-persisted-state/` and
+  `__tests__/integration/use-async-persisted-state/`. Another is a test that ends the way an earlier test ends.
   Each copy keeps its own code, so a test reads without a jump to a helper.
 
-One copy of repeated test code stays unmarked, so the check still sees it. Every other copy gets the markers:
+Add an exception only with the maintainer's agreement, and write its reason in the list above.
 
-- In one file, the first copy stays unmarked.
-- Across the two hook suites, the copy in `use-persisted-state/` stays unmarked.
-- Across two other files, the copy in the file whose name sorts first stays unmarked.
+One copy of repeated test code stays unmarked, so the check still sees it, and every other copy gets the
+markers. The first of these rules that fits picks the unmarked copy:
 
-A comment above each pair of markers names the unmarked copy by its quoted test title, or by the name of its
-component, and its file when it is in another file. Keep the quoted title on one line, so `git grep` finds it.
-When you rename the unmarked copy, `git grep` its old name and update the comments. When you delete it, move the
-markers off one remaining copy, which becomes the unmarked one, and update the comments.
+1. Across the two hook suites, the copy in `use-persisted-state/` stays unmarked.
+2. In one file, the first copy stays unmarked.
+3. Across other files, the copy in the file whose path sorts first stays unmarked.
 
-Add an exception only with the maintainer's agreement, and write its reason in this list.
+A comment above each pair of markers names the unmarked copy. It quotes the test title or names the component.
+It adds the file when the copy is in another file. Keep the quoted title on one line, so `git grep` finds it.
+
+When you rename the unmarked copy, `git grep` its old name and update the comments. When you delete it, the
+rules above pick a new unmarked copy among the rest. Move the markers off that copy, and update the comments.
 
 ## Testing
 

@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps: &lint-steps
       # The other lint jobs reuse this list of steps. The test, e2e and build jobs reuse `&checkout`, `&setup-node`
-      # and `&install` by alias, and `node-26` reuses `&checkout` and `&install` with its own Node version.
+      # and `&install` by alias. `node-26` reuses `&checkout` and `&install`, because it sets up its own Node version.
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

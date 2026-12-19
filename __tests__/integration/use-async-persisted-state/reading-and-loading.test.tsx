@@ -35,7 +35,7 @@ describe('reference initial values', () => {
 // A load that took a stored falsy value for an absent one would show the initial value once it completes.
 describe('a stored falsy value', () => {
   test.each<[string, number | boolean, number | boolean]>([
-    // Repeats the rows of the table in use-persisted-state/reading.test.tsx.
+    // Repeats the table rows of '%s is shown in every render, from the first' in use-persisted-state/reading.test.tsx.
     // jscpd:ignore-start
     ['0', 0, 7],
     ['false', false, true],

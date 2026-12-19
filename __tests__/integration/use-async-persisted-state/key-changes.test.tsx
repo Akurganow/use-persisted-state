@@ -232,7 +232,9 @@ describe('a key change before the new key has loaded', () => {
 
     // The setter still writes the key it was handed out for; `b` is what this hook shows now, and it
     // does not even flash another value on the way.
-    // Repeats the assertions of the same test in use-persisted-state/key-changes.test.tsx.
+    // Repeats the assertions of
+    // 'keeps a setter returned for the previous key from changing what the new key shows'
+    // in use-persisted-state/key-changes.test.tsx.
     // jscpd:ignore-start
     expect(readEntry()).toEqual({ a: 11, b: 20 })
     expect(result.current[0]).toBe(20)
