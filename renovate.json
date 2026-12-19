@@ -10,13 +10,14 @@
     "Conventional commits drive the released version, so a dependency update must not read as a feature or a fix.",
     ":semanticCommitTypeAll(chore) overrides config:recommended inside config:best-practices, which gives runtime dependencies the fix type."
   ],
-  "minimumReleaseAge": "7 days",
   "internalChecksFilter": "strict",
   "prConcurrentLimit": 5,
   "packageRules": [
     {
-      "description": "security:minimumReleaseAgeNpm in config:best-practices gives npm updates 3 days; a version younger than 7 days gets no pull request.",
-      "matchDatasources": ["npm"],
+      "description": [
+        "A version younger than 7 days gets no pull request. This rule raises the 3 days that security:minimumReleaseAgeNpm in config:best-practices gives npm.",
+        "It names update types instead of setting a top-level age, because a top-level age also reaches lock file maintenance. That update has no release date, so with internalChecksFilter strict its branch would never be created."
+      ],
       "matchUpdateTypes": ["major", "minor", "patch"],
       "minimumReleaseAge": "7 days"
     },
