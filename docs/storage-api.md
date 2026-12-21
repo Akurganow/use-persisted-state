@@ -151,7 +151,9 @@ applying a change it could not check might step back past a newer write. An entr
 confirms no change. Its own report is the one that logs it.
 
 A backend need not report its own writes, on either kind of storage. Changes from anyone else, another
-definition included, still reach a hook only through a report.
+definition included, still reach a hook only through a report. The definitions that a component creates
+on every render for its synchronous hook count as one definition here, until the hook moves to a
+definition that another hook used first.
 
 A definition delivers the writes and removals it makes to its own hooks:
 

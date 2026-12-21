@@ -1,10 +1,10 @@
-import { clearPersistedState, definePersistedState, usePersistedState } from '../../../src'
+import { clearPersistedState, createPersistedState, definePersistedState, usePersistedState } from '../../../src'
 import storage from '../../../src/storages/local-storage'
 import createWebStorage from '../../../src/utils/create-web-storage'
-import React, { useLayoutEffect } from 'react'
+import React, { useEffect, useLayoutEffect } from 'react'
 import { renderHook, render, act, screen } from '@testing-library/react'
-import type { PersistedStateDefinition } from '../../../src/@types/hook'
-import type { StorageChange } from '../../../src/@types/storage'
+import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
+import type { Storage as StorageAdapter, StorageChange } from '../../../src/@types/storage'
 import { createChangeListeners } from '../../helpers/create-change-listeners'
 import { catchThrown } from '../../helpers/outcomes'
 import { setupSync } from './fixtures'
@@ -339,6 +339,17 @@ describe('a write or removal through the definition, on an adapter that does not
     expect(result.current[0]).toBe(0)
   })
 
+  test('resets the hook when the clear of a deprecated factory removes the entry', () => {
+    // Fails if the factory's clear builds an internal definition of its own, whose feed reaches no hook.
+    const { fakeStorage } = setupSync({ a: 5 })
+    const [useValue, clear] = createPersistedState('fixture', fakeStorage)
+    const { result } = renderHook(() => useValue('a', 0))
+
+    act(() => clear())
+
+    expect(result.current[0]).toBe(0)
+  })
+
   test('throws what a hook throws while resetting, after the removal, and still resets its sibling', () => {
     const resetError = new Error('reset failed')
     let shouldThrow = false
@@ -507,6 +518,119 @@ describe('a write or removal through the definition, on an adapter that does not
 
     expect(result.current.writer[0]).toBe(0)
     expect(result.current.sibling[0]).toBe(0)
+  })
+})
+
+type Setters = Record<string, UsePersistedState<number>[1]>
+type ChildProps = { definition: PersistedStateDefinition; setters: Setters; label: string }
+
+const ValueHolder = ({ definition, setters, label }: ChildProps) => {
+  const [value, setValue] = usePersistedState(definition, 'a', 0)
+
+  setters[label] = setValue
+
+  return <span data-testid={label}>{value}</span>
+}
+
+/** Stores 10 through its own hook, then gives the existing child's setter an updater, both in its mount effect. */
+const TenThenAdder = ({ definition, setters }: ChildProps) => {
+  const [, setOwn] = usePersistedState(definition, 'a', 0)
+
+  useEffect(() => {
+    setOwn(10)
+    setters.existing(previous => previous + 1)
+  }, [setOwn, setters])
+
+  return null
+}
+
+/** On every render, creates the definition that its children share. The added child renders above the existing one. */
+const SharingParent = ({
+  adapter,
+  setters,
+  Added,
+}: {
+  adapter: StorageAdapter
+  setters: Setters
+  Added?: React.ComponentType<ChildProps>
+}) => {
+  const definition = definePersistedState('fixture', adapter)
+
+  return (
+    <>
+      {Added && <Added definition={definition} setters={setters} label="added" />}
+      <ValueHolder definition={definition} setters={setters} label="existing" />
+    </>
+  )
+}
+
+const useFreshDefinition = (): UsePersistedState<number> =>
+  usePersistedState(definePersistedState('fixture', storage), 'a', 0)
+const useFreshFactory = (): UsePersistedState<number> => {
+  const [useFromFactory] = createPersistedState('fixture', storage)
+
+  return useFromFactory('a', 0)
+}
+
+describe('a hook whose definition is created during render', () => {
+  // Fails if the hook takes the internal definition of the latest render. It then subscribes again on every render, and
+  // an effect that depends on the setter runs again after every render.
+  test.each([
+    ['definePersistedState', useFreshDefinition],
+    ['createPersistedState', useFreshFactory],
+  ])('gets the same setter on every render, with %s', (_, useFresh) => {
+    const { result, rerender } = renderHook(useFresh)
+    const [, firstSetter] = result.current
+
+    rerender()
+
+    expect(result.current[1]).toBe(firstSetter)
+  })
+
+  test('starts an updater from what a new sibling stored in the commit that moved the subscription', () => {
+    // The added child uses the definition first, so the existing hook moves to its internal definition. Fails if the
+    // existing hook counts as listening during the move: it misses the 10, and storage holds 2.
+    const entryKey = 'persisted_state_hook:fixture'
+    const setters: Setters = {}
+
+    localStorage.setItem(entryKey, JSON.stringify({ a: 1 }))
+
+    const { rerender } = render(<SharingParent adapter={storage} setters={setters} />)
+
+    rerender(<SharingParent adapter={storage} setters={setters} Added={TenThenAdder} />)
+
+    expect(JSON.parse(localStorage.getItem(entryKey) ?? '{}')).toEqual({ a: 11 })
+  })
+
+  test('stays in step with a sibling that renders before it, on an adapter that does not report', () => {
+    // Fails if either hook writes or listens through an internal definition that the other does not use.
+    const { fakeStorage } = setupSync()
+    const setters: Setters = {}
+    const { rerender } = render(<SharingParent adapter={fakeStorage} setters={setters} />)
+
+    rerender(<SharingParent adapter={fakeStorage} setters={setters} Added={ValueHolder} />)
+    act(() => setters.added(7))
+
+    expect(screen.getByTestId('existing').textContent).toBe('7')
+
+    act(() => setters.existing(8))
+
+    expect(screen.getByTestId('added').textContent).toBe('8')
+  })
+
+  test('resets on a clear through the definition of a later render, on an adapter that does not report', () => {
+    // Fails if the later definition has a feed of its own that the hook does not listen to.
+    const { fakeStorage } = setupSync({ a: 5 })
+    const { result, rerender } = renderHook(() => {
+      const latest = definePersistedState('fixture', fakeStorage)
+
+      return { latest, value: usePersistedState(latest, 'a', 0)[0] }
+    })
+
+    rerender()
+    act(() => clearPersistedState(result.current.latest))
+
+    expect(result.current.value).toBe(0)
   })
 })
 

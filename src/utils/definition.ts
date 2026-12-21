@@ -21,8 +21,9 @@ export function toEntryKey(name: string): string {
 /**
  * A declaration is the runtime object behind a public definition of a synchronous storage. `definePersistedState`
  * leaves `built` empty, so it loads the code of neither kind. The first hook or `clearPersistedState` call on the
- * definition builds the internal definition into `built`. So the hooks and `clearPersistedState` share one write queue
- * and one listener registry per definition. A deprecated factory makes its declaration with `built` already set.
+ * definition fills `built`, and every later one uses what is there. So the hooks and `clearPersistedState` share one
+ * listener registry. A hook that already has an internal definition of the same storage and name puts that one into an
+ * empty `built`, as `useSyncDefinition` explains. Otherwise a new one is built.
  */
 export interface SyncDeclaration {
   readonly kind: 'sync'
@@ -31,7 +32,10 @@ export interface SyncDeclaration {
   built: SyncDefinition | undefined
 }
 
-/** As {@link SyncDeclaration}, for an asynchronous storage. */
+/**
+ * As {@link SyncDeclaration}, for an asynchronous storage. An empty `built` always gets a new internal definition,
+ * whose write queue the hooks and `clearPersistedState` share too. `createAsyncPersistedState` fills `built` at once.
+ */
 export interface AsyncDeclaration {
   readonly kind: 'async'
   readonly name: string

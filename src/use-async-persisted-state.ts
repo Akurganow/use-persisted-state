@@ -247,7 +247,7 @@ export default function useAsyncPersistedState<T>(
   )
 
   // `loadPersistedValue` keeps its identity during a visit, so each run of the visit's effects loads once.
-  useVisitRun(visitRecord, loadPersistedValue)
+  useVisitRun(visitRecord, visitRecord.feed.changes, loadPersistedValue)
 
   return [value, setPersistedState]
 }

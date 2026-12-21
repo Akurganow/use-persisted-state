@@ -18,7 +18,10 @@ interface SyncPersistence {
   resolveFromStorage: <T>(target: KeyRecord<T>, newState: React.SetStateAction<T>) => T
 }
 
-/** What the hooks and `clear` need of a synchronous storage; built once, so its identity stays fixed. */
+/**
+ * The internal definition: what the hooks and `clear` need of a synchronous storage. Its identity stays fixed.
+ * Several public definitions can share one, as `useSyncDefinition` explains. Here, "the definition" means this object.
+ */
 export interface SyncDefinition {
   readonly visitScope: VisitScope
   readonly readEntry: () => string | undefined
@@ -43,16 +46,14 @@ function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike
   )
 }
 
-export function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
+// `useSyncDefinition` reuses the result for any declaration of the same name and storage, so it must depend on
+// nothing else.
+function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
   const entryKey = toEntryKey(name)
   const visitScope: VisitScope = { visitStorage: storage, visitEntry: entryKey }
-  // Every write goes through this feed. A definition made during render renews the hook's subscription to the feed of
-  // that render's definition, whose persistence the setter then uses too.
   const feed = createEntryFeed(storage, entryKey)
 
-  // One parser per definition, so the hooks that share the entry parse it once. Hooks read it from the definition,
-  // beside `readEntry`. When a component makes its definition during render, `readEntry` renews the subscription
-  // already, so the parser costs no extra renewal.
+  // One parser per definition, so the hooks that share the entry parse it once.
   const parseEntry = createEntryParser()
 
   // Per definition, so its identity stays fixed and the subscription that receives it is not renewed.
@@ -118,7 +119,7 @@ export function createSyncDefinition(name: string, storage: Storage): SyncDefini
   }
 }
 
-/** The internal definition of `declaration`, built on first use and kept on it for every later use. */
+/** The internal definition of `declaration`: the one it already holds, or a new one kept on it for every later use. */
 export function buildSyncDefinitionOnce(declaration: SyncDeclaration): SyncDefinition {
   // Every call after the first costs two field reads and one comparison, and allocates nothing.
   declaration.built ??= createSyncDefinition(declaration.name, declaration.storage)
@@ -127,7 +128,7 @@ export function buildSyncDefinitionOnce(declaration: SyncDeclaration): SyncDefin
 }
 
 /** For a hook of a synchronous storage. */
-export function requireSyncDefinition(definition: PersistedStateDefinition): SyncDefinition {
+export function requireSyncDeclaration(definition: PersistedStateDefinition): SyncDeclaration {
   const kind = readKind(definition)
 
   if (kind !== 'sync') {
@@ -138,5 +139,5 @@ export function requireSyncDefinition(definition: PersistedStateDefinition): Syn
     )
   }
 
-  return buildSyncDefinitionOnce(definition as unknown as SyncDeclaration)
+  return definition as unknown as SyncDeclaration
 }

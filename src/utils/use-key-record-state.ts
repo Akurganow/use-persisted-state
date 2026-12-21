@@ -272,7 +272,9 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>>(
 
       // An updater starts from the value the record holds in two states.
       // - The record's effect run is active. The hook listens, so the record has the changes that the definition's
-      //   hooks made and that storage reported. `useVisitRun` names the one gap in that.
+      //   hooks made and that storage reported. On a storage that does not report its own writes, the record can miss
+      //   one kind in a layout effect of the commit that moves the subscription: another hook's write through the
+      //   internal definition that the hook moves to.
       // - The record has had no effect run, and the run of a render that came before the record's commit is still
       //   open. A render's run lasts until the first microtask after the render. The record holds that render's read
       //   and what was set through it since. The README states this case under "`usePersistedState` only": an updater
