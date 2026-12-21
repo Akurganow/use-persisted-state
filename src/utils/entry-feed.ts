@@ -2,10 +2,10 @@ import type { Storage, AsyncStorage, StorageChange, StorageChangeEvent, StorageC
 import { createChangeNotifier, markFeedListener } from './change-notifier'
 
 /**
- * The changes of one definition's entry, for that definition's hooks. A backend may skip reports of its own writes
- * (`docs/storage-api.md`), so the feed delivers each write and removal the definition makes itself. When the backend
- * reports that write as well, the feed passes the change to the hooks once. The exception: when two own writes land
- * before the backend reports the first, a synchronous hook shows the first value again, then the second. An
+ * The changes of one internal definition's entry, for that definition's hooks. A backend may skip reports of its own
+ * writes (`docs/storage-api.md`), so the feed delivers each write and removal the definition makes itself. When the
+ * backend reports that write as well, the feed passes the change to the hooks once. The exception: when two own
+ * writes land before the backend reports the first, a synchronous hook shows the first value again, then the second. An
  * asynchronous hook checks the late report of the first write and drops it. It does the same when that report arrives
  * while the second write is under way and the second write changes its item.
  */
@@ -73,8 +73,8 @@ function toChange(written: string | undefined): StorageChange {
 }
 
 /**
- * Builds the feed of one definition. It is per definition, not shared through a registry, because separate
- * definitions of one entry are not coordinated.
+ * Builds the feed of one internal definition. No registry shares it by storage and name, because separate definitions
+ * of one entry are not coordinated.
  */
 export function createEntryFeed(storage: Storage | AsyncStorage, entryKey: string): EntryFeed {
   // A notifier keeps write order: a change delivered while another one is being delivered waits for it.

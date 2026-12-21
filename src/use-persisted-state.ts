@@ -1,8 +1,8 @@
 import type { PersistedStateDefinition, UsePersistedState } from './@types/hook'
 
-import { requireSyncDefinition } from './utils/sync-definition'
 import useStorageHandler from './utils/use-storage-handler'
 import useKeyRecordState from './utils/use-key-record-state'
+import useSyncDefinition from './utils/use-sync-definition'
 import useVisitRun from './utils/use-visit-run'
 
 /**
@@ -17,7 +17,7 @@ export default function usePersistedState<T>(
   key: string,
   initialValue: T | (() => T),
 ): UsePersistedState<T> {
-  const { visitScope, readEntry, parseEntry, changes, createKeyRecord, persistence } = requireSyncDefinition(definition)
+  const { visitScope, readEntry, parseEntry, changes, createKeyRecord, persistence } = useSyncDefinition(definition)
 
   const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
     key,
@@ -33,7 +33,7 @@ export default function usePersistedState<T>(
     readEntry,
   })
 
-  useVisitRun(visitRecord)
+  useVisitRun(visitRecord, changes)
 
   return [value, setValue]
 }

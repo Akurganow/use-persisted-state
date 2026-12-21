@@ -233,10 +233,11 @@ hook and the definition code of the other kind. Three parts of the package allow
   therefore adds a bridge in `esm/root/` and one re-export line in `esm/index.mjs`. Like every root
   export, it also needs its name in `src/index.ts` and `esm/index.d.mts`.
 - **`definePersistedState` loads the code of neither kind.** It detects the kind and returns the kind,
-  the name and the storage. The first hook or clear that gets the definition builds the internal
-  definition and keeps it on the definition object. So the hooks and `clearPersistedState` share one
-  write queue and one listener registry per definition. A deprecated factory builds its own internal
-  definition at once. `clearPersistedState` takes either kind, so it loads the code of both.
+  the name and the storage. The first hook or clear that gets the definition fills in the internal
+  definition, which stays on the definition object: a new one, or one that a synchronous hook already
+  has for the same storage and name. So the hooks and `clearPersistedState` share one write queue and
+  one listener registry per definition. `createAsyncPersistedState` builds its internal definition at
+  once. `clearPersistedState` takes either kind, so it loads the code of both.
 - **`sideEffects` lists the files that act at import.** A bundler leaves out an unused file only when
   the list does not name it.
 

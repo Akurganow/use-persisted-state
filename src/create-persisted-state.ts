@@ -1,8 +1,8 @@
 import type { PersistedState } from './@types/hook'
 import type { Storage } from './@types/storage'
 
-import { toPublicSyncDefinition } from './utils/definition'
-import { createSyncDefinition } from './utils/sync-definition'
+import { type SyncDeclaration, toPublicSyncDefinition } from './utils/definition'
+import { buildSyncDefinitionOnce } from './utils/sync-definition'
 import usePersistedState from './use-persisted-state'
 
 /**
@@ -16,11 +16,13 @@ import usePersistedState from './use-persisted-state'
  * `clearPersistedState` does for a synchronous definition.
  */
 export default function createPersistedState(name: string, storage: Storage): [PersistedState, () => void] {
-  const definition = createSyncDefinition(name, storage)
-  const publicDefinition = toPublicSyncDefinition({ kind: 'sync', name, storage, built: definition })
+  // Left empty, so that a hook whose component calls this factory on every render can put its first internal definition
+  // here.
+  const declaration: SyncDeclaration = { kind: 'sync', name, storage, built: undefined }
+  const publicDefinition = toPublicSyncDefinition(declaration)
   // biome-ignore lint/correctness/noComponentHookFactories: the deprecated API returns a hook; removed in 4.0.0 (#1018)
   const useBoundPersistedState: PersistedState = (key, initialValue) =>
     usePersistedState(publicDefinition, key, initialValue)
 
-  return [useBoundPersistedState, definition.clear]
+  return [useBoundPersistedState, () => buildSyncDefinitionOnce(declaration).clear()]
 }
