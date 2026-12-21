@@ -1400,6 +1400,163 @@ describe('a setter kept while the key changes and changes back', () => {
   })
 })
 
+describe('an updater given to an unmounted or hidden component', () => {
+  const entryKey = 'persisted_state_hook:stopped'
+  const [useStoppedState, clear] = createPersistedState('stopped', storage)
+  const readStored = (): unknown => JSON.parse(localStorage.__STORE__[entryKey])
+
+  beforeEach(() => {
+    cleanup()
+    localStorage.setItem(entryKey, JSON.stringify({ a: 1 }))
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  test("starts from another hook's write once its component has unmounted", () => {
+    // Fails if the updater starts from the value its hook holds: the 10 is lost, and storage holds 2.
+    const { result, unmount } = renderHook(() => useStoppedState('a', 0))
+    const other = renderHook(() => useStoppedState('a', 0))
+
+    unmount()
+    act(() => other.result.current[1](10))
+    result.current[1](previous => previous + 1)
+
+    expect(readStored()).toEqual({ a: 11 })
+  })
+
+  test("starts from another hook's write while <Activity> hides it, and until it listens again", () => {
+    // The layout effect runs again as the component is shown, before the hook listens. The 21 fails if the hook
+    // counts as shown by then: the 20 is lost, and storage holds 12.
+    let setCount: UsePersistedState<number>[1] = () => undefined
+    const Counter = () => {
+      const [, setOwnCount] = useStoppedState('a', 0)
+
+      setCount = setOwnCount
+
+      useLayoutEffect(() => {
+        setOwnCount(previous => previous + 1)
+      }, [setOwnCount])
+
+      return null
+    }
+    const view = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <Counter />
+      </React.Activity>
+    )
+    const { rerender } = render(view('visible'))
+    const other = renderHook(() => useStoppedState('a', 0))
+
+    rerender(view('hidden'))
+    act(() => other.result.current[1](10))
+    act(() => setCount(previous => previous + 1))
+
+    expect(readStored()).toEqual({ a: 11 })
+
+    act(() => other.result.current[1](20))
+    rerender(view('visible'))
+
+    expect(readStored()).toEqual({ a: 21 })
+
+    // Fails if a hook shown again still counts as hidden: it then follows a write nobody reported to it.
+    localStorage.setItem(entryKey, JSON.stringify({ a: 99 }))
+    act(() => setCount(previous => previous + 1))
+
+    expect(readStored()).toEqual({ a: 22 })
+  })
+
+  test.each([
+    ['a plain', 5],
+    ['a functional', () => 5],
+  ])('starts from %s initial value once the entry was cleared', (_, initialValue) => {
+    // Fails if an absent item counts as unchanged: the cleared 1 comes back, and storage holds 2.
+    const { result, unmount } = renderHook(() => useStoppedState<unknown>('a', initialValue))
+
+    unmount()
+    clear()
+    result.current[1]((previous: unknown) => Number(previous) + 1)
+
+    expect(readStored()).toEqual({ a: 6 })
+  })
+
+  test("starts from an earlier updater's result that could not be stored", () => {
+    // Fails if the hook forgets that it has read the 10: the second updater starts from it again, and stores 11.
+    const { result, unmount } = renderHook(() => useStoppedState('a', 0))
+    const increment = () => result.current[1](previous => previous + 1)
+
+    unmount()
+    storage.set({ [entryKey]: JSON.stringify({ a: 10 }) })
+    jest.spyOn(storage, 'set').mockImplementationOnce(() => {
+      throw new Error('quota exceeded')
+    })
+
+    expect(increment).toThrow('quota exceeded')
+
+    increment()
+
+    expect(readStored()).toEqual({ a: 12 })
+  })
+
+  test('is not called for an entry its hook cannot read, where a plain value is still kept', () => {
+    // Fails if a plain value waits for a read as well, or if the hook forgets the reported 2: storage then holds 3.
+    const { result, unmount } = renderHook(() => useStoppedState('a', 0))
+    const updater = jest.fn(previous => previous + 1)
+    const consoleError = jest.spyOn(console, 'error')
+
+    act(() => storage.set({ [entryKey]: JSON.stringify({ a: 2 }) }))
+    unmount()
+    localStorage.setItem(entryKey, '{')
+
+    expect(() => result.current[1](updater)).toThrow(SyntaxError)
+    expect(updater).not.toHaveBeenCalled()
+    expect(() => result.current[1](7)).toThrow(SyntaxError)
+    expect(consoleError).not.toHaveBeenCalled()
+
+    localStorage.setItem(entryKey, JSON.stringify({ a: 2 }))
+    result.current[1](updater)
+
+    expect(readStored()).toEqual({ a: 8 })
+  })
+
+  test('keeps a Date set just before the updater in a layout effect under StrictMode', () => {
+    // StrictMode stops and restarts the hook, and runs the layout effect again in between. Fails if that updater
+    // takes the copy decoded from storage, where the Date is a string.
+    const updater = jest.fn(previous => previous)
+    let runs = 0
+
+    renderHook(
+      () => {
+        const [, setDate] = useStoppedState<unknown>('a', null)
+
+        useLayoutEffect(() => {
+          setDate(new Date(++runs))
+          setDate(updater)
+        }, [setDate])
+      },
+      { reactStrictMode: true },
+    )
+
+    expect(updater.mock.calls).toEqual([[new Date(1)], [new Date(2)]])
+  })
+
+  test('keeps the initial value its hook made, when nothing was stored', () => {
+    // Fails if the updater calls `initialValue` again: storage then holds the id 2.
+    localStorage.clear()
+
+    let lastId = 0
+    const makeDraft = () => ({ id: ++lastId })
+    const { result, unmount } = renderHook(() => useStoppedState<unknown>('a', makeDraft))
+    const [shownDraft, setDraft] = result.current
+
+    unmount()
+    setDraft((previous: unknown) => previous)
+
+    expect(readStored()).toEqual({ a: shownDraft })
+  })
+})
+
 describe('a value another tab writes back', () => {
   const [usePersistedState] = createPersistedState('writtenBack', storage)
   const entryKey = 'persisted_state_hook:writtenBack'
