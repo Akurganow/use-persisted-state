@@ -135,7 +135,7 @@ Both work like `useState`: they return the current state and a setter that accep
 - What the hook shows is its confirmed value with the sets still pending replayed on it, in call order. A set is pending from the call until its write lands or fails. When a value is confirmed, the hook replays the pending sets on it. So a set made while a report is checked, or while the load is in flight, applies on top of that value.
 - Once the hook has a value, an updater is shown at once on the value the hook shows. Where its write starts depends on the hook's state at the write's turn in the definition's write queue. The write starts from the confirmed value when all three of these hold at that turn:
   - the hook listens;
-  - the hook has confirmed a value since it last began to listen. Until the load lands, a value confirmed before the load began to read counts only if storage still holds it;
+  - the hook has confirmed a value since it last began to listen. Until the load lands, a value confirmed before the load began to read counts only if storage still holds it. A value that JSON omits, such as `undefined`, counts only if storage still lacks the key;
   - the hook has not moved to another key, or to a definition of another storage or name, since the updater was given.
 
   The sets made before it through this hook are replayed on that value first, so the write never starts from a change nobody reported. Otherwise the confirmed value may be older than storage. The write then starts from what storage holds, or from `initialValue` when storage holds nothing.
