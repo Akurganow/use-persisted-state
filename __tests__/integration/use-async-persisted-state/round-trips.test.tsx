@@ -389,7 +389,7 @@ describe('changes a backend reports after the write that caused them', () => {
     })
 
     // Applying the change unchecked could step back past a newer write, so it waits for the next
-    // report instead; the failure is not swallowed.
+    // check or write. The failure is not swallowed.
     expect(consoleError).toHaveBeenCalledWith(expect.any(String), failure)
     expect(result.current[0]).toBe(0)
 
@@ -399,49 +399,6 @@ describe('changes a backend reports after the write that caused them', () => {
     await flushPendingWork()
 
     expect(result.current[0]).toBe(8)
-  })
-
-  test('decodes its item once when two reports that bring the same item are checked together', async () => {
-    const { entryKey, get, holdReads, releaseAndSettle, writeExternally, definition } = setupAsync(undefined, {
-      ownChanges: 'unreported',
-    })
-    const effectRuns = vi.fn()
-    const { result } = renderHook(() => {
-      const state = useAsyncPersistedState<{ n: number }>(definition, 'c', { n: 0 })
-
-      React.useEffect(() => {
-        effectRuns(state[0])
-      }, [state[0]])
-
-      return state
-    })
-
-    await flushPendingWork()
-
-    // The hook holds its initial value, so the listener lets both reports through to the check.
-    const readsBefore = get.mock.calls.length
-
-    holdReads()
-
-    await act(async () => {
-      writeExternally({ [entryKey]: JSON.stringify({ c: { n: 1 }, other: 'first' }) })
-      writeExternally({ [entryKey]: JSON.stringify({ c: { n: 1 }, other: 'second' }) })
-    })
-
-    // Both reports are being checked before either has applied.
-    expect(get).toHaveBeenCalledTimes(readsBefore + 2)
-
-    await releaseAndSettle(1)
-
-    const decoded = result.current[0]
-    const runsAfterFirst = effectRuns.mock.calls.length
-
-    expect(decoded).toEqual({ n: 1 })
-
-    await releaseAndSettle(1)
-
-    expect(result.current[0]).toBe(decoded)
-    expect(effectRuns).toHaveBeenCalledTimes(runsAfterFirst)
   })
 
   test('does not apply a report when the entry it reads back cannot be parsed', async () => {
@@ -457,7 +414,7 @@ describe('changes a backend reports after the write that caused them', () => {
 
     await deliverAndSettle()
 
-    // The unparsable entry is reported when its own change arrives, and leaves the hook alone.
+    // The check of each report finds the entry that does not parse, logs it and leaves the hook alone.
     expect(consoleError).toHaveBeenCalledWith(expect.any(String), expect.any(SyntaxError))
     expect(result.current[0]).toBe(0)
   })
@@ -490,13 +447,37 @@ describe('changes a backend reports after the write that caused them', () => {
 
     await deliverAndSettle(1)
 
-    // Storage has moved past the first write, so its report must not take the hook back to it.
-    expect(result.current[0]).toBe(2)
+    // The check of the first write's report finds the tab's 100. The hook takes what storage holds, never the 1.
+    expect(result.current[0]).toBe(100)
 
     await deliverAndSettle()
 
     expect(result.current[0]).toBe(100)
     expect(readEntry()).toEqual({ c: 100 })
+  })
+
+  test('resets on a reported removal at the next check when its own check cannot read', async () => {
+    // Fails if a check that cannot read gives its report up: the hook keeps the 7, and storage no longer holds it.
+    const { entryKey, get, remove, writeExternally, definition } = setupAsync({ c: 7 })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
+
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await flushPendingWork()
+    get.mockRejectedValueOnce(new Error('storage unavailable'))
+
+    await act(async () => {
+      await remove(entryKey)
+    })
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(7)
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ other: 1 }) })
+    })
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(0)
   })
 
   test('keeps its own write over another tab write that its write replaced', async () => {

@@ -131,16 +131,16 @@ Both work like `useState`: they return the current state and a setter that accep
 - When `key` changes, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded.
 - A hook given a definition of another storage or another name behaves as on a key change. It shows `initialValue` until the new entry's value has loaded.
 - An updater given to a setter kept for a key the hook does not show waits until the definition's earlier writes have landed. It then starts from what storage holds, or from the `initialValue` given with that key.
-- The hook keeps a confirmed value: the last value it knows storage to hold. The load confirms one, and so do a storage report that passed its check and a landed write of this hook. A landed write through another hook of the definition confirms one while this hook listens, as [Both hooks](#both-hooks) defines it. The load picks up a write that landed while the hook did not listen, because it runs again each time the hook is shown. A change in storage that nobody reported is never confirmed.
+- The hook keeps a confirmed value: the last value it knows storage to hold. The load confirms one, and so do the check of a storage report and a landed write of this hook. A landed write through another hook of the definition confirms one while this hook listens, as [Both hooks](#both-hooks) defines it. The load picks up a write that landed while the hook did not listen, because it runs again each time the hook is shown. A change in storage that nobody reported is confirmed only when a load or the check of another report finds it.
 - What the hook shows is its confirmed value with the sets still pending replayed on it, in call order. A set is pending from the call until its write lands or fails. When a value is confirmed, the hook replays the pending sets on it. So a set made while a report is checked, or while the load is in flight, applies on top of that value.
 - Once the hook has a value, an updater is shown at once on the value the hook shows. Where its write starts depends on the hook's state at the write's turn in the definition's write queue. The write starts from the confirmed value when all three of these hold at that turn:
   - the hook listens;
   - the hook has confirmed a value since it last began to listen. Until the load lands, a value confirmed before the load began to read counts only if storage still holds it. A value that JSON omits, such as `undefined`, counts only if storage still lacks the key;
   - the hook has not moved to another key, or to a definition of another storage or name, since the updater was given.
 
-  The sets made before it through this hook are replayed on that value first, so the write never starts from a change nobody reported. Otherwise the confirmed value may be older than storage. The write then starts from what storage holds, or from `initialValue` when storage holds nothing.
+  The sets made before it through this hook are replayed on that value first. If a condition fails, the confirmed value may be older than storage. The write then starts from what storage holds, or from `initialValue` when storage holds nothing.
 - On a mount, on a key change and when `<Activity>` shows the hook, a set made while the hook renders or in a layout effect can take its turn before the hook's passive effects run. The hook does not listen at that turn, so an updater's write starts from what storage holds. A plain value set through the hook gives the hook a value, but confirms no value until its write lands.
-- A write queued after a storage report's check waits until that check has read the entry and applied. An updater passed from a change listener that runs after the hook's own listener therefore starts from the change. One passed from a listener that runs first starts from the change too, as long as the adapter delivers the change to the hook before the updater's write takes its turn. The write's own read then serves as the report's check: if the entry still holds the reported change, the hook confirms it, and the write starts from it. The hook may first show the updater on the value before the change, then on the change. The bundled adapters deliver a change to hooks first. A custom adapter that delivers the hook's listener in a later task lets the write run before the hook has the report, so the write starts from the value before the change.
+- A write queued after a storage report's check waits until that check has read the entry and applied. An updater passed from a change listener that runs after the hook's own listener therefore starts from what that check found. One passed from a listener that runs first does so too, as long as the adapter delivers the change to the hook before the updater's write takes its turn. The write's own read then serves as the report's check: the hook confirms any item found, and the write starts from the confirmed value. The hook may first show the updater on the value before the change, then on what the read found. The bundled adapters deliver a change to hooks first. A custom adapter that delivers the hook's listener in a later task lets the write run before the hook has the report, so the write starts from the value before the change.
 - **Updaters must be pure**, as React asks of `useState` updaters. The hook can call an updater more than once per set. The hook replays the pending sets when it confirms a value and when a set fails. The hook calls an updater when it shows the updater. It also calls the updater on each replay before the write takes its turn, when the replay has a value to apply the updater to. At that turn it calls the updater once, unless reading storage fails first. Each replay calls an updater at most once.
 - An updater given before the hook has a value for its key waits for one. It is the exception to the optimistic update: it is shown once the hook has a value. The hook has no value for its key at mount, after a key change, or after it gets a definition of another storage or name. A plain value set through the hook gives it one, and so do the load and the landing of a write. A failed set made before the hook had a value leaves it without one. An updater whose write runs before the hook has a value starts from what storage holds, or from `initialValue` when storage holds nothing.
 - Sets made while such an updater waits apply in call order.
@@ -445,19 +445,20 @@ the ones queued behind it. Separate definitions and writers outside the library 
 
 An asynchronous backend can report a change after newer writes have already landed — extension
 storage reports each write on its own schedule, possibly after the write's promise has settled. So
-before an asynchronous hook applies a change to its key that another definition or writer made, it
-reads the entry again behind the definition's pending writes. It applies the change only if storage
-still holds it, and then replays its pending sets on the change. A write of the hook's own definition
-needs no such read, because the definition delivers it before any newer write of its own can land. A
-report that storage has moved past is dropped. The change that moved it is reported in turn. As long as
-the backend answers `get` calls in the order they were made, a hook therefore never steps back to a value
-its own newer write or anyone else's has replaced, and a removal, too, resets a hook only while its key is
-still absent.
+the definition checks each reported change of another definition or writer: it reads the entry once for all
+its hooks, behind its pending writes. The hooks take what the entry holds by then, and replay their pending
+sets on it. A reported removal always resets the hooks first.
+
+A write of the definition itself needs no such read, because the definition delivers it before any newer
+write of its own can land. A hook therefore never steps back to a value that a newer write has replaced,
+with one exception. When the backend answers the hook's load before the read of an older check, the hook
+can show the older value, and start an updater from it, until the check of the newer change is done.
 
 Every write replaces the definition's whole entry, but a hook whose value came from storage, and whose
 stored item a change leaves as it was, keeps the value it holds, with the same identity, so an effect
 or memo keyed on it does not run again. A hook whose own key changed, including through its own
-write, takes the stored value, decoded from storage. The definition delivers each of its writes to its
+write, takes the stored value, decoded from storage. So does a hook after a reported removal, even when
+the entry holds the same item again. The definition delivers each of its writes to its
 hooks, whether or not the backend reports it. So a hook that sets a value shows the object passed to
 the setter only until the write lands, and then a copy decoded from storage.
 
@@ -484,10 +485,10 @@ not an object: another library writing under the same key, or a write cut short.
 never rebuilt, and every other hook's key stays exactly where it is:
 
 - an initial read reports the entry on `console.error` and the hook mounts on its initial value;
-- a storage change carrying such an entry is reported and ignored, leaving the hook where it is. The exception is a
-  change that arrives while an asynchronous hook's load is in flight. The load then reads the entry again, and the
-  hook takes its initial value unless a newer value was confirmed meanwhile. The hook replays its pending sets on
-  that value. Showing a hook again in `<Activity>` starts a load;
+- a storage change carrying such an entry leaves the hook where it is, unless an asynchronous hook's load is in
+  flight. That load then reads the entry again, and the hook takes its initial value unless a newer value was confirmed
+  meanwhile. The hook replays its pending sets on that value. Showing a hook again in `<Activity>` starts a load. The
+  entry is logged on `console.error`, unless storage has moved past it before an asynchronous definition checks it;
 - a setter writes nothing and rolls back, as after any failed write. It then throws on
   a synchronous backend or rejects on an asynchronous one, so the failure is yours to handle.
   Nothing is logged for a failed write.

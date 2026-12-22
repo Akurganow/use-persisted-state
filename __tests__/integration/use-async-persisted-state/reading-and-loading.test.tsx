@@ -280,7 +280,7 @@ describe('a hook shown again while its earlier load is still in flight', () => {
 
 /**
  * Delivers another writer's report of `entry` inside `act`, then flushes pending work. The flush waits one timer
- * tick, so the hook has checked or skipped the report when the call returns.
+ * tick, so the report's check has settled when the call returns, unless reads are held.
  */
 async function reportExternalWrite(
   { entryKey, writeExternally }: Pick<ReturnType<typeof setupAsync>, 'entryKey' | 'writeExternally'>,
@@ -292,7 +292,7 @@ async function reportExternalWrite(
   await flushPendingWork()
 }
 
-describe('a load whose read predates a skipped report', () => {
+describe('a load whose read predates a report', () => {
   /**
    * Shows `ShownEntry` over `item`, hides it, writes `hiddenEntry`, then shows it again with every read held, so the
    * load that showing starts stays in flight.
@@ -326,19 +326,47 @@ describe('a load whose read predates a skipped report', () => {
     expect(heldReadCount()).toBe(1)
 
     await reportExternalWrite(fixture, laterEntry)
-    // The held read settles with the entry as it stood when the read began. The skip sends the load to read again.
+    // The held read settles with the entry as it stood when the read began. The report sends the load to read again.
     await releaseAndSettle()
     await flushPendingWork()
 
     expect(shownText()).toBe('initial')
   })
 
+  test('shows what it read, not the older entry that a check passes on during the read', async () => {
+    // Fails if the load takes every value confirmed during its read for a newer one: the hook shows 'older', and its
+    // next updater replaces 'newer'. The change to 'newer' is not reported yet.
+    const { entryKey, stored, holdReads, heldRead, releaseAndSettle, writeExternally, definition } = setupAsync({
+      k: 'before',
+    })
+
+    renderHook(() => useAsyncPersistedState(definition, 'k', 'initial'))
+    await flushPendingWork()
+    holdReads()
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ k: 'older' }) })
+    })
+    await flushPendingWork()
+    stored[entryKey] = JSON.stringify({ k: 'newer' })
+    render(<ShownEntry definition={definition} />)
+    await flushPendingWork()
+
+    // The check began to read before the load, and its read settles first.
+    heldRead(0).release()
+    await flushPendingWork()
+    await releaseAndSettle()
+    await flushPendingWork()
+
+    expect(shownText()).toBe('newer')
+  })
+
   test('keeps the shown item once storage returns to it', async () => {
     const fixture = await showAfterHiddenWrite({ k: 'before' }, JSON.stringify({ k: 'while hidden' }))
     const { heldReadCount, releaseAndSettle } = fixture
 
-    // The load started when the hook was shown holds 'while hidden'. The hook still shows 'before', so the report
-    // of the return to it is skipped.
+    // The load started when the hook was shown holds 'while hidden'. The hook still shows 'before', so the report of the
+    // return to it changes nothing.
     expect(heldReadCount()).toBe(1)
 
     await reportExternalWrite(fixture, JSON.stringify({ k: 'before' }))
@@ -348,7 +376,7 @@ describe('a load whose read predates a skipped report', () => {
     expect(shownText()).toBe('before')
   })
 
-  // Dropping the load on the later skip would leave the value from before the hook was hidden, in every row.
+  // Dropping the load on the later report would leave the value from before the hook was hidden, in every row.
   test.each([
     {
       hiddenChange: 'lost the item',
@@ -386,36 +414,19 @@ describe('a load whose read predates a skipped report', () => {
     },
   )
 
-  test('applies a read without the item although another key changed while it read', async () => {
-    const fixture = await showAfterHiddenWrite({ k: 'before', j: 0 }, JSON.stringify({ j: 0 }))
-    const { heldReadCount, releaseAndSettle } = fixture
-
-    // A sibling's write to another key, skipped as absent: it cannot change a read that found no item.
-    await reportExternalWrite(fixture, JSON.stringify({ j: 1 }))
-    await releaseAndSettle(1)
-
-    expect(heldReadCount()).toBe(0)
-    expect(shownText()).toBe('initial')
-  })
-
-  test('reads as often as skips keep overtaking what it read', async () => {
+  test('drops a second read that a report overtook', async () => {
     const fixture = await showAfterHiddenWrite({ k: 'before' }, JSON.stringify({ k: 'while hidden' }))
-    const { heldReadCount, releaseAndSettle } = fixture
+    const { releaseAndSettle } = fixture
 
     await reportExternalWrite(fixture, JSON.stringify({ other: 1 }))
-    // The first read settles with 'while hidden', and the second, held, reads the entry without the item.
+    // The load's first read settles with 'while hidden', and its second, held, reads the entry without the item.
     await releaseAndSettle(1)
 
     await reportExternalWrite(fixture, JSON.stringify({ k: 'before' }))
-    // The return to 'before' is skipped as unchanged, so a third read is needed to find it.
-    await releaseAndSettle(1)
+    // The check of the first report and the load's second read settle. The check of the second report stays held.
+    await releaseAndSettle(2)
 
-    // The hook already shows 'before', so only the third read tells a retry from a dropped load.
-    expect(heldReadCount()).toBe(1)
-
-    await releaseAndSettle()
-    await flushPendingWork()
-
+    // Fails if the load applies its second read: the hook shows 'initial'.
     expect(shownText()).toBe('before')
   })
 
@@ -448,14 +459,14 @@ describe('a load whose read predates a skipped report', () => {
     expect(readEntry()).toEqual({ other: 1, k: 'set by the user' })
   })
 
-  test('still applies a load that starts after a skip', async () => {
+  test('still applies a load that starts after a report that changed nothing', async () => {
     const fixture = setupAsync({ k: 'before' })
     const { entryKey, writeExternally, definition } = fixture
     const { hide, show } = renderInActivity(definition)
 
     await flushPendingWork()
 
-    // Skipped as unchanged, before any load of the next showing begins.
+    // Leaves the item as it was, before any load of the next showing begins.
     await reportExternalWrite(fixture, JSON.stringify({ k: 'before' }))
     await hide()
     writeExternally({ [entryKey]: JSON.stringify({ k: 'while hidden' }) })
@@ -469,10 +480,11 @@ describe('a load whose read predates a skipped report', () => {
     const { heldReadCount, releaseAndSettle, hide } = fixture
 
     await reportExternalWrite(fixture, JSON.stringify({ other: 1 }))
-    // The first read settles with 'while hidden', and the skip sends the load to read again.
+    // The load's first read settles with 'while hidden', and the report sends the load to read again.
     await releaseAndSettle(1)
 
-    expect(heldReadCount()).toBe(1)
+    // The report's check, and the load's second read.
+    expect(heldReadCount()).toBe(2)
 
     await hide()
     await releaseAndSettle()
