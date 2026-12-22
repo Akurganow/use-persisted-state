@@ -78,10 +78,12 @@ export default (storage: globalThis.Storage | undefined): Storage => {
         return
       }
 
-      // The event is a queued task, so a newer write may have landed since. Delivering an outdated value would take the
-      // hooks back to it. A write through the adapter reports itself at once, and a write from another document brings
-      // its own event.
-      if (storage.getItem(key) === change.newValue) recordAndFire({ [key]: change })
+      // The event is a queued task, so a newer write may have landed since. The event's own value would then take the
+      // hooks back to an older one, so they get the value the area holds now. Dropping the event would lose data: until
+      // the newer write's event arrives, an updater would start from the value before both writes.
+      const newValue = storage.getItem(key)
+
+      if (newValue !== null) recordAndFire({ [key]: { oldValue: change.oldValue, newValue } })
     },
     fireClear() {
       // The browser reports a null oldValue for a clear, and the removed bytes are gone, so none is invented.

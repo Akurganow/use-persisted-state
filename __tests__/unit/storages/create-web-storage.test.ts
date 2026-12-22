@@ -435,9 +435,9 @@ describe('create-web-storage', function () {
       }
     })
 
-    // A queued event can arrive after a newer write. The area is not `localStorage`, so the test fails if the check
-    // reads any area but the adapter's own.
-    test('should drop an outdated value, and deliver a late removal before what the area holds', function () {
+    // A queued event can arrive after a newer write. The area is not `localStorage`, so the test fails if the adapter
+    // reads any area but its own.
+    test('should deliver what the area holds for a late event, and a late removal before it', function () {
       const area = createMemoryArea({ remote: 'newer' })
       const remoteStorage = createWebStorage(area)
       const listener = vi.fn()
@@ -445,7 +445,7 @@ describe('create-web-storage', function () {
       remoteStorage.onChanged.addListener(listener)
 
       try {
-        dispatchStorageEvent(area, { key: 'remote', oldValue: null, newValue: 'older' })
+        dispatchStorageEvent(area, { key: 'remote', oldValue: 'oldest', newValue: 'older' })
         dispatchStorageEvent(area, { key: 'remote', oldValue: 'older', newValue: null })
         dispatchStorageEvent(area, { key: 'remote', oldValue: null, newValue: 'newer' })
         area.removeItem('remote')
@@ -454,6 +454,8 @@ describe('create-web-storage', function () {
         globalThis.dispatchEvent(Object.assign(new Event('storage'), { key: 'remote', storageArea: area }))
 
         expect(listener.mock.calls).toEqual([
+          // The late event carries 'older', but the area holds 'newer'.
+          [{ remote: { oldValue: 'oldest', newValue: 'newer' } }],
           // The late removal, then what the area holds.
           [{ remote: { oldValue: 'older', newValue: null } }],
           [{ remote: { oldValue: null, newValue: 'newer' } }],

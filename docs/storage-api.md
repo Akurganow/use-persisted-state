@@ -232,21 +232,21 @@ the value it shows.
   `persisted_state_hook:` key in extension storage is overwritten rather than preserved. An adapter
   that wants a foreign value protected has to return it from `get` as the string it is.
 - **A late event is checked.** The browser queues another document's `storage` event as a task.
-  A newer write can land before the event is delivered. The bundled web storage adapters deliver an
-  event with a `newValue` only while the area still holds that value. Otherwise they drop the event.
-  A newer write made through the adapter has reported itself already. A newer write from another
-  document brings its own event.
+  A newer write can land before the event is delivered. For an event with a `newValue`, the bundled
+  web storage adapters therefore report the value the area holds now, with the event's own
+  `oldValue`. A listener can get that value twice. A write through the adapter has already
+  reported itself, and a write from another document brings its own event. When the key is absent by
+  now, they drop the event, because the area holds no value to report.
   - A removal is delivered even when it is late. When the key holds a value again, the adapters then
     report that value, with a `null` `oldValue`. Without the removal, a hook would keep a value that
     the new entry lacks, and its next updater would store that value again. When another document
     wrote the value, its own event reports it once more. A listener that writes on a removal, such as
     one that stores defaults, should read the key first, or it can overwrite that value.
   - A write made directly on `localStorage` or `sessionStorage` in this document fires no event
-    here. If it lands before another document's event that carries a value, the adapters drop that
-    event, and the hooks keep the value they last received.
+    here. The next event for that key reports the value if the area still holds it.
   - Before you synthesize an event, make the area hold what it reports: write its `newValue`, or
-    remove the key for a removal. Otherwise the adapters drop the event. The exception is a removal
-    that names its `storageArea`: they report it, then the value the area still holds.
+    remove the key for a removal. Otherwise the adapters treat an event that names its `storageArea`
+    as a late one, and drop an event that names none.
 - **A clear names no key.** The browser reports `Storage.clear()` in another document as a
   [`storage` event](https://html.spec.whatwg.org/multipage/webstorage.html#dom-storage-clear) whose
   `key`, `oldValue` and `newValue` are all `null`, so it says nothing about what was removed. The

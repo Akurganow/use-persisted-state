@@ -4,10 +4,7 @@ import callEachThenRethrow from './call-each-then-rethrow'
 /** An adapter waiting for DOM storage events about the area it wraps. */
 export interface StorageEventRoute {
   storage: globalThis.Storage
-  /**
-   * Handles an event about `key`, which can be late. The adapter reports a removal in any case, and a value only while
-   * the area still holds it.
-   */
+  /** Handles an event about `key`. The event can be late, so the adapter checks it against its area. */
   fireKeyed(key: string, change: StorageChange): void
   /** The area was cleared. The event names none of the removed keys, so only the adapter can tell which they were. */
   fireClear(): void
@@ -43,11 +40,11 @@ function routeStorageEvent(event: StorageEvent): void {
   callEachThenRethrow(
     routes,
     route => {
-      // An event a consumer synthesized often cannot name an area, so those still reach every route.
       if (storageArea != null && storageArea !== route.storage) return
 
-      // A removal that names no area is taken to be about another area while this one still holds the key.
-      if (storageArea == null && event.newValue == null && route.storage.getItem(key) !== null) return
+      // A synthesized event often names no area. It is taken to be about another area, unless this one matches what it
+      // reports.
+      if (storageArea == null && route.storage.getItem(key) !== (event.newValue ?? null)) return
 
       route.fireKeyed(key, { newValue: event.newValue, oldValue: event.oldValue })
     },

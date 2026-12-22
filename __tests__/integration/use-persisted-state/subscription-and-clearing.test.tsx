@@ -102,21 +102,23 @@ describe('a value another tab writes back', () => {
   })
 })
 
-// The browser queues another tab's `storage` event as a task, so a write in this tab can land after that tab's write
-// and before its event.
-describe("another tab's event that arrives after a newer write in this tab", () => {
+// The browser queues another tab's `storage` event as a task, so a newer write, in this tab or another, can land before
+// that event.
+describe("another tab's event that arrives after a newer write", () => {
   const definition = definePersistedState('late', storage)
   const entryKey = 'persisted_state_hook:late'
-  const writtenInAnotherTab = JSON.stringify({ count: 5 })
 
-  /** Writes as another tab would, and returns the delivery of that tab's queued event. */
-  function writeInAnotherTab(): () => void {
+  /** Writes `entry` as another tab would, and returns the delivery of that tab's queued event. */
+  function writeInAnotherTab(entry: object = { count: 5 }): () => void {
     const oldValue = localStorage.getItem(entryKey)
+    const newValue = JSON.stringify(entry)
 
-    localStorage.setItem(entryKey, writtenInAnotherTab)
+    localStorage.setItem(entryKey, newValue)
 
     return () => {
-      globalThis.dispatchEvent(new StorageEvent('storage', { key: entryKey, oldValue, newValue: writtenInAnotherTab }))
+      globalThis.dispatchEvent(
+        new StorageEvent('storage', { key: entryKey, oldValue, newValue, storageArea: localStorage }),
+      )
     }
   }
 
@@ -157,6 +159,21 @@ describe("another tab's event that arrives after a newer write in this tab", () 
     })
 
     expect(result.current[0]).toBe(7)
+  })
+
+  test("starts an updater from the other tab's value when that tab has changed another key since", () => {
+    // Fails if the adapter drops the first event because the entry has changed since: the updater stores 1, and the
+    // other tab's 5 is lost.
+    const { result } = renderHook(() => usePersistedState(definition, 'count', 0))
+    const deliverFirst = writeInAnotherTab({ count: 5 })
+    const deliverSecond = writeInAnotherTab({ count: 5, other: 1 })
+
+    act(deliverFirst)
+    act(() => result.current[1](count => count + 1))
+    act(deliverSecond)
+
+    expect(JSON.parse(localStorage.getItem(entryKey) ?? '{}')).toEqual({ count: 6, other: 1 })
+    expect(result.current[0]).toBe(6)
   })
 
   test('leaves the hook reset after this tab cleared while the event was queued', () => {
