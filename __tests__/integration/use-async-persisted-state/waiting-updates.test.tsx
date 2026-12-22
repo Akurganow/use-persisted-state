@@ -1,4 +1,4 @@
-import { useAsyncPersistedState } from '../../../src'
+import { clearPersistedState, useAsyncPersistedState } from '../../../src'
 import React, { useLayoutEffect, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderHook, act, render, screen } from '@testing-library/react'
@@ -255,6 +255,24 @@ describe('an updater whose hook has stopped listening, or listens again', () => 
     await landIncrement(held.setter)
 
     expect(readEntry()).toEqual({ a: 11 })
+  })
+
+  // The first row fails if the updater starts from the value the hook held, 'ann'. The second fails if the updater
+  // takes a stored `null` for an absent item.
+  test.each([
+    { start: 'its initial value after a clear', item: { name: 'ann' }, isCleared: true, stored: 'from guest' },
+    { start: 'a stored null', item: { name: null }, isCleared: false, stored: 'from null' },
+  ])('starts from $start when its hook has unmounted', async ({ item, isCleared, stored }) => {
+    const { readEntry, definition } = setupAsync(item)
+    const { result, unmount } = renderHook(() => useAsyncPersistedState<string | null>(definition, 'name', 'guest'))
+
+    await flushPendingWork()
+    unmount()
+    if (isCleared) await clearPersistedState(definition)
+
+    await result.current[1](previous => `from ${previous}`)
+
+    expect(readEntry()).toEqual({ name: stored })
   })
 
   test("starts from another hook's write of the same key when its own hook moves to another key before that write lands", async () => {

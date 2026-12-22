@@ -1,4 +1,4 @@
-import { definePersistedState, usePersistedState } from '../../../src'
+import { clearPersistedState, definePersistedState, usePersistedState } from '../../../src'
 import storage from '../../../src/storages/local-storage'
 import createStorage from '../../../src/utils/create-web-storage'
 import React, { memo, useEffect } from 'react'
@@ -247,6 +247,25 @@ describe('an updater given while <Activity> hides the hook', () => {
     })
 
     expect(readEntry()).toEqual({ a: 11 })
+  })
+})
+
+describe('an updater given to an unmounted hook', () => {
+  // The first row fails if the updater starts from the value the hook held, 'ann'. The second fails if the updater
+  // takes a stored `null` for an absent item.
+  test.each([
+    { start: 'its initial value after a clear', item: { name: 'ann' }, isCleared: true, stored: 'from guest' },
+    { start: 'a stored null', item: { name: null }, isCleared: false, stored: 'from null' },
+  ])('starts from $start', ({ item, isCleared, stored }) => {
+    const { readEntry, definition } = setupSync(item)
+    const { result, unmount } = renderHook(() => usePersistedState<string | null>(definition, 'name', 'guest'))
+
+    unmount()
+    if (isCleared) clearPersistedState(definition)
+
+    result.current[1](previous => `from ${previous}`)
+
+    expect(readEntry()).toEqual({ name: stored })
   })
 })
 

@@ -39,6 +39,21 @@ describe('a backend that fails the read', () => {
     expect(consoleError).toHaveBeenCalledWith(expect.any(String), failure)
     expect(result.current[0]).toBe('initial')
   })
+
+  test('starts an updater given after a failed load from what storage holds', async () => {
+    // Fails if the failed load confirms the initial value: storage then holds 1.
+    const { get, readEntry, definition } = setupAsync({ a: 5 })
+
+    get.mockRejectedValueOnce(new Error('storage unavailable'))
+
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+    await landIncrement(result.current[1])
+
+    expect(readEntry()).toEqual({ a: 6 })
+    expect(result.current[0]).toBe(6)
+  })
 })
 
 /** Keeps the hook's setter and what it shows, for a case that calls the setter while `<Activity>` hides the hook. */
@@ -382,6 +397,25 @@ describe('write failures', () => {
     await flushPendingWork()
 
     expect(result.current[0]).toBe(6)
+  })
+
+  test("shows another writer's value that equals the one its failed write carried", async () => {
+    // Fails if the report of that value is taken for the failed write's own: the hook stays on 5.
+    const failure = new Error('set failed')
+    const { entryKey, writeExternally, result } = await renderWithFailingSet(failure, { a: 5 })
+
+    await act(async () => {
+      await expect(result.current[1](7)).rejects.toBe(failure)
+    })
+
+    expect(result.current[0]).toBe(5)
+
+    act(() => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 7 }) })
+    })
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(7)
   })
 
   test('shows a change nobody reported once the next load reads it, after a failed write', async () => {
@@ -817,23 +851,26 @@ describe('write failures', () => {
     await releaseAndSettle()
   })
 
-  test('propagates a backend remove failure and recovers the queue', async () => {
-    const failure = new Error('remove failed')
-    const persistedEntry = '{"gamma":"kept"}'
-    const { entryKey, remove, stored, definition } = setupAsync({ gamma: 'kept' })
+  test.each(['get', 'remove'] as const)(
+    'rejects a clear whose %s fails, removes nothing, and recovers the queue',
+    async method => {
+      const failure = new Error(`${method} failed`)
+      const persistedEntry = '{"gamma":"kept"}'
+      const { entryKey, stored, definition, ...fake } = setupAsync({ gamma: 'kept' })
 
-    remove.mockRejectedValueOnce(failure)
+      fake[method].mockRejectedValueOnce(failure)
 
-    await act(async () => {
-      await expect(clearPersistedState(definition)).rejects.toBe(failure)
-    })
+      await act(async () => {
+        await expect(clearPersistedState(definition)).rejects.toBe(failure)
+      })
 
-    expect(stored[entryKey]).toBe(persistedEntry)
+      expect(stored[entryKey]).toBe(persistedEntry)
 
-    await act(async () => {
-      await clearPersistedState(definition)
-    })
+      await act(async () => {
+        await clearPersistedState(definition)
+      })
 
-    expect(stored[entryKey]).toBeUndefined()
-  })
+      expect(stored[entryKey]).toBeUndefined()
+    },
+  )
 })
