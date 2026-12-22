@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.1](https://github.com/Akurganow/use-persisted-state/compare/v2.0.0...v2.0.1) (2026-12-22)
+
+### Bug Fixes
+
+* keep others' writes when a sync hook's updater runs after unmount ([#1102](https://github.com/Akurganow/use-persisted-state/issues/1102)) ([38594cc](https://github.com/Akurganow/use-persisted-state/commit/38594cc5b455abbaa4bea5dbfdd0ecd3b3a9be02)), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+
 ## [2.0.0](https://github.com/Akurganow/use-persisted-state/compare/v1.4.10...v2.0.0) (2026-12-03)
 
 ### ⚠ BREAKING CHANGES
