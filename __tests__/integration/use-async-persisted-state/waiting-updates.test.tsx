@@ -5,7 +5,7 @@ import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from '../../../src/@types/hook'
 import { type ActivityMode, flushPendingWork, renderUnderActivity } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
-import { landIncrement, setupAsync, visit } from './fixtures'
+import { holdNextSettlement, landIncrement, setupAsync, visit } from './fixtures'
 
 describe('an update that waits for storage, for a visit that has ended or never ran', () => {
   test('does not reach a later visit of the same key', async () => {
@@ -291,6 +291,73 @@ describe('an updater whose hook has stopped listening, or listens again', () => 
 
     expect(readEntry()).toEqual({ a: 11 })
   })
+
+  test("starts from another writer's change when the hook mounts after it, before an own write settles", async () => {
+    // Fails if the landing of the 3 keeps the load, which reads the 9 later, from applying. The hook then shows 3, and
+    // its updater stores 4.
+    const fixture = setupAsync({ a: 0 }, { ownChanges: 'unreported' })
+    const { entryKey, writeExternally, readEntry, definition } = fixture
+    const writer = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    const settle = holdNextSettlement(fixture)
+    const write = startWrite(() => writer.result.current[1](3))
+
+    await flushPendingWork()
+    writeExternally({ [entryKey]: JSON.stringify({ a: 9 }) })
+
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await act(async () => {
+      settle()
+      await write
+    })
+    await flushPendingWork()
+
+    expect(result.current[0]).toBe(9)
+
+    await landIncrement(result.current[1])
+
+    expect(readEntry()).toEqual({ a: 10 })
+  })
+
+  test.each([
+    ['given after the load', false],
+    ['whose write is already queued', true],
+  ])(
+    "starts from another writer's change when <Activity> shows the hook after it, before an own write settles: an updater %s",
+    async (_, isQueued) => {
+      // Fails if the landed 3 keeps the later load from applying, or if the queued write starts from that 3. Storage
+      // then holds 4.
+      const fixture = setupAsync({ a: 0 }, { ownChanges: 'unreported' })
+      const { entryKey, writeExternally, readEntry, definition } = fixture
+      const { held, setMode } = renderHideable(definition)
+
+      await flushPendingWork()
+
+      const settle = holdNextSettlement(fixture)
+      const writes = [startWrite(() => held.setter(3))]
+
+      if (isQueued) writes.push(startWrite(() => held.setter(previous => previous + 1)))
+
+      await flushPendingWork()
+      setMode('hidden')
+      writeExternally({ [entryKey]: JSON.stringify({ a: 9 }) })
+      setMode('visible')
+
+      await act(async () => {
+        settle()
+        await Promise.all(writes)
+      })
+      await flushPendingWork()
+
+      if (!isQueued) await landIncrement(held.setter)
+
+      expect(readEntry()).toEqual({ a: 10 })
+      expect(screen.getByTestId('value').textContent).toBe('10')
+    },
+  )
 })
 
 // The scenario needs a backend that answers within microtasks: only then does the queued write settle before the

@@ -7,7 +7,7 @@ import type { AsyncStorage, StorageChange, StorageChangeListener } from '../../.
 import { STRICT_MODES, flushPendingWork, renderUnderActivity } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
 import { createChangeListeners } from '../../helpers/create-change-listeners'
-import { createFakeAsyncStorage, landIncrement, setupAsync, visit } from './fixtures'
+import { createFakeAsyncStorage, holdNextSettlement, landIncrement, setupAsync, visit } from './fixtures'
 
 // The adapter registers its one extension listener when it is imported. `clearMocks` erases the record of that call
 // before each case, so the listener is read here, before the first case.
@@ -917,6 +917,92 @@ describe('another writer that changes the entry before an own write settles, on 
   })
 })
 
+describe('another writer that changes the item while an own write is under way', () => {
+  test("hands its value to the hook's next updater, whose write reads it before the check does", async () => {
+    // Fails if the hook's skip of its first write's delivery turns the waiting report down. The second updater then
+    // starts from the 1, and storage loses the 100.
+    const fixture = setupAsync({ a: 0 }, { ownChanges: 'unreported' })
+    const { entryKey, writeExternally, readEntry, definition } = fixture
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+
+    const settle = holdNextSettlement(fixture)
+    const increment = () => startWrite(() => result.current[1](previous => previous + 1))
+    const writes = [increment(), increment()]
+
+    await flushPendingWork()
+    writeExternally({ [entryKey]: JSON.stringify({ a: 100 }) })
+
+    await act(async () => {
+      settle()
+      await Promise.all(writes)
+    })
+    await flushPendingWork()
+
+    expect(readEntry()).toEqual({ a: 101 })
+    expect(result.current[0]).toBe(101)
+  })
+
+  test('hands its value to the updater whose write is reading the entry', async () => {
+    // Fails if a report skipped during that read, before the 100 is reported, turns the report of the 100 down. The
+    // updater then starts from the 1, and storage loses the 100.
+    const { entryKey, get, stored, writeExternally, readEntry, definition } = setupAsync({ a: 1 })
+    const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+
+    await flushPendingWork()
+    get.mockImplementationOnce(async () => {
+      writeExternally({ [entryKey]: JSON.stringify({ a: 1, b: 9 }) })
+      writeExternally({ [entryKey]: JSON.stringify({ a: 100, b: 9 }) })
+
+      return { ...stored }
+    })
+    await landIncrement(result.current[1])
+
+    expect(readEntry()).toEqual({ a: 101, b: 9 })
+  })
+
+  test.each([
+    ['the hook', false],
+    ['a hook that mounts after the change', true],
+  ])(
+    'keeps the own value in %s when that writer restores it, on an adapter that does not report its own writes',
+    async (_, mountsLater) => {
+      // Fails if the feed takes the report of the restored 1 for the echo of the own write. The check or the load, which
+      // read the 2 before that, then leaves the hook on 2.
+      const fixture = setupAsync({ a: 0 }, { ownChanges: 'unreported' })
+      const { entryKey, holdReads, releaseAndSettle, writeExternally, readEntry, definition } = fixture
+      const mount = () => renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
+      const writer = mount()
+
+      await flushPendingWork()
+
+      const settle = holdNextSettlement(fixture)
+      const write = startWrite(() => writer.result.current[1](1))
+
+      await flushPendingWork()
+      if (mountsLater) writer.unmount()
+      writeExternally({ [entryKey]: JSON.stringify({ a: 2 }) })
+
+      const { result } = mountsLater ? mount() : writer
+
+      holdReads()
+
+      await act(async () => {
+        settle()
+        await write
+      })
+      await flushPendingWork()
+      // The read of the 2 is under way.
+      writeExternally({ [entryKey]: JSON.stringify({ a: 1 }) })
+      await releaseAndSettle()
+
+      expect(readEntry()).toEqual({ a: 1 })
+      expect(result.current[0]).toBe(1)
+    },
+  )
+})
+
 /** What a case of the test below needs to start an own call that takes effect at once and settles once `held` does. */
 interface HeldCall {
   fixture: ReturnType<typeof setupAsync>
@@ -994,16 +1080,13 @@ describe.each([
  * `entry` meanwhile, and settles the write. Returns how many reads started from the write on.
  */
 async function countReadsAroundHeldWrite(
-  { stored, entryKey, set, get, writeExternally }: ReturnType<typeof setupAsync>,
+  fixture: ReturnType<typeof setupAsync>,
   write: () => Promise<void>,
   entry: object,
 ): Promise<number> {
-  const { promise: held, resolve: settle } = Promise.withResolvers<void>()
+  const { entryKey, get, writeExternally } = fixture
+  const settle = holdNextSettlement(fixture)
 
-  set.mockImplementationOnce(async items => {
-    Object.assign(stored, items)
-    await held
-  })
   await flushPendingWork()
 
   const readsBefore = get.mock.calls.length

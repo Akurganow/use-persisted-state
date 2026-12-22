@@ -256,6 +256,21 @@ export function setupAsync(item?: object, options: Omit<FakeAsyncStorageOptions,
   return { ...fake, entryKey, definition, readEntry: (): unknown => JSON.parse(fake.stored[entryKey]) }
 }
 
+/**
+ * Makes the next `set` store its items at once without a report, and settle once the returned function is called. So a
+ * case can act after an own write took effect and before it settles.
+ */
+export function holdNextSettlement({ set, stored }: Pick<ReturnType<typeof setupAsync>, 'set' | 'stored'>): () => void {
+  const { promise: held, resolve: settle } = Promise.withResolvers<void>()
+
+  set.mockImplementationOnce(async items => {
+    Object.assign(stored, items)
+    await held
+  })
+
+  return settle
+}
+
 /** Rerenders a keyed hook with `itemKey`, then flushes the work that starts, such as the load of that key. */
 export async function visit(hook: { rerender: (props: { itemKey: string }) => void }, itemKey: string): Promise<void> {
   hook.rerender({ itemKey })
