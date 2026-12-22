@@ -19,7 +19,7 @@ A React `useState` that persists to `localStorage`, `sessionStorage`, extension 
 
 ## Requirements
 
-`@plq/use-persisted-state` requires React 19 or later and is tested against React 19. On React 16.8 to 18, use version 2 (`@plq/use-persisted-state@2`).
+`@plq/use-persisted-state` requires React 19 or later and Node 24 or later, and is tested against React 19. On React 16.8 to 18, use version 2 (`@plq/use-persisted-state@2`).
 
 What the package supports and promises is summarised in the [published claims](https://github.com/Akurganow/use-persisted-state/blob/main/docs/claims.md), which name the document that holds each detail.
 
@@ -210,7 +210,13 @@ import { createPersistedState, createAsyncPersistedState } from '@plq/use-persis
 
 ## Migrating from 2.x
 
-Version 3 requires React 19. [Requirements](#requirements) names the package version to use with older React.
+Version 3 requires React 19 or later and Node 24 or later. [Requirements](#requirements) names the package version to use with older React.
+
+- `react-dom` is no longer a peer dependency. If your app uses it, list it in your own `package.json`.
+- The package expects a modern browser. It uses built-ins such as `Object.hasOwn` without polyfills.
+- The package root needs a bundler or test runner that reads `exports` in `package.json`. Webpack 4 and Browserify do not, so they cannot bundle it.
+- A [custom storage](#use-custom-storage)'s `onChanged.removeListener` must do nothing for a listener that is not registered. The hooks no longer call `hasListener` first.
+- The bundled web storage adapters ignore a `storage` event for a key when the event does not match what the storage holds. In a test, write the event's `newValue` to the storage, or remove the key for a removal, before you dispatch the event.
 
 A factory becomes a definition at module scope plus a hook that takes it.
 
@@ -248,17 +254,22 @@ function Counter() {
 - Rename a local `usePersistedState` destructured from a factory, as in `const [usePersistedState, clear] = createPersistedState(...)`, because both names cannot share one scope.
 - Import the new `usePersistedState`.
 - The returned hook becomes `usePersistedState(definition, key, initialValue)` for a synchronous backend or `useAsyncPersistedState(definition, key, initialValue)` for an asynchronous one.
-- `clear()` becomes `clearPersistedState(definition)`.
+- `clear()` becomes `clearPersistedState(definition)`. Both can now read the entry before they remove it. When that read fails, they remove nothing, and the call throws, or rejects on an asynchronous backend.
 - Given an asynchronous storage, the hook of the named `createPersistedState` now throws a `TypeError` at its first read. It used to read the backend as synchronous and lose the entry's other keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)). Use `definePersistedState` and `useAsyncPersistedState` instead.
 - A component can call a deprecated factory during render with a new name or another storage. Its hook then shows, follows and writes the entry of that name in that storage. In 2.x the hook went on writing the entry it started with, and the asynchronous hook also went on showing the value of that entry.
 - A component that calls a deprecated factory of a synchronous storage during render no longer reads its entry again on every render. In 2.x a re-render also picked up a value that the storage had not reported. One case is a value that code in the same tab wrote with `localStorage.setItem`. Another is a value from another component's factory, on a storage that does not report its own writes. The hook now misses such a value, as a hook created at module scope always did, and its next updater replaces it. Create the definition once, at module scope, and write through its hooks.
 - A deprecated factory called during render needs a storage object that stays the same between renders. Given a storage object created on every render, its hook now throws "Maximum update depth exceeded". In 2.x such a hook worked. Create the storage once, at module scope.
 - The `local-storage` and `session-storage` adapters are [inert](#storage-adapters) without a `window`, even where the runtime defines `localStorage` or `sessionStorage`, as Node 26 does for `sessionStorage` ([#999](https://github.com/Akurganow/use-persisted-state/issues/999)). Run tests that need them in a DOM environment such as jsdom.
 - A failed write no longer leaves its value on screen. A synchronous hook shows the value it held before the set. An asynchronous hook drops the set, and its setter rejects with the write error. The hook shows its [confirmed value](#useasyncpersistedstate-only) with the other pending sets replayed on it ([#1011](https://github.com/Akurganow/use-persisted-state/issues/1011), [#1014](https://github.com/Akurganow/use-persisted-state/issues/1014), [#1071](https://github.com/Akurganow/use-persisted-state/issues/1071)). To keep the user's input after a failed write, catch the setter's error and keep that input in your own state.
+- An asynchronous updater given before the stored value has loaded now waits for it and is not shown at once. In 2.x it started from `initialValue`, and its write replaced the stored value.
 - An asynchronous updater can run more than once per set, so it must be pure. An updater's write starts from the hook's confirmed value at its turn in the write queue. When that value may be older than storage, the write starts from what storage holds instead, or from `initialValue` when storage holds nothing. A hook that does not listen is one such case, and [`useAsyncPersistedState` only](#useasyncpersistedstate-only) lists them all. A write queued after a storage report's check waits for that check ([#1071](https://github.com/Akurganow/use-persisted-state/issues/1071), [#1068](https://github.com/Akurganow/use-persisted-state/issues/1068)).
 - A `usePersistedState` updater given to a hook that does not listen starts from what storage holds, as [`usePersistedState` only](#usepersistedstate-only) describes. A hook that `<Activity>` hides and a hook that has unmounted are such hooks. In 2.0.0 and earlier such an updater started from the value the hook held. In 2.0.1 it still does, unless the stored value has changed since the hook last read or wrote it.
+- On a custom storage that does not report its own writes, a set now reaches every hook of the definition. The hook that made the set then shows the value decoded from JSON, so a `Date` becomes a string.
+- Hooks on the same key now share the object read from storage. Never mutate it in place.
 - The modules under `@plq/use-persisted-state/lib/utils/` are internal helpers of the package, and version 3 does not keep their old call shapes. `lib/utils/use-isomorphic-layout-effect` is gone. `lib/utils/get-persisted-value` has no default export, and its `readPersistedValue` requires a parser. `lib/utils/use-storage-handler` takes no `storageKey` and no `storage` argument, requires `valueSource` and an options object, and takes `readEntry` in that object. The package root exports no replacement for these helpers.
 - The setter of `UsePersistedState` returns `void`. Code that awaits a setter types its hook with `UseAsyncPersistedState`, whose setter returns `Promise<void>`. `initialValue` is typed as a value or a function that returns it.
+
+The [changelog](https://github.com/Akurganow/use-persisted-state/blob/main/CHANGELOG.md) lists the other breaking changes, such as those for code that calls a storage adapter directly.
 
 ## Clear storage
 
