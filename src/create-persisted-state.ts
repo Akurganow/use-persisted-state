@@ -1,5 +1,6 @@
 import type React from 'react'
-import { useCallback, useMemo, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
+import { isFunction } from '@plq/is'
 
 import type { Storage } from './@types/storage'
 import type { PersistedState, UsePersistedState } from './@types/hook'
@@ -8,22 +9,23 @@ import useStorageHandler from './utils/use-storage-handler'
 import useIsomorphicLayoutEffect from './utils/use-isomorphic-layout-effect'
 import getNewValue from './utils/get-new-value'
 import getNewItem from './utils/get-new-item'
-import parsePersistedEntry from './utils/parse-persisted-entry'
-import { CALLER_SOURCE, readPersistedValue, type ValueSource } from './utils/get-persisted-value'
+import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './utils/parse-persisted-entry'
+import { readPersistedValue, type ValueSource } from './utils/get-persisted-value'
 
 /**
  * What a hook knows about one visit to a key. A record is created, and its key read from storage, by each
  * render whose memoized read runs: at mount, on a key change, and when React drops the memo cache.
  *
  * `latestValue` and `valueSource` change only through `applyValue`: by setters `findSetterTarget` sends
- * here as `pending` or `committed`, and by the record's subscription. Before its key commits, a pending
- * record is reached only by setters of its own render and of its commit, though a transition started from
- * that commit can still move its value (#995).
+ * here as `pending` or `committed`, and by the record's subscription. After its write, such a setter also notes
+ * the stored item in the source it applied. Before its key commits, a pending record is reached only by setters
+ * of its own render and of its commit, though a transition started from that commit can still move its value
+ * (#995).
  *
  * `initialValue` is the one given with this key, kept as given, a function included, so that
- * `writeUncommittedKey` resolves it afresh for this key when storage holds nothing for it, as the read did;
- * a later render may pass another along with another key. A removal reported by the subscription resets to
- * the `initialValue` passed now instead, as the hook's consumer gives it at that time.
+ * `writeUncommittedKey` and `readMissedChange` resolve it afresh for this key when storage holds nothing for
+ * it, as the read did; a later render may pass another along with another key. A removal reported by the
+ * subscription resets to the `initialValue` passed now instead, as the hook's consumer gives it at that time.
  */
 interface KeyRecord<T> {
   key: string
@@ -35,6 +37,10 @@ interface KeyRecord<T> {
   // Boxed because `useStorageHandler` reads it as a ref.
   valueSource: { current: ValueSource }
 }
+
+/** Takes the parsed entry, not the value set: serialized alone, a value with a `toJSON(key)` is given another key. */
+const serializeItem = (entry: PersistedEntry, key: string): string | undefined =>
+  hasOwnPersistedKey(entry, key) ? JSON.stringify(entry[key]) : undefined
 
 /**
  * What the reducer holds: a record of the key it was last committed for, and that key's value. `value` is
@@ -119,6 +125,45 @@ export default function createPersistedState(storageKey: string, storage: Storag
     }
   }
 
+  /**
+   * The value to start from when another writer has changed the record's key since this hook last read it, wrote
+   * it or was told of it: the stored one, or the initial one when the item is gone. `undefined` when the item is
+   * unchanged. The record's own value then stays, because storage cannot give back a `Date`, or a value whose
+   * write failed. Throws on an entry it cannot read.
+   */
+  const readMissedChange = <T>({ key, initialValue, valueSource }: KeyRecord<T>): { value: T } | undefined => {
+    const entry = parsePersistedEntry(readEntry())
+
+    if (serializeItem(entry, key) === valueSource.current.serialized) return undefined
+
+    if (hasOwnPersistedKey(entry, key)) return { value: entry[key] as T }
+
+    return { value: isFunction(initialValue) ? initialValue() : initialValue }
+  }
+
+  /** Writes the value under the record's key, and keeps in `source`, which came with it, the item last known stored. */
+  const writeValue = <T>(
+    record: KeyRecord<T>,
+    newValue: T,
+    source: ValueSource,
+    isUnmountedOrHidden: boolean,
+  ): void => {
+    const entry = readEntry()
+
+    // The write was to replace the item read here. So if it fails, that item is not a change the hook has missed.
+    if (isUnmountedOrHidden) source.serialized = serializeItem(parsePersistedEntry(entry), record.key)
+
+    const newEntry = getNewItem<T>(record.key, entry, newValue)
+
+    storage.set({ [safeStorageKey]: newEntry })
+
+    // Skipped when `set` has replaced the source already, by its report or by another set of this hook: nothing
+    // reads this one then, and the parse takes the whole entry.
+    if (record.valueSource.current === source) {
+      source.serialized = serializeItem(parsePersistedEntry(newEntry), record.key)
+    }
+  }
+
   const toHeldValue = <T>(record: KeyRecord<T>): HeldValue<T> => ({ record, value: record.latestValue })
 
   /**
@@ -165,6 +210,20 @@ export default function createPersistedState(storageKey: string, storage: Storag
     // the hook's own in that commit, or for the whole layout phase where the effect is passive (#991).
     const committedRecord = useRef(shownRecord)
 
+    // While true, no change is reported to the record. The effect is passive, as the subscription is: a layout effect
+    // would clear this before the hook listens again. It is not the subscription's own effect, because that one also
+    // stops for a moment when an open component changes its key. It is false before the effects first run, though
+    // nothing is reported then either: an updater given in that time misses what others have stored.
+    const isUnmountedOrHidden = useRef(false)
+
+    useEffect(() => {
+      isUnmountedOrHidden.current = false
+
+      return () => {
+        isUnmountedOrHidden.current = true
+      }
+    }, [])
+
     // The key change is committed here, as an ordinary update, rather than set while rendering: React
     // keeps an update made during render only while nothing of lower priority is pending, and replays
     // later updates on a state that predates it. It is dispatched only while the state is behind the key, so
@@ -202,16 +261,23 @@ export default function createPersistedState(storageKey: string, storage: Storag
           return
         }
 
+        const { record } = target
+
+        // For updaters only: this read throws on an entry it cannot read, and a plain value has to be kept even then.
+        const missedChange = isUnmountedOrHidden.current && isFunction(newState) ? readMissedChange(record) : undefined
+        const newValue = getNewValue<T>(newState, missedChange ? missedChange.value : record.latestValue)
+        // Keeps the item known so far, because the write can fail.
+        const source: ValueSource = { from: 'caller', serialized: record.valueSource.current.serialized }
+
         // `pending` and `committed` act alike: the value is applied to the target record and dispatched. For
         // a pending one the reducer drops the value, but the dispatch still makes React run again a render
         // that called this setter, which then shows the value from the record.
-        const newValue = getNewValue<T>(newState, target.record.latestValue)
-
-        // Applied before the entry is read, so a failing read or write keeps the optimistic value, as the
+        //
+        // Applied before the write reads the entry, so a failing read or write keeps the optimistic value, as the
         // README promises; `writeUncommittedKey` reads first, and says why.
-        applyValue(target.record, newValue, CALLER_SOURCE)
+        applyValue(record, newValue, source)
 
-        storage.set({ [safeStorageKey]: getNewItem<T>(target.record.key, readEntry(), newValue) })
+        writeValue(record, newValue, source, isUnmountedOrHidden.current)
       },
       [shownRecord, applyValue],
     )

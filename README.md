@@ -100,6 +100,8 @@ Works like `useState`: returns the current state and a setter that accepts eithe
 - When `key` changes on an asynchronous backend, the hook shows the new key's `initialValue` from the first render with that key until the new key's value has loaded, and an updater function called in the meantime starts from it.
 - A setter acts for the key it was returned for: it writes that key, and one returned for another key never changes what the hook shows.
 - On a synchronous backend, an updater function for the key the hook shows starts from the last value set through this hook's setters or reported by storage, which runs ahead of what is on screen while a transition holds an update back. For a key the hook does not show, it starts from what storage holds, or from the `initialValue` given with that key when storage holds nothing.
+- After the component unmounts, or while `<Activity>` hides it, no storage change is reported to its hook. On a synchronous backend, an updater given in that time starts from the last value the hook held. But if another hook, another tab or other code has changed the key since the hook last read or wrote it, the updater starts from what storage holds, or from the `initialValue` given with that key when storage holds nothing. On an asynchronous backend, the updater always starts from the last value the hook held, so its write replaces what others have stored.
+- On a synchronous backend, an updater given after a visible component mounts or renders with another `key`, but before its effects run, misses a value stored by others in between, and its write replaces that value. The same holds for a component that `<Activity>` has hidden since its first render, until it is shown.
 
 ### `clear()`
 
@@ -277,7 +279,9 @@ never rebuilt, and every other hook's key stays exactly where it is:
 - a storage change carrying such an entry is reported and ignored, leaving the hook where it is;
 - a setter keeps the value you set in memory, writes nothing, and then throws on a synchronous
   backend or rejects on an asynchronous one, so the failure is yours to handle. Earlier versions
-  reported it on `console.error` instead; nothing is logged for a failed write now.
+  reported it on `console.error` instead; nothing is logged for a failed write now. On a synchronous
+  backend, an updater is not called in this case when its key is not the one the hook shows, or when its
+  component has been shown and is now unmounted or hidden. There is then no new value to keep.
 
 The factory's `clear` removes the entry and lets writing resume.
 
