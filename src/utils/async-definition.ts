@@ -283,7 +283,9 @@ export function createAsyncDefinition(name: string, storage: AsyncStorage): Asyn
 
       // A removal goes first, because the entry that followed it can lack a hook's key.
       if (hasRemoval) feed.passChecked(undefined)
-      // Without an entry there is nothing to pass: the removal that the read found brings a report of its own.
+      // Without an entry there is nothing to pass: the removal that the read found brings a report of its own. The entry
+      // is passed even when a removal was reported during the read, because it can be newer than that removal. A write
+      // that did not start from it would replace another writer's value. An older entry shows until the removal's check.
       if (stored !== undefined) feed.passChecked(stored)
     }
 

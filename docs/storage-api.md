@@ -136,11 +136,12 @@ takes. An entry that lacks the hook's key, or that will not parse, leaves the ho
 A reported removal always resets the hooks, which then take any entry `get` found. If `get` found none, any other report
 changes nothing.
 
-A check costs one `get`, whichever key changed and however many hooks the definition has. A write queued after the
-check waits until the check is done. When a report arrives before or during the `get` of an earlier write, that write
-passes on what it finds. For a report that arrives during its `get`, the write calls `get` again, at most once, while a
-hook listens. It then starts from the hook's item in the last entry it read. If that entry lacks the item, the write
-starts from the initial value after a removal, and otherwise from the value the hook had.
+A check costs one `get`, whichever key changed and however many hooks the definition has. A write queued after the check
+waits until the check is done. When a report arrives before or during the `get` of an earlier write, that write passes
+on what it finds. For a report that arrives during its `get`, the write calls `get` again, at most once, while a hook
+listens. It then starts from the hook's item in the last entry it read. If that entry lacks the item, the write starts
+from the initial value after a removal, and otherwise from the value the hook had. A change that is reported during that
+second `get` can still be lost under the write.
 
 A load waits for a check only when a write was queued after that check. A load calls `get` again when the definition
 learns of a change during that `get`. When the hook has taken a value by then, the load calls `get` again only if the
