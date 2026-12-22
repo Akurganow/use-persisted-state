@@ -9,20 +9,13 @@ A React `useState` that persists to `localStorage`, `sessionStorage`, extension 
 
 ## 🚀 Why `@plq/use-persisted-state`?
 
-- ⚡ **Seamless Cross-Component Sync** — Keep state synchronized across components, with cross-tab updates via the `localStorage` adapter.
-- 🧩 **First-Class Extension Support** — Native async adapters for `chrome.storage` (`local`, `sync`, `managed`) and `browser.storage` for WebExtensions.
-- 🧱 **Modular Adapters & Tree-Shaking** — Import only what you use (`/storages/local-storage`, `/storages/chrome-storage`) with zero extra bloat.
-- 🔒 **Type-Safe & React 19 Ready** — Written in TypeScript with shipped types and full React 19 support.
-- 📦 **Ultra Lightweight** — Single tiny runtime dependency ([`@plq/is`](https://www.npmjs.com/package/@plq/is)) with clean ESM and CommonJS exports.
-
-## Features
-
-- Persist state to `localStorage`, `sessionStorage`, extension storage, or almost anything else that implements the [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md)
-- One definition serves as many keys as needed, so you don't have to define one for each variable
-- Supports both synchronous and asynchronous storage backends
-- Components using the same key stay in sync; with the `localStorage` adapter, changes also propagate across browser tabs
-- Written in TypeScript — type definitions ship with the package
-- A single tiny runtime dependency: [`@plq/is`](https://www.npmjs.com/package/@plq/is)
+- 💾 **Any storage** — Persist state to `localStorage`, `sessionStorage`, extension storage, or anything else that implements the [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md). The storage can be synchronous or asynchronous.
+- ⚡ **State in sync** — Components that use the same definition and key stay in sync. With the `localStorage` adapter, changes also reach other browser tabs.
+- 🔑 **One definition, many keys** — A definition serves as many keys as you need, so you don't have to define one for each variable.
+- 🧩 **Extension support** — Asynchronous adapters for `chrome.storage` and `browser.storage` cover the `local`, `sync` and `managed` areas.
+- 🧱 **Import only what you use** — Each adapter has its own entry point, such as `/storages/local-storage`, and bundlers can drop the exports you don't use.
+- 🔒 **Typed** — Written in TypeScript, and type definitions ship with the package.
+- 📦 **Small** — A single tiny runtime dependency, [`@plq/is`](https://www.npmjs.com/package/@plq/is). The package has ESM and CommonJS exports.
 
 ## Requirements
 
@@ -217,7 +210,7 @@ import { createPersistedState, createAsyncPersistedState } from '@plq/use-persis
 
 ## Migrating from 2.x
 
-Version 3 requires React 19. On React 16.8 to 18, stay on version 2 (`@plq/use-persisted-state@2`).
+Version 3 requires React 19. [Requirements](#requirements) names the package version to use with older React.
 
 A factory becomes a definition at module scope plus a hook that takes it.
 
