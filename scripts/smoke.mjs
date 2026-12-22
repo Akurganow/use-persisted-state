@@ -52,7 +52,11 @@ try {
   )
 
   cpSync(join(packageRoot, 'scripts', 'smoke-consumer.mjs'), join(consumerDir, 'smoke-consumer.mjs'))
-  // The consumer has no TypeScript, so the interop check borrows this repository's `tsc`.
+  // TypeScript reads `.mts` as an ES module and `.cts` as CommonJS, so one source is checked as both.
+  for (const extension of ['mts', 'cts']) {
+    cpSync(join(packageRoot, 'scripts', 'smoke-consumer', 'usage.ts'), join(consumerDir, `usage.${extension}`))
+  }
+  // The consumer has no TypeScript, so the interop and types checks borrow this repository's `tsc`.
   // The `exports` of `typescript` hide `bin/tsc`, so the path comes from `bin` in its manifest.
   const requireFromPackage = createRequire(join(packageRoot, 'package.json'))
   const typescriptManifest = requireFromPackage.resolve('typescript/package.json')
