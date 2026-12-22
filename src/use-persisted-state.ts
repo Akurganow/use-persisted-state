@@ -31,6 +31,7 @@ export default function usePersistedState<T>(
     parseEntry,
     changes,
     readEntry,
+    heldRecord: visitRecord,
   })
 
   useVisitRun(visitRecord, changes)

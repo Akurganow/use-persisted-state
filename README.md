@@ -216,7 +216,7 @@ Version 3 requires React 19 or later and Node 24 or later. [Requirements](#requi
 - The package expects a modern browser. It uses built-ins such as `Object.hasOwn` without polyfills.
 - The package root needs a bundler or test runner that reads `exports` in `package.json`. Webpack 4 and Browserify do not, so they cannot bundle it.
 - A [custom storage](#use-custom-storage)'s `onChanged.removeListener` must do nothing for a listener that is not registered. The hooks no longer call `hasListener` first.
-- The bundled web storage adapters ignore a `storage` event for a key when the event does not match what the storage holds. In a test, write the event's `newValue` to the storage, or remove the key for a removal, before you dispatch the event.
+- The bundled web storage adapters check a `storage` event for a key against what the storage holds. They ignore an event that carries a value the storage does not hold. They always report a removal whose event names its `storageArea`, and then the value the storage holds, if it holds one. In a test, write the event's `newValue` to the storage, or remove the key for a removal, before you dispatch the event.
 
 A factory becomes a definition at module scope plus a hook that takes it.
 
@@ -266,7 +266,7 @@ function Counter() {
 - A `usePersistedState` updater given to a hook that does not listen starts from what storage holds, as [`usePersistedState` only](#usepersistedstate-only) describes. A hook that `<Activity>` hides and a hook that has unmounted are such hooks. In 2.0.0 and earlier such an updater started from the value the hook held. In 2.0.1 it still does, unless the stored value has changed since the hook last read or wrote it.
 - On a custom storage that does not report its own writes, a set now reaches every hook of the definition, except a value that [JSON omits](#values-json-cannot-carry), such as `undefined`. The hook that made the set then shows the value decoded from JSON, so a `Date` becomes a string.
 - Hooks on the same definition and key now share the object read from storage. Never mutate it in place.
-- The modules under `@plq/use-persisted-state/lib/utils/` are internal helpers of the package, and version 3 does not keep their old call shapes. `lib/utils/use-isomorphic-layout-effect` is gone. `lib/utils/get-persisted-value` has no default export, and its `readPersistedValue` requires a parser. `lib/utils/use-storage-handler` takes no `storageKey` and no `storage` argument, requires `valueSource` and an options object, and takes `readEntry` in that object. The package root exports no replacement for these helpers.
+- The modules under `@plq/use-persisted-state/lib/utils/` are internal helpers of the package, and version 3 does not keep their old call shapes. `lib/utils/use-isomorphic-layout-effect` is gone. `lib/utils/get-persisted-value` has no default export, and its `readPersistedValue` requires a parser. `lib/utils/use-storage-handler` takes no `storageKey` and no `storage` argument, requires `valueSource` and an options object, and takes `readEntry` in that object, together with `heldRecord`. The package root exports no replacement for these helpers.
 - The setter of `UsePersistedState` returns `void`. Code that awaits a setter types its hook with `UseAsyncPersistedState`, whose setter returns `Promise<void>`. `initialValue` is typed as a value or a function that returns it.
 
 The [changelog](https://github.com/Akurganow/use-persisted-state/blob/main/CHANGELOG.md) lists the other breaking changes, such as those for code that calls a storage adapter directly.
@@ -368,8 +368,8 @@ path does not.
 
 The `local-storage` and `session-storage` adapters are inert where the page cannot use the storage area:
 they read back nothing and discard every write. That happens without a `window`, as on a server (see
-[server-side rendering](#server-side-rendering)), and where the browser denies access. The
-[HTML Standard](https://html.spec.whatwg.org/multipage/webstorage.html#dom-localstorage) has the storage
+[server-side rendering](#server-side-rendering)), and where the browser denies access or has no such area.
+The [HTML Standard](https://html.spec.whatwg.org/multipage/webstorage.html#dom-localstorage) has the storage
 getter throw a `SecurityError` for an opaque origin, such as a sandboxed iframe's. It also lets the browser
 throw one where its policy forbids storage. On an inert adapter, a set still reaches the other hooks of its
 definition, because the definition delivers its own writes. A later `clearPersistedState` call resets
@@ -471,6 +471,10 @@ write from a sibling component's mount effect.
 That read also covers a value the hook's own setter set between the render and the subscription,
 such as from a mount effect. The hook then shows a copy decoded from storage, not the object passed
 to the setter. If that write failed, the hook shows the value it held before the set.
+The hook reads the entry again in the same way each time it starts to listen, such as when `<Activity>`
+shows it. If the entry is gone, a hook that shows a stored or a set value resets to its initial value.
+If the entry exists but lacks the key, the hook resets only when storage held the value it shows, so a
+set `undefined` stays.
 
 ### An entry the library cannot read
 
@@ -504,7 +508,8 @@ tells a `null` you stored apart from a `null` that JSON produced.
 
 - **`undefined`** — JSON omits that hook key. The writer retains `undefined`, the shared entry is
   rewritten without that key while sibling keys survive, mounted listeners receiving an entry
-  without the key keep their current value, and a fresh reader uses its initial value.
+  without the key keep their current value, and a fresh reader uses its initial value. A reported
+  removal or clear still resets the writer, even one made in another tab before the set.
 - **`NaN`, `Infinity`, `-Infinity`** — these are written as `null`. The definition delivers that
   `null` to every hook that uses it, including the writer, whether or not the backend reports the
   write. Any reader after a reload also reads back `null`.

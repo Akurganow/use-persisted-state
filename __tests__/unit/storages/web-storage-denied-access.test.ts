@@ -1,33 +1,34 @@
 import type { Storage } from '../../../src/@types/storage'
 
-// A browser that denies storage access makes the getter throw, as in a sandboxed iframe. Importing the bundled
-// adapter must still succeed, and the adapter must then stay inert.
+const deniedAccess: PropertyDescriptor = {
+  get() {
+    throw new DOMException("Failed to read the property from 'Window': Access is denied.", 'SecurityError')
+  },
+}
+
+// A browser that denies storage access makes the getter throw, as in a sandboxed iframe. An area can also be `null`, as
+// in https://stackoverflow.com/questions/8701015. Importing the bundled adapter must still succeed, and the adapter
+// must then stay inert.
 describe.each([
   ['localStorage', '../../../src/storages/local-storage'],
   ['sessionStorage', '../../../src/storages/session-storage'],
-])('%s adapter where the browser denies storage access', (area, modulePath) => {
+])('%s adapter where the page cannot use the area', (area, modulePath) => {
   let descriptor: PropertyDescriptor
 
   beforeEach(() => {
     // Vitest's jsdom environment defines both areas on `globalThis`, so the saved descriptor always exists.
     descriptor = Object.getOwnPropertyDescriptor(globalThis, area) as PropertyDescriptor
-
-    Object.defineProperty(globalThis, area, {
-      configurable: true,
-      get() {
-        throw new DOMException(
-          `Failed to read the '${area}' property from 'Window': Access is denied for this document.`,
-          'SecurityError',
-        )
-      },
-    })
   })
 
   afterEach(() => {
     Object.defineProperty(globalThis, area, descriptor)
   })
 
-  test('imports without throwing and stays inert', async () => {
+  test.each([
+    { reason: 'its getter throws', broken: deniedAccess },
+    { reason: 'it is null', broken: { value: null } },
+  ])('imports without throwing and stays inert when $reason', async ({ broken }) => {
+    Object.defineProperty(globalThis, area, { configurable: true, ...broken })
     vi.resetModules()
 
     const { default: storage } = await vi.importActual<{ default: Storage }>(modulePath)

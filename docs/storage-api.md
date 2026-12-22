@@ -194,7 +194,9 @@ write instead, because the entry it reads holds the second.
 A synchronous `Storage` is read once more as the library subscribes, immediately before
 `addListener`, because the first read happens during render and anything changed before the
 subscription existed reached no listener. A `get` that throws there fails the mount without leaving a
-listener registered.
+listener registered. If this read finds no entry, a hook that shows a stored or a set value
+resets to its initial value. If the entry lacks the hook's key, the hook resets only when storage held
+the value it shows.
 
 ## Contract notes
 
@@ -221,38 +223,48 @@ listener registered.
   adapters do with the non-string values their backend allows, so a foreign object under a
   `persisted_state_hook:` key in extension storage is overwritten rather than preserved. An adapter
   that wants a foreign value protected has to return it from `get` as the string it is.
-- **A late event is dropped.** The browser queues another document's `storage` event as a task.
-  A newer write can land before the event is delivered. The bundled web storage adapters deliver a
-  keyed event only while the area still holds its `newValue`. They deliver a removal only while the
-  key is absent. Otherwise they drop the event. A newer write made through the adapter has
-  reported itself already. A newer write from another document brings its own event.
+- **A late event is checked.** The browser queues another document's `storage` event as a task.
+  A newer write can land before the event is delivered. The bundled web storage adapters deliver an
+  event with a `newValue` only while the area still holds that value. Otherwise they drop the event.
+  A newer write made through the adapter has reported itself already. A newer write from another
+  document brings its own event.
+  - A removal is delivered even when it is late. When the key holds a value again, the adapters then
+    report that value, with a `null` `oldValue`. Without the removal, a hook would keep a value that
+    the new entry lacks, and its next updater would store that value again. When another document
+    wrote the value, its own event reports it once more. A listener that writes on a removal, such as
+    one that stores defaults, should read the key first, or it can overwrite that value.
   - A write made directly on `localStorage` or `sessionStorage` in this document fires no event
-    here. If it lands before another document's event, the adapters drop that event, and the hooks
-    keep the value they last received.
+    here. If it lands before another document's event that carries a value, the adapters drop that
+    event, and the hooks keep the value they last received.
   - Before you synthesize an event, make the area hold what it reports: write its `newValue`, or
-    remove the key for a removal. Otherwise the adapters drop the event.
+    remove the key for a removal. Otherwise the adapters drop the event. The exception is a removal
+    that names its `storageArea`: they report it, then the value the area still holds.
 - **A clear names no key.** The browser reports `Storage.clear()` in another document as a
   [`storage` event](https://html.spec.whatwg.org/multipage/webstorage.html#dom-storage-clear) whose
   `key`, `oldValue` and `newValue` are all `null`, so it says nothing about what was removed. The
-  bundled web storage adapters remember which keys they last saw holding a value, from their own
-  calls and from keyed events, and report each one that the cleared area no longer holds as a
-  removal with a `null` `oldValue`. Every hook reads its entry through the adapter when it mounts,
-  before it subscribes, so a mounted hook's entry is always known. That knowledge is kept while
-  nobody listens: React StrictMode and a changed hook key both unsubscribe the last listener for a
-  moment, and dropping it then would lose the entry of a hook that is still mounted.
+  bundled web storage adapters remember each key they saw holding a value, from their own calls and
+  from keyed events. When a clear arrives, they report every remembered key as a removal with a
+  `null` `oldValue`. They forget a key once they remove it or report its removal. Every hook reads its
+  entry through the adapter when it mounts, before it subscribes, so an entry that held a value then
+  is always known. That knowledge is kept while nobody listens: React StrictMode and a changed hook
+  key both unsubscribe the last listener for a moment, and dropping it then would lose the entry of a
+  hook that is still mounted.
   - A clear is honoured only for the area its `storageArea` names, as a real one always does. An
     unaddressed event with a `null` key, such as `new StorageEvent('storage')` with no init, cannot
     say which area was emptied and is ignored; set `storageArea` on one you synthesize. Keyed events
-    without an area still reach every adapter whose area holds the event's `newValue`. An event with
-    no string key at all, such as a plain `new Event('storage')`, is ignored.
-  - A key written again before the event arrived is not reported: the area holds a value for it.
+    without an area still reach every adapter whose area holds the event's `newValue`, or lacks the key
+    for a removal. An event with no string key at all, such as a plain `new Event('storage')`, is
+    ignored.
+  - When a key was written again before the event arrived, the adapters report its removal, then the
+    value the area holds.
+  - A read that finds a remembered key absent does not make the adapters forget it. The read can fall
+    between a clear and its event, while a hook still shows the value the clear removed.
   - The adapters learn only from what they observe. A key this document removes or clears directly
-    on `localStorage` or `sessionStorage`, bypassing the adapter, fires no event here, so a later
-    clear from another document still reports it as removed, though that clear removed nothing
-    there. A hook on the key was still showing the value removed behind its back, so the reset it
-    gets is the one the direct removal never caused. The same applies to a key another document
-    removes while this adapter has no listeners, until something reads that key through the adapter
-    again.
+    on `localStorage` or `sessionStorage`, bypassing the adapter, fires no event here. An adapter
+    without listeners does not learn of a key that another document removes. The next clear from
+    another document still reports such a key as removed, though it removed nothing there. A hook that
+    still shows the removed value then resets. A hook that mounted after the removal resets too, which
+    calls a functional initial value again.
   - An adapter of your own over Web Storage has to translate a `null` key the same way; passing it
     through as a key named `"null"` leaves every hook showing values that are gone.
 - **Detection never calls `set` or `remove`.** `definePersistedState` tells `Storage` and `AsyncStorage`

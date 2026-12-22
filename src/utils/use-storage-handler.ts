@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { StorageChange, StorageChangeEvent } from '../@types/storage'
 import isFunction from '@plq/is/is-function'
 import type { ParseEntry, PersistedEntry } from './parse-persisted-entry'
+import { isOmittedFromEntry } from './get-new-item'
 import { INITIAL_SOURCE, isSameStoredSource, readStoredItem, type ValueSource } from './get-persisted-value'
 
 /**
@@ -104,8 +105,17 @@ function createStorageHandler<T>(
 }
 
 /**
- * Catches up with a change made after the render that read `entry` and before the subscription
- * existed, which no listener received.
+ * Whether storage held the value the hook shows. A `'caller'` value landed, because a failed write rolls it back. But
+ * JSON may have omitted it from the entry, as it omits `undefined`.
+ */
+function hasBeenStored(itemKey: string, source: ValueSource, heldRecord: HeldRecord): boolean {
+  if (source.from !== 'caller') return source.from === 'storage'
+
+  return !isOmittedFromEntry(itemKey, heldRecord.latestValue)
+}
+
+/**
+ * Catches up with a change made while the hook did not listen, such as one between its render and its subscription.
  */
 function reconcileEntry<T>(
   itemKey: string,
@@ -114,19 +124,38 @@ function reconcileEntry<T>(
   latestInitialValue: React.RefObject<T | (() => T)>,
   valueSource: React.RefObject<ValueSource>,
   parseEntry: ParseEntry,
+  heldRecord: HeldRecord,
 ): void {
   if (entry !== undefined) {
-    applyStoredEntry<T>(itemKey, entry, applyValue, valueSource, parseEntry)
+    const outcome = applyStoredEntry<T>(itemKey, entry, applyValue, valueSource, parseEntry)
+
+    // The entry can lack the key because JSON omitted this hook's own value. A value that storage held has left it since.
+    if (outcome === 'absent' && hasBeenStored(itemKey, valueSource.current, heldRecord))
+      applyInitialValue(applyValue, latestInitialValue)
 
     return
   }
 
-  // Unlike a removal event, absence here is no proof that anything was removed: a hook already
-  // showing its initial value would only be handed a new identity of it.
+  // A set writes the entry even when JSON omits its value, so a missing entry was removed, or an inert adapter discarded
+  // the set. Either way a stored or a set value resets. A hook that shows an initial value, from its start or from a
+  // reset, keeps it, even when `initialValue` has changed since.
   if (valueSource.current.from !== 'initial') applyInitialValue(applyValue, latestInitialValue)
 }
 
-interface StorageHandlerOptions {
+/** The record that owns `valueSource`. Passed whole, because `latestValue` changes in place and the effect reads it live. */
+interface HeldRecord {
+  readonly latestValue: unknown
+}
+
+/** For a hook that read the entry during render. */
+interface CatchUpOptions {
+  /** The subscription starts later than that render, so the hook reads the entry again just before it subscribes. */
+  readEntry: () => string | undefined
+  /** Holds the value to test for omission by JSON when the entry lacks its key. */
+  heldRecord: HeldRecord
+}
+
+interface BaseOptions {
   /** The definition's parser, so hooks that share an entry parse it once. */
   parseEntry: ParseEntry
   /**
@@ -135,11 +164,6 @@ interface StorageHandlerOptions {
    */
   changes: StorageChangeEvent
   /**
-   * Reads the entry, for a hook that read it during render. The subscription starts later than that render, so the
-   * hook reads the entry again just before it subscribes.
-   */
-  readEntry?: () => string | undefined
-  /**
    * Called with the reason for each reported change of the entry that the subscription does not hand to `applyValue`.
    * A removal never calls it, because the subscription always applies one.
    */
@@ -147,6 +171,8 @@ interface StorageHandlerOptions {
   /** The feed's test for a change it delivered for its own definition's write, passed on to `applyValue`. */
   isOwnWrite?: (change: StorageChange) => boolean
 }
+
+type StorageHandlerOptions = BaseOptions & (CatchUpOptions | { readEntry?: undefined; heldRecord?: undefined })
 
 /**
  * Keeps a hook in step with changes to its entry. `valueSource` must describe the value the hook holds. It may change
@@ -164,7 +190,7 @@ export default function useStorageHandler<T>(
   options: StorageHandlerOptions,
 ): void {
   // Destructured so the effect depends on the members, not on the object callers pass anew on every render.
-  const { parseEntry, changes, readEntry, onSkippedReport, isOwnWrite } = options
+  const { parseEntry, changes, readEntry, heldRecord, onSkippedReport, isOwnWrite } = options
   const latestInitialValue = useRef(initialValue)
 
   // An abandoned render must not change the fallback observed by the active listener.
@@ -176,7 +202,8 @@ export default function useStorageHandler<T>(
     // Before subscribing, as React's own external-store shim does: a read that throws ends the effect
     // before it returns its cleanup, so a listener added first would never be removed. Nothing can run
     // between this synchronous read and the subscription below.
-    if (readEntry) reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource, parseEntry)
+    if (readEntry)
+      reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource, parseEntry, heldRecord)
 
     const handleStorage = createStorageHandler<T>(
       key,
@@ -191,5 +218,5 @@ export default function useStorageHandler<T>(
     changes.addListener(handleStorage)
 
     return () => changes.removeListener(handleStorage)
-  }, [key, changes, applyValue, valueSource, readEntry, parseEntry, onSkippedReport, isOwnWrite])
+  }, [key, changes, applyValue, valueSource, readEntry, heldRecord, parseEntry, onSkippedReport, isOwnWrite])
 }
