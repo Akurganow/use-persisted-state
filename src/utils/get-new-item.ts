@@ -20,3 +20,8 @@ export default function getNewItem<T>(key: string, persistedItem: string | undef
 
   return JSON.stringify(entry)
 }
+
+/** Whether `getNewItem` leaves `key` out of the entry for `value`, as JSON omits `undefined`. */
+export function isOmittedFromEntry(key: string, value: unknown): boolean {
+  return getNewItem(key, undefined, value) === '{}'
+}

@@ -296,14 +296,13 @@ describe('create-web-storage', function () {
       }
     })
 
-    // Events are queued tasks, so the area can already hold a write made after the
-    // clear. That write's own keyed event follows and reports the new value.
-    test('should not report a clear for a key written again since', function () {
-      const area = createMemoryArea({ rewritten: 'before' })
+    // Events are queued tasks, so the area can already hold a write made after the clear.
+    test('should report a clear for a key written again since, then what the area holds', function () {
+      const area = createMemoryArea({ rewritten: 'before', removed: 'value' })
       const clearedStorage = createWebStorage(area)
       const listener = vi.fn()
 
-      clearedStorage.get('rewritten')
+      clearedStorage.get(['rewritten', 'removed'])
       clearedStorage.onChanged.addListener(listener)
 
       try {
@@ -311,11 +310,16 @@ describe('create-web-storage', function () {
         area.setItem('rewritten', 'after')
         dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
 
-        expect(listener).not.toHaveBeenCalled()
+        expect(listener.mock.calls).toEqual([
+          [{ rewritten: { oldValue: null, newValue: null }, removed: { oldValue: null, newValue: null } }],
+          [{ rewritten: { oldValue: null, newValue: 'after' } }],
+        ])
 
-        dispatchStorageEvent(area, { key: 'rewritten', oldValue: null, newValue: 'after' })
+        // The adapter remembers the key of the reported value, so the next clear reports it again.
+        area.clear()
+        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
 
-        expect(listener).toHaveBeenCalledWith({ rewritten: { oldValue: null, newValue: 'after' } })
+        expect(listener).toHaveBeenLastCalledWith({ rewritten: { oldValue: null, newValue: null } })
       } finally {
         clearedStorage.onChanged.removeListener(listener)
       }
@@ -391,49 +395,26 @@ describe('create-web-storage', function () {
       }
     })
 
-    test('should forget a key that get finds absent', function () {
-      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
-      const listener = vi.fn()
+    // A read can fall between the clear and its event, so finding the key absent does not mean its removal was reported.
+    test.each(['get', 'remove'] as const)(
+      'should report a clear for a key that %s found absent before the event',
+      function (method) {
+        const { area, adapter: clearedStorage } = createAdapterKnowing('known')
+        const listener = vi.fn()
 
-      area.removeItem('known')
-      clearedStorage.get('known')
-      clearedStorage.onChanged.addListener(listener)
+        clearedStorage.onChanged.addListener(listener)
 
-      // Repeats the try block of 'should not report a clear for a key that held nothing' above.
-      // jscpd:ignore-start
-      try {
-        area.setItem('other', 'value')
-        area.clear()
-        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
+        try {
+          area.clear()
+          clearedStorage[method]('known')
+          dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
 
-        expect(listener).not.toHaveBeenCalled()
-      } finally {
-        clearedStorage.onChanged.removeListener(listener)
-      }
-      // jscpd:ignore-end
-    })
-
-    test('should forget a key that remove finds absent', function () {
-      const { area, adapter: clearedStorage } = createAdapterKnowing('known')
-      const listener = vi.fn()
-
-      area.removeItem('known')
-      clearedStorage.remove('known')
-      clearedStorage.onChanged.addListener(listener)
-
-      // Repeats the try block of 'should not report a clear for a key that held nothing' above.
-      // jscpd:ignore-start
-      try {
-        area.setItem('other', 'value')
-        area.clear()
-        dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
-
-        expect(listener).not.toHaveBeenCalled()
-      } finally {
-        clearedStorage.onChanged.removeListener(listener)
-      }
-      // jscpd:ignore-end
-    })
+          expect(listener.mock.calls).toEqual([[{ known: { oldValue: null, newValue: null } }]])
+        } finally {
+          clearedStorage.onChanged.removeListener(listener)
+        }
+      },
+    )
 
     test('should report a cleared key once, not again on a later clear', function () {
       const { area, adapter: clearedStorage } = createAdapterKnowing('known')
@@ -454,9 +435,9 @@ describe('create-web-storage', function () {
       }
     })
 
-    // A queued event can arrive after a newer write, and that write reports itself. The area is not `localStorage`, so
-    // the test fails if the check reads any area but the adapter's own.
-    test('should deliver a keyed event only while the area holds its value', function () {
+    // A queued event can arrive after a newer write. The area is not `localStorage`, so the test fails if the check
+    // reads any area but the adapter's own.
+    test('should drop an outdated value, and deliver a late removal before what the area holds', function () {
       const area = createMemoryArea({ remote: 'newer' })
       const remoteStorage = createWebStorage(area)
       const listener = vi.fn()
@@ -473,6 +454,10 @@ describe('create-web-storage', function () {
         globalThis.dispatchEvent(Object.assign(new Event('storage'), { key: 'remote', storageArea: area }))
 
         expect(listener.mock.calls).toEqual([
+          // The late removal, then what the area holds.
+          [{ remote: { oldValue: 'older', newValue: null } }],
+          [{ remote: { oldValue: null, newValue: 'newer' } }],
+          // The event of the write itself.
           [{ remote: { oldValue: null, newValue: 'newer' } }],
           [{ remote: { oldValue: 'newer', newValue: null } }],
           [{ remote: { oldValue: undefined, newValue: undefined } }],

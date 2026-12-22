@@ -7,6 +7,7 @@ import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@
 import type { Storage as StorageAdapter, StorageChange } from '../../../src/@types/storage'
 import { createChangeListeners } from '../../helpers/create-change-listeners'
 import { catchThrown } from '../../helpers/outcomes'
+import { renderUnderActivity } from '../../helpers/render-harness'
 import { setupSync } from './fixtures'
 
 const LateReportHolder = ({ definition, itemKey }: { definition: PersistedStateDefinition; itemKey: string }) => {
@@ -705,12 +706,15 @@ describe('a clear in another tab', () => {
   const definition = definePersistedState('cross_tab', storage)
 
   // The HTML Standard broadcasts `clear()` with a null key, oldValue and newValue.
-  function dispatchClearFromAnotherTab(): void {
-    localStorage.clear()
-
+  function dispatchClearEvent(): void {
     globalThis.dispatchEvent(
       new StorageEvent('storage', { key: null, oldValue: null, newValue: null, storageArea: localStorage }),
     )
+  }
+
+  function dispatchClearFromAnotherTab(): void {
+    localStorage.clear()
+    dispatchClearEvent()
   }
 
   test('resets the hook to its initial value', () => {
@@ -764,22 +768,47 @@ describe('a clear in another tab', () => {
     expect(result.current[0]).toBe('initial')
   })
 
-  // Nobody listened while another tab removed the entry, so no event told the
-  // adapter. A hook reads its entry on mount, before it subscribes, and that read
-  // is what corrects the adapter.
-  test('leaves alone a hook whose entry was removed while nothing listened', () => {
-    const { result, unmount } = renderHook(() => usePersistedState(definition, 'draft', 'initial'))
+  // The event is a queued task, so code here can find the entry absent before the event arrives.
+  test.each([
+    {
+      reader: 'another hook of the definition mounts',
+      read: () => void renderHook(() => usePersistedState(definition, 'other', 'initial')),
+    },
+    { reader: 'this tab clears too', read: () => act(() => clearPersistedState(definition)) },
+  ])('resets the hook when $reader before the event', ({ read }) => {
+    localStorage.setItem('persisted_state_hook:cross_tab', JSON.stringify({ draft: 'stored' }))
+
+    const { result } = renderHook(() => usePersistedState(definition, 'draft', 'initial'))
+
+    localStorage.clear()
+    read()
+    act(dispatchClearEvent)
+
+    expect(result.current[0]).toBe('initial')
 
     act(() => {
-      result.current[1]('edited')
+      result.current[1](draft => `${draft}!`)
     })
 
-    unmount()
-    localStorage.removeItem('persisted_state_hook:cross_tab')
+    expect(localStorage.getItem('persisted_state_hook:cross_tab')).toBe(JSON.stringify({ draft: 'initial!' }))
+  })
 
-    const initialValue = vi.fn(() => 'initial')
+  // The hook finds the entry without its key when it subscribes, and nothing was removed.
+  test('leaves a hook on its initial value alone when it mounts beside a key of another hook', () => {
+    const initialValue = vi.fn(() => ({ draft: 'initial' }))
 
+    localStorage.setItem('persisted_state_hook:cross_tab', JSON.stringify({ other: 1 }))
     renderHook(() => usePersistedState(definition, 'draft', initialValue))
+
+    expect(initialValue).toHaveBeenCalledTimes(1)
+  })
+
+  test('leaves a hook alone when its entry held nothing', () => {
+    const initialValue = vi.fn(() => 'initial')
+    // The adapter remembers the entry the tests above wrote, so this one needs an entry of its own.
+    const untouched = definePersistedState('cross_tab_untouched', storage)
+
+    renderHook(() => usePersistedState(untouched, 'draft', initialValue))
 
     const callsBeforeClear = initialValue.mock.calls.length
 
@@ -791,21 +820,125 @@ describe('a clear in another tab', () => {
 
     expect(initialValue).toHaveBeenCalledTimes(callsBeforeClear)
   })
+})
 
-  test('leaves a hook alone when its entry held nothing', () => {
-    const initialValue = vi.fn(() => 'initial')
+const rewrittenDefinition = definePersistedState('rewritten', storage)
+const useUser = () => usePersistedState<string | undefined>(rewrittenDefinition, 'user', 'guest')
 
-    renderHook(() => usePersistedState(definition, 'untouched', initialValue))
+type SetUser = ReturnType<typeof useUser>[1]
 
-    const callsBeforeClear = initialValue.mock.calls.length
+/** Hands its setter to `box`, so the test can call it while the tree is hidden. */
+const UserView = ({ box }: { box: { setUser: SetUser } }) => {
+  const [user, setUser] = useUser()
 
-    localStorage.setItem('another_library', 'value')
+  box.setUser = setUser
+
+  return <span data-testid="value">{String(user)}</span>
+}
+
+describe('an entry that changed before the hook learned of it', () => {
+  const entryKey = 'persisted_state_hook:rewritten'
+  const entryWithoutUser = JSON.stringify({ theme: 'dark' })
+
+  function removeAndRewrite(): void {
+    localStorage.removeItem(entryKey)
+    localStorage.setItem(entryKey, entryWithoutUser)
+  }
+
+  beforeEach(() => {
+    localStorage.setItem(entryKey, JSON.stringify({ user: 'ann' }))
+  })
+
+  // `key: null` is the event of `localStorage.clear()`.
+  test.each([
+    { event: 'removal', key: entryKey },
+    { event: 'clear', key: null },
+  ])('resets the hook when the $event event arrives after the new entry', ({ key }) => {
+    const { result } = renderHook(useUser)
 
     act(() => {
-      dispatchClearFromAnotherTab()
+      removeAndRewrite()
+      globalThis.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }))
     })
 
-    expect(initialValue).toHaveBeenCalledTimes(callsBeforeClear)
+    expect(result.current[0]).toBe('guest')
+
+    act(() => {
+      result.current[1](user => `${user}!`)
+    })
+
+    expect(JSON.parse(localStorage.getItem(entryKey) as string)).toEqual({ theme: 'dark', user: 'guest!' })
+  })
+
+  test('keeps a value this tab wrote after the removal and before its event', () => {
+    const { result } = renderHook(useUser)
+
+    act(() => {
+      localStorage.removeItem(entryKey)
+      result.current[1]('bob')
+      globalThis.dispatchEvent(new StorageEvent('storage', { key: entryKey, storageArea: localStorage }))
+    })
+
+    expect(result.current[0]).toBe('bob')
+  })
+
+  test.each<{ outcome: string; whileHidden: (setUser: SetUser) => void; shown: string }>([
+    { outcome: 'resets a value read from storage', whileHidden: removeAndRewrite, shown: 'guest' },
+    {
+      outcome: 'resets a value set before the removal',
+      whileHidden: setUser => {
+        setUser('bob')
+        removeAndRewrite()
+      },
+      shown: 'guest',
+    },
+    {
+      outcome: 'keeps a value set after the removal',
+      whileHidden: setUser => {
+        removeAndRewrite()
+        setUser('bob')
+      },
+      shown: 'bob',
+    },
+    // JSON omits `undefined`, so the entry lacks the key though nothing removed it.
+    { outcome: 'keeps a set `undefined`', whileHidden: setUser => setUser(undefined), shown: 'undefined' },
+    {
+      outcome: 'keeps its value when the entry does not parse',
+      whileHidden: () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        localStorage.setItem(entryKey, '{broken')
+      },
+      shown: 'ann',
+    },
+  ])('$outcome, once <Activity> shows the hook again', ({ whileHidden, shown }) => {
+    const box: { setUser: SetUser } = { setUser: () => undefined }
+    const rerenderIn = renderUnderActivity(() => <UserView box={box} />, 'visible')
+
+    rerenderIn('hidden')
+    act(() => whileHidden(box.setUser))
+    rerenderIn('visible')
+
+    expect(screen.getByTestId('value').textContent).toBe(shown)
+  })
+
+  test.each([
+    { origin: 'read from storage', isSet: false },
+    { origin: 'set in a layout effect', isSet: true },
+  ])('resets a value $origin when the removal falls between the render and the subscription', ({ isSet }) => {
+    const { result } = renderHook(() => {
+      const state = useUser()
+
+      // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, before the hook subscribes.
+      useLayoutEffect(() => {
+        if (isSet) state[1]('bob')
+
+        removeAndRewrite()
+      }, [])
+
+      return state
+    })
+
+    expect(result.current[0]).toBe('guest')
   })
 })
 

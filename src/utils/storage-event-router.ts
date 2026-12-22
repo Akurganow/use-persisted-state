@@ -4,7 +4,11 @@ import callEachThenRethrow from './call-each-then-rethrow'
 /** An adapter waiting for DOM storage events about the area it wraps. */
 export interface StorageEventRoute {
   storage: globalThis.Storage
-  fire(changes: { [key: string]: StorageChange }): void
+  /**
+   * Handles an event about `key`, which can be late. The adapter reports a removal in any case, and a value only while
+   * the area still holds it.
+   */
+  fireKeyed(key: string, change: StorageChange): void
   /** The area was cleared. The event names none of the removed keys, so only the adapter can tell which they were. */
   fireClear(): void
 }
@@ -42,13 +46,10 @@ function routeStorageEvent(event: StorageEvent): void {
       // An event a consumer synthesized often cannot name an area, so those still reach every route.
       if (storageArea != null && storageArea !== route.storage) return
 
-      // The event is a queued task, so a newer write may have landed since. Delivering the event would then take the
-      // hooks back to a value the area no longer holds. A write through the adapter reports itself at once, and a write
-      // from another document brings its own event. `fireClear` skips a key written again for the same reason. An
-      // absent `newValue` reports a removal, as a `null` one does.
-      if (route.storage.getItem(key) !== (event.newValue ?? null)) return
+      // A removal that names no area is taken to be about another area while this one still holds the key.
+      if (storageArea == null && event.newValue == null && route.storage.getItem(key) !== null) return
 
-      route.fire({ [key]: { newValue: event.newValue, oldValue: event.oldValue } })
+      route.fireKeyed(key, { newValue: event.newValue, oldValue: event.oldValue })
     },
     ROUTING_FAILURE,
   )
