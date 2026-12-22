@@ -10,7 +10,8 @@ import { runInThisContext } from 'node:vm'
 const packageName = '@plq/use-persisted-state'
 const requireCjs = createRequire(import.meta.url)
 
-// One list, so adding a backend does not mean remembering every loop below.
+// One list, so adding a backend does not mean remembering every loop below. The `types:` checks do not
+// read it, so an adapter with a default export also needs a use in smoke-consumer/usage.ts.
 const adapterNames = ['local-storage', 'session-storage', 'browser-storage', 'chrome-storage']
 
 function createMemoryWebStorage() {
@@ -192,23 +193,16 @@ function compileToCommonJs(wrapperPath) {
   const outDir = join(compileDir, 'out')
   // The copy sits alone, so tsc compiles the wrapper and none of the files it imports.
   copyFileSync(wrapperPath, input)
-  // `--ignoreConfig` avoids TS5112: tsc refuses named files when a tsconfig.json
-  // sits in the working directory or above it.
-  const tscArgs = [
-    '--module',
-    'commonjs',
-    '--esModuleInterop',
-    '--allowJs',
-    '--ignoreConfig',
-    '--outDir',
-    outDir,
-    input,
-  ]
-
-  // `node` runs the script because Windows cannot execute a shebang file directly.
-  execFileSync(process.execPath, [process.env.SMOKE_TSC, ...tscArgs], { stdio: 'inherit' })
+  runTsc(['--module', 'commonjs', '--esModuleInterop', '--allowJs', '--outDir', outDir, input])
 
   return readFileSync(join(outDir, fileName), 'utf8')
+}
+
+function runTsc(args) {
+  // `--ignoreConfig` avoids TS5112: tsc refuses named files when a tsconfig.json
+  // sits in the working directory or above it.
+  // `node` runs the script because Windows cannot execute a shebang file directly.
+  execFileSync(process.execPath, [process.env.SMOKE_TSC, '--ignoreConfig', ...args], { stdio: 'inherit' })
 }
 
 for (const specifier of [packageName, ...adapterNames.map(name => `${packageName}/storages/${name}`)]) {
@@ -223,6 +217,27 @@ for (const specifier of [packageName, ...adapterNames.map(name => `${packageName
     for (const key of keysOf(cjsExports)) {
       assert(Object.is(wrapperExports[key], cjsExports[key]), `"${key}" differs from require`)
     }
+  })
+}
+
+// In an ES module, a default import of a CommonJS declaration has the type of the whole `module.exports`
+// under `nodenext`, and of `exports.default` under `bundler`. The wrapper declarations must
+// give the real default type under both.
+for (const [module, moduleResolution] of [
+  ['nodenext', 'nodenext'],
+  ['esnext', 'bundler'],
+]) {
+  await check(`types: usage.mts and usage.cts under ${moduleResolution}`, () => {
+    runTsc([
+      '--noEmit',
+      '--strict',
+      '--module',
+      module,
+      '--moduleResolution',
+      moduleResolution,
+      'usage.mts',
+      'usage.cts',
+    ])
   })
 }
 

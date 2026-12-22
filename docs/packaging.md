@@ -145,6 +145,14 @@ Two simpler forms were measured and rejected:
 The smoke matrix's `interop:` checks compile every wrapper with TypeScript's CommonJS emit and require
 the same values `require` returns, because Node alone can only exercise its own convention.
 
+A default import of CommonJS is not portable in types either. In an ES module under `node16` or
+`nodenext`, TypeScript gives it the type of the whole `module.exports`, and `export { default } from`
+re-exports that type. The declarations of the root, `local-storage` and `session-storage` therefore
+take the default from `import build = require(…)`, which reads the build as CommonJS under `bundler`
+too. An `import()` type with the `resolution-mode` attribute gives the same type, but needs TypeScript
+5.3. `attw` does not check the type of an ES module's default. The smoke matrix's `types:` checks do,
+for the entry points that `scripts/smoke-consumer/usage.ts` imports.
+
 ### `./lib/*` stays open, including the internal utilities
 
 `"./lib/*": "./lib/*.js"` exposes every module under `lib/`, `lib/utils/` included. That is the rule
@@ -284,10 +292,10 @@ public and compatibility paths from the packed package — never ran.
 
 | Check | Proves |
 | --- | --- |
-| `check:smoke` | Packs a tarball, installs it into a throwaway consumer, and exercises the maintained public and compatibility path matrix, including shared identity where applicable and the wrappers under the `__esModule` interop convention. |
+| `check:smoke` | Packs a tarball, installs it into a throwaway consumer, and exercises the maintained public and compatibility path matrix, including shared identity where applicable and the wrappers under the `__esModule` interop convention. Type-checks `scripts/smoke-consumer/usage.ts` against the package, as an ES module and as CommonJS, under `nodenext` and `bundler`. |
 | `check:types` | Type-checks the hand-written declarations in `esm/` and `storages/` against the build output. |
 | `check:publint` | Common `package.json` publishing mistakes. |
-| `check:attw` | That the types a consumer gets match the JavaScript they get, per resolver. |
+| `check:attw` | That the package breaks no `attw` rule on how types match the JavaScript, per resolver. No rule covers the type of an ES module's default. |
 | `check:side-effects` | That `sideEffects` names exactly the published storage adapter files. |
 
 The smoke consumer installs `@plq/is` and the React peers from the lockfile in
@@ -303,10 +311,11 @@ rebuild can leave deleted output in the packed tarball and produce a false green
 
 ### Why attw excludes the `./lib` entry point
 
-`check:attw` runs with `--exclude-entrypoints lib`. Every other entry point is checked with the full
-rule set, and all of them are green on `node10`, `node16` from CJS, `node16` from ESM, and `bundler`.
+`check:attw` runs with `--exclude-entrypoints lib`, and `attw` checks no wildcard entry point, such as
+`./lib/*` and `./src/*`. Every other entry point is checked with the full rule set, and all of them
+are green on `node10`, `node16` from CJS, `node16` from ESM, and `bundler`.
 
-`./lib` alone reports two rules:
+Without the exclusion, `attw` reports two rules for `./lib`:
 
 - **`CJSOnlyExportsDefault`** — `tsc` emits `exports.__esModule = true` plus `exports.default` without
   also assigning `module.exports`, so a default import needs `.default`.
@@ -319,4 +328,5 @@ returns, which breaks every existing consumer — so they cannot be fixed here, 
 current behaviour (`assertLegacyIdentity`) precisely so it keeps working unchanged.
 
 The exclusion is scoped to that one entry point rather than done with `--ignore-rules`, so the same two
-rules stay enforced everywhere else. If a wrapper regresses, attw goes red.
+rules stay enforced for every other entry point `attw` checks. If the map sends `import` of the root
+or a web storage adapter to the build, attw goes red.

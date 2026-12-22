@@ -351,4 +351,4 @@ import type {
 
 The longer `@plq/use-persisted-state/lib/@types/storage` path that earlier versions documented
 continues to work and resolves to the same types. Prefer the entry point: `lib/` is kept open for
-compatibility only, and is the one path `check:attw` does not verify.
+compatibility only, and `check:attw` verifies neither `./lib` nor the paths under it.
