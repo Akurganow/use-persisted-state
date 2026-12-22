@@ -34,11 +34,12 @@ describe('reference initial values', () => {
 
 // A load that took a stored falsy value for an absent one would show the initial value once it completes.
 describe('a stored falsy value', () => {
-  test.each<[string, number | boolean, number | boolean]>([
+  test.each<[string, number | boolean | null, number | boolean]>([
     // Repeats the table rows of '%s is shown in every render, from the first' in use-persisted-state/reading.test.tsx.
     // jscpd:ignore-start
     ['0', 0, 7],
     ['false', false, true],
+    ['null', null, 7],
     // jscpd:ignore-end
   ])('%s is shown once the load completes', async (_label, stored, initial) => {
     const { definition } = setupAsync({ flag: stored })
@@ -420,7 +421,7 @@ describe('a load whose read predates a skipped report', () => {
 
   test('keeps a value set while it reads again', async () => {
     const fixture = setupAsync({ k: 'stored' }, { deferredReads: 1, ownChanges: 'unreported' })
-    const { holdReads, releaseAndSettle, definition } = fixture
+    const { holdReads, releaseReads, releaseAndSettle, readEntry, definition } = fixture
     const { result } = renderHook(() => useAsyncPersistedState(definition, 'k', 'initial'))
 
     await flushPendingWork()
@@ -431,11 +432,20 @@ describe('a load whose read predates a skipped report', () => {
     // Not awaited: its write reads the entry first, and that read is held too.
     const write = startWrite(() => result.current[1]('set by the user'))
 
-    await releaseAndSettle()
-    await act(() => write)
+    // The load's second read settles, and the write's read stays held. Fails if the hook then shows what the load read,
+    // without the pending set: it shows 'initial'.
+    await releaseAndSettle(1)
+
+    expect(result.current[0]).toBe('set by the user')
+
+    await act(async () => {
+      releaseReads()
+      await write
+    })
     await flushPendingWork()
 
     expect(result.current[0]).toBe('set by the user')
+    expect(readEntry()).toEqual({ other: 1, k: 'set by the user' })
   })
 
   test('still applies a load that starts after a skip', async () => {

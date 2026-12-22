@@ -31,9 +31,10 @@ describe('reference initial values', () => {
 // A read that took a stored falsy value for an absent one would be corrected by the read made as the hook
 // subscribes, one render later, so the value of every render has to be checked, not only the last.
 describe('a stored falsy value', () => {
-  test.each<[string, number | boolean, number | boolean]>([
+  test.each<[string, number | boolean | null, number | boolean]>([
     ['0', 0, 7],
     ['false', false, true],
+    ['null', null, 7],
   ])('%s is shown in every render, from the first', (_label, stored, initial) => {
     const { definition } = setupSync({ flag: stored })
     const rendered: (number | boolean)[] = []

@@ -173,17 +173,38 @@ describe('changes a backend reports after the write that caused them', () => {
     },
   )
 
-  test('does not apply a report that a write made while it was being checked has overtaken', async () => {
-    const { deliverChanges, deliverAndSettle, readEntry, result } = await renderOnQueuedReports(0)
+  test('keeps its own write over a reported value whose check was still running when the write was made', async () => {
+    // Fails if the check still applies the 5 it read earlier once the write has landed: the hook shows 5 while storage
+    // holds 2.
+    const {
+      entryKey,
+      heldRead,
+      holdReads,
+      releaseAllBut,
+      releaseReads,
+      deliverAndSettle,
+      writeExternally,
+      readEntry,
+      result,
+    } = await renderOnQueuedReports(0)
+
+    holdReads()
+    writeExternally({ [entryKey]: JSON.stringify({ c: 5 }) })
+    await deliverAndSettle()
+
+    // The check has read the 5, and its read has not settled.
+    const check = heldRead(0)
+    const write = startWrite(() => result.current[1](2))
+
+    // Settles every read but the check's, so a write that does not wait for the check lands before that read settles.
+    await flushPendingWork()
+    releaseAllBut(check)
+    await flushPendingWork()
+    await flushPendingWork()
 
     await act(async () => {
-      await result.current[1](1)
-    })
-
-    await act(async () => {
-      // Storage still holds what this report describes when it is checked, but the write below is newer.
-      deliverChanges()
-      await result.current[1](2)
+      releaseReads()
+      await write
     })
     await flushPendingWork()
 
@@ -342,7 +363,7 @@ describe('changes a backend reports after the write that caused them', () => {
     await flushPendingWork()
 
     // Repeats the closing steps of
-    // 'does not apply a report that a write made while it was being checked has overtaken' above.
+    // 'keeps its own write over a reported value whose check was still running when the write was made' above.
     // jscpd:ignore-start
     expect(result.current[0]).toBe(2)
 
@@ -501,22 +522,29 @@ describe('changes a backend reports after the write that caused them', () => {
     expect(readEntry()).toEqual({ c: 2, other: 'tab' })
   })
 
-  test('takes another tab write equal to an earlier value of its own on an adapter that does not report its writes', async () => {
-    const { entryKey, writeExternally, definition } = setupAsync(undefined, { ownChanges: 'unreported' })
-    const { result } = renderHook(() => useAsyncPersistedState<boolean>(definition, 'on', false))
+  test.each([
+    { value: 'an earlier value of its own', ownValues: [1, 2], tabValues: [1] },
+    { value: 'its last own value, which another tab has replaced', ownValues: [1], tabValues: [2, 1] },
+  ])(
+    'on an adapter that does not report its writes, takes another tab write equal to $value',
+    async ({ ownValues, tabValues }) => {
+      const { entryKey, writeExternally, definition } = setupAsync(undefined, { ownChanges: 'unreported' })
+      const { result } = renderHook(() => useAsyncPersistedState<number>(definition, 'c', 0))
 
-    await flushPendingWork()
+      await flushPendingWork()
 
-    await act(async () => {
-      await result.current[1](true)
-      await result.current[1](false)
-    })
+      await act(async () => {
+        for (const value of ownValues) await result.current[1](value)
+      })
 
-    await act(async () => {
-      writeExternally({ [entryKey]: JSON.stringify({ on: true }) })
-    })
-    await flushPendingWork()
+      for (const value of tabValues) {
+        act(() => {
+          writeExternally({ [entryKey]: JSON.stringify({ c: value }) })
+        })
+        await flushPendingWork()
 
-    expect(result.current[0]).toBe(true)
-  })
+        expect(result.current[0]).toBe(value)
+      }
+    },
+  )
 })

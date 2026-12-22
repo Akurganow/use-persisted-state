@@ -1,4 +1,4 @@
-import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../../../src'
+import createPersistedState, { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../../../src'
 import { local as chromeLocal } from '../../../src/storages/chrome-storage'
 import React from 'react'
 import { renderHook, act, render, screen } from '@testing-library/react'
@@ -30,6 +30,32 @@ describe('clearing', () => {
       const cleared = clearPersistedState(definition)
 
       await Promise.all([write, cleared])
+    })
+
+    expect(stored[entryKey]).toBeUndefined()
+  })
+
+  test('through a deprecated factory waits for the writes queued before it', async () => {
+    // Fails if the factory's clear does not share its hook's queue: the held write lands last and stays in storage.
+    const { entryKey, stored, asyncStorage, holdWrites, releaseWrites } = setupAsync()
+    const [useDeprecatedState, clear] = createPersistedState('fixture', asyncStorage)
+    const { result } = renderHook(() => useDeprecatedState('draft', 'initial'))
+
+    holdWrites()
+
+    const write = startWrite(() => result.current[1]('typed just before'))
+    const cleared = startWrite(clear)
+
+    // A clear that skips the queue has time here to finish, before the held write has stored an entry.
+    await flushPendingWork()
+    await flushPendingWork()
+
+    await act(async () => {
+      releaseWrites()
+      await write
+      // The write reached storage, so the clear has an entry to remove.
+      expect(stored[entryKey]).toBe('{"draft":"typed just before"}')
+      await cleared
     })
 
     expect(stored[entryKey]).toBeUndefined()
