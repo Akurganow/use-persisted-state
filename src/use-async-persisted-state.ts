@@ -6,46 +6,22 @@ import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@t
 import {
   type AsyncKeyRecord,
   confirmValue,
-  confirmedDuring,
+  holdsSource,
   requireAsyncDefinition,
   type SkipCounts,
+  trustedConfirmed,
   type WaitingReport,
 } from './utils/async-definition'
 import useStorageHandler, { type SkipReason } from './utils/use-storage-handler'
 import useKeyRecordState, { type VisitRun } from './utils/use-key-record-state'
 import useVisitRun from './utils/use-visit-run'
-import { createEntryParser, type ParseEntry } from './utils/parse-persisted-entry'
+import { createEntryParser } from './utils/parse-persisted-entry'
 import {
   isSameStoredSource,
   type PersistedValue,
   readPersistedValue,
-  readStoredItem,
   type ValueSource,
 } from './utils/get-persisted-value'
-
-/** Whether `entry` still holds what a storage report described for `key`. */
-function holdsReportedState(
-  key: string,
-  entry: string | undefined,
-  reported: ValueSource,
-  parseEntry: ParseEntry,
-): boolean {
-  let parsed: ReturnType<ParseEntry>
-
-  try {
-    parsed = parseEntry(entry)
-  } catch {
-    // The write that left this entry has a report of its own, which logs it.
-    return false
-  }
-
-  const stored = readStoredItem(parsed, key)
-
-  // A removal is reported with the initial source.
-  if (stored === undefined) return reported.from === 'initial'
-
-  return isSameStoredSource(stored.source, reported)
-}
 
 /**
  * Whether a report the subscription skipped shows that storage moved past `source`, what a report check reported or
@@ -55,7 +31,7 @@ function holdsReportedState(
  */
 function isOvertakenBySkip(before: SkipCounts, now: SkipCounts, source: ValueSource): boolean {
   // An 'unchanged' skip found the item the hook holds. A pending check reported another item, and a load may have read
-  // an item that has since been replaced. An 'unparseable' skip overtakes both, as `holdsReportedState` treats such an
+  // an item that has since been replaced. An 'unparseable' skip overtakes both, as `holdsSource` treats such an
   // entry.
   if (now.unchanged !== before.unchanged || now.unparseable !== before.unparseable) return true
 
@@ -75,7 +51,7 @@ function passesCheck<T>(
 ): boolean {
   if (isOvertakenBySkip(skipsBefore, record.skippedReportCounts, source)) return false
   // Storage has moved on, and the change that moved it brings its own report.
-  if (!holdsReportedState(record.key, entry, source, record.parseEntry)) return false
+  if (!holdsSource(record.key, entry, source, record.parseEntry)) return false
 
   // The handler's skip saw the source at arrival; another check may have applied the item since.
   return !isSameStoredSource(record.valueSource.current, source)
@@ -93,7 +69,7 @@ const parseWrittenEntry = createEntryParser()
 function isHeldItemChanging<T>(record: AsyncKeyRecord<T>): boolean {
   const held = record.valueSource.current
 
-  return record.feed.writesUnderWay().some(written => !holdsReportedState(record.key, written, held, parseWrittenEntry))
+  return record.feed.writesUnderWay().some(written => !holdsSource(record.key, written, held, parseWrittenEntry))
 }
 
 /**
@@ -146,10 +122,13 @@ export default function useAsyncPersistedState<T>(
 
         return true
       }
-      // A write's read at its turn may serve as this check, with the skips counted from the report's arrival. Those
-      // include every skip from the write's read on, so they can only turn the confirmation down.
+      // A write's read at its turn may serve as this check. Only a skip after both the report's arrival and the start
+      // of that read is evidence against the report. A skip of an own write that landed between them is not. The counts
+      // only grow, so the later of the two decides. Which one is later depends on whether the report arrived before
+      // that read, so both are tried.
       const skipsAtReport = { ...visitRecord.skippedReportCounts }
-      const waiting: WaitingReport = stored => confirmIfPasses(stored, skipsAtReport)
+      const waiting: WaitingReport = (stored, skipsAtRead) =>
+        confirmIfPasses(stored, skipsAtReport) || confirmIfPasses(stored, skipsAtRead)
       // Says whether the report was still waiting. A write's read that confirmed it has removed it already.
       const stopWaiting = (): boolean => {
         const index = waitingReports.indexOf(waiting)
@@ -212,9 +191,6 @@ export default function useAsyncPersistedState<T>(
   const loadPersistedValue = useCallback(
     async (run: VisitRun): Promise<void> => {
       try {
-        // A value confirmed during the run, by a landed write or a checked report, is newer than what the load read. A
-        // set still pending replays on what the load read.
-        const isStale = (): boolean => !run.isActive || confirmedDuring(visitRecord, run) !== undefined
         let persisted: PersistedValue<T>
         let skipsBefore: SkipCounts
 
@@ -224,10 +200,27 @@ export default function useAsyncPersistedState<T>(
         // So each write to another key costs one more read, even when the load already read the item the hook shows.
         // This relies on the backend reporting a change before a read that began earlier resolves, as report checks do.
         do {
-          skipsBefore = { ...visitRecord.skippedReportCounts }
-          const entry = await visitRecord.readEntry()
+          const { entry, started } = await visitRecord.readEntry(() => {
+            visitRecord.lastRunToRead = run
 
-          if (isStale()) return
+            return { ...visitRecord.skippedReportCounts }
+          })
+
+          skipsBefore = started
+
+          if (!run.isActive) return
+
+          // A value confirmed since the load began to read, by a landed write or a checked report, is newer than what
+          // the load read. One confirmed before that stays when the entry still holds it. Applied again, it could get a
+          // new identity, and a value that JSON omits, such as `undefined`, would become the initial value.
+          const trusted = trustedConfirmed(visitRecord, entry)
+
+          if (trusted) {
+            // Later writes in this run start from the value without comparing it with storage again.
+            trusted.shouldMatchEntry = false
+
+            return
+          }
 
           persisted = readPersistedValue<T>(
             visitRecord.key,
@@ -237,6 +230,7 @@ export default function useAsyncPersistedState<T>(
           )
         } while (isOvertakenBySkip(skipsBefore, visitRecord.skippedReportCounts, persisted.source))
 
+        // A set still pending replays on what the load read.
         applyVisitValue(confirmValue(visitRecord, persisted.value), persisted.source)
       } catch (err) {
         // Nothing awaits this load, so an unclaimed rejection would surface as an uncaught error.

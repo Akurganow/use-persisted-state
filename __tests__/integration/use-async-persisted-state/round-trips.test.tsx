@@ -1,5 +1,5 @@
 import { clearPersistedState, useAsyncPersistedState } from '../../../src'
-import React from 'react'
+import React, { useLayoutEffect } from 'react'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { STRICT_MODES, flushPendingWork } from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
@@ -103,6 +103,34 @@ describe('storage round-trips', () => {
     await flushPendingWork()
 
     expect(reader.current[0]).toBe('fresh initial')
+  })
+
+  test('keeps undefined in the hook that set it before its load read the entry, and starts an updater from it', async () => {
+    // Fails if the load applies the entry the write left, which lacks the key: the hook shows 'initial' again. Fails
+    // also if the load leaves the value unverified: the updater then starts from a change nobody reported.
+    const { entryKey, stored, definition } = setupAsync()
+    const { result } = renderHook(() => {
+      const state = useAsyncPersistedState<string | undefined>(definition, 'target', 'initial')
+      const [, setTarget] = state
+
+      useLayoutEffect(() => {
+        void setTarget(undefined)
+      }, [setTarget])
+
+      return state
+    })
+
+    // The write reads and lands, then the load reads.
+    for (let trip = 0; trip < 3; trip += 1) await flushPendingWork()
+
+    expect(result.current[0]).toBeUndefined()
+
+    stored[entryKey] = JSON.stringify({ target: 'unreported' })
+    await act(async () => {
+      await result.current[1](previous => `from ${previous}`)
+    })
+
+    expect(result.current[0]).toBe('from undefined')
   })
 })
 

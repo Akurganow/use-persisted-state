@@ -165,6 +165,8 @@ A definition delivers the writes and removals it makes to its own hooks:
   asynchronous write or removal starts. A late report of that value that arrives during the next write
   therefore reaches the hooks. An asynchronous hook whose item that write changes checks it with one `get`.
   The check drops the report, unless storage holds that value again, as when another writer restored it.
+- It does not drop that report when another report arrived during an asynchronous write or removal, or
+  when the first hook began to listen during it, because another writer may have stored that value again.
 - A `clearPersistedState` reads the entry before the removal, unless the last change the definition
   passed to its hooks was a value. It reads when the definition has passed nothing since its hooks
   subscribed. It also reads after a removal, because a hook may hold a value the definition never
