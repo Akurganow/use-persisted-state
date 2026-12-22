@@ -9,8 +9,8 @@ import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './
 export type ValueSource =
   | { from: 'storage'; serialized: string }
   | { from: 'initial'; serialized?: undefined }
-  // Set by the caller, or taken from storage or `initialValue` for its updater. `serialized` is the item last known to
-  // be stored: a set value's own only once its write succeeds. The asynchronous hook omits it.
+  // `serialized` is the item last known to be stored: the set value's own only once its write succeeds. The
+  // asynchronous hook omits it.
   | { from: 'caller'; serialized?: string }
 
 export const INITIAL_SOURCE: ValueSource = { from: 'initial' }

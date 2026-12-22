@@ -1481,10 +1481,12 @@ describe('an updater given to an unmounted or hidden component', () => {
     expect(readStored()).toEqual({ a: 6 })
   })
 
-  test("starts from an earlier updater's result that could not be stored", () => {
-    // Fails if the hook forgets that it has read the 10: the second updater starts from it again, and stores 11.
+  test.each<[string, React.SetStateAction<number>, number]>([
+    ['a plain value', 20, 21],
+    ["an earlier updater's result", previous => previous + 1, 12],
+  ])('starts from %s that could not be stored', (_, newState, stored) => {
+    // Fails if the hook forgets that the failed set has read the 10: the next updater starts from it, and stores 11.
     const { result, unmount } = renderHook(() => useStoppedState('a', 0))
-    const increment = () => result.current[1](previous => previous + 1)
 
     unmount()
     storage.set({ [entryKey]: JSON.stringify({ a: 10 }) })
@@ -1492,11 +1494,11 @@ describe('an updater given to an unmounted or hidden component', () => {
       throw new Error('quota exceeded')
     })
 
-    expect(increment).toThrow('quota exceeded')
+    expect(() => result.current[1](newState)).toThrow('quota exceeded')
 
-    increment()
+    result.current[1](previous => previous + 1)
 
-    expect(readStored()).toEqual({ a: 12 })
+    expect(readStored()).toEqual({ a: stored })
   })
 
   test('is not called for an entry its hook cannot read, where a plain value is still kept', () => {

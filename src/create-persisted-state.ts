@@ -10,7 +10,7 @@ import useIsomorphicLayoutEffect from './utils/use-isomorphic-layout-effect'
 import getNewValue from './utils/get-new-value'
 import getNewItem from './utils/get-new-item'
 import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './utils/parse-persisted-entry'
-import { readPersistedValue, type PersistedValue, type ValueSource } from './utils/get-persisted-value'
+import { readPersistedValue, type ValueSource } from './utils/get-persisted-value'
 
 /**
  * What a hook knows about one visit to a key. A record is created, and its key read from storage, by each
@@ -131,19 +131,37 @@ export default function createPersistedState(storageKey: string, storage: Storag
    * unchanged. The record's own value then stays, because storage cannot give back a `Date`, or a value whose
    * write failed. Throws on an entry it cannot read.
    */
-  const readMissedChange = <T>({ key, initialValue, valueSource }: KeyRecord<T>): PersistedValue<T> | undefined => {
+  const readMissedChange = <T>({ key, initialValue, valueSource }: KeyRecord<T>): { value: T } | undefined => {
     const entry = parsePersistedEntry(readEntry())
-    const serialized = serializeItem(entry, key)
 
-    if (serialized === valueSource.current.serialized) return undefined
+    if (serializeItem(entry, key) === valueSource.current.serialized) return undefined
 
-    // `caller` for both, because an updater can edit the value and then throw. A hook shown again then takes the
-    // stored item afresh, or, when the entry is gone, the `initialValue` it has by now.
-    const source: ValueSource = { from: 'caller', serialized }
+    if (hasOwnPersistedKey(entry, key)) return { value: entry[key] as T }
 
-    if (serialized !== undefined) return { value: entry[key] as T, source }
+    return { value: isFunction(initialValue) ? initialValue() : initialValue }
+  }
 
-    return { value: isFunction(initialValue) ? initialValue() : initialValue, source }
+  /** Writes the value under the record's key, and keeps in `source`, which came with it, the item last known stored. */
+  const writeValue = <T>(
+    record: KeyRecord<T>,
+    newValue: T,
+    source: ValueSource,
+    isUnmountedOrHidden: boolean,
+  ): void => {
+    const entry = readEntry()
+
+    // The write was to replace the item read here. So if it fails, that item is not a change the hook has missed.
+    if (isUnmountedOrHidden) source.serialized = serializeItem(parsePersistedEntry(entry), record.key)
+
+    const newEntry = getNewItem<T>(record.key, entry, newValue)
+
+    storage.set({ [safeStorageKey]: newEntry })
+
+    // Skipped when `set` has replaced the source already, by its report or by another set of this hook: nothing
+    // reads this one then, and the parse takes the whole entry.
+    if (record.valueSource.current === source) {
+      source.serialized = serializeItem(parsePersistedEntry(newEntry), record.key)
+    }
   }
 
   const toHeldValue = <T>(record: KeyRecord<T>): HeldValue<T> => ({ record, value: record.latestValue })
@@ -246,15 +264,9 @@ export default function createPersistedState(storageKey: string, storage: Storag
         const { record } = target
 
         // For updaters only: this read throws on an entry it cannot read, and a plain value has to be kept even then.
-        if (isUnmountedOrHidden.current && isFunction(newState)) {
-          const missedChange = readMissedChange(record)
-
-          // Applied before the updater runs: if that throws, or the write fails, the item still counts as read.
-          if (missedChange) applyValue(record, missedChange.value, missedChange.source)
-        }
-
-        const newValue = getNewValue<T>(newState, record.latestValue)
-        // Keeps the item known so far, which is still the stored one if the write fails.
+        const missedChange = isUnmountedOrHidden.current && isFunction(newState) ? readMissedChange(record) : undefined
+        const newValue = getNewValue<T>(newState, missedChange ? missedChange.value : record.latestValue)
+        // Keeps the item known so far, because the write can fail.
         const source: ValueSource = { from: 'caller', serialized: record.valueSource.current.serialized }
 
         // `pending` and `committed` act alike: the value is applied to the target record and dispatched. For
@@ -265,15 +277,7 @@ export default function createPersistedState(storageKey: string, storage: Storag
         // README promises; `writeUncommittedKey` reads first, and says why.
         applyValue(record, newValue, source)
 
-        const newEntry = getNewItem<T>(record.key, readEntry(), newValue)
-
-        storage.set({ [safeStorageKey]: newEntry })
-
-        // Skipped when `set` has replaced the source already, by its report or by another set of this hook: nothing
-        // reads this one then, and the parse takes the whole entry.
-        if (record.valueSource.current === source) {
-          source.serialized = serializeItem(parsePersistedEntry(newEntry), record.key)
-        }
+        writeValue(record, newValue, source, isUnmountedOrHidden.current)
       },
       [shownRecord, applyValue],
     )
