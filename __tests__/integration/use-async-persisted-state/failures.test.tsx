@@ -223,8 +223,10 @@ describe('write failures', () => {
       fail()
       expect(await clearing).toBe(failure)
     })
+    // The check of the held report finds the entry removed, and the hook's reset throws.
+    await flushPendingWork()
 
-    expect(consoleError).toHaveBeenCalledWith(expect.any(String), new Error('reset failed'))
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('reset'), new Error('reset failed'))
   })
 
   test('rejects on serialization failure, preserves the entry, rolls back, and recovers the queue', async () => {
