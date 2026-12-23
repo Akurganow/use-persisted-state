@@ -11,9 +11,9 @@ A React hook that works like `useState` and keeps its value in `localStorage`, `
 - ⚡ **State in sync.** Components that use the same definition and key show the same value. With `localStorage`, other browser tabs follow too.
 - 🧩 **Made for browser extensions.** Adapters cover the `local`, `sync` and `managed` areas of `chrome.storage` and `browser.storage`.
 - 🔒 **Typed.** Written in TypeScript, with type definitions in the package.
-- 📦 **Small.** One tiny runtime dependency, ESM and CommonJS builds, and bundlers drop the exports you don't use.
+- 📦 **Small.** About 6 kB gzipped with one adapter, without React. It has one tiny runtime dependency and ESM and CommonJS builds, and bundlers drop the exports you don't use.
 
-[Try the demo in StackBlitz](https://stackblitz.com/github/Akurganow/use-persisted-state?startScript=demo), or run it from a checkout with `npm ci && npm run demo`.
+[Try the demo in StackBlitz](https://stackblitz.com/github/Akurganow/use-persisted-state?startScript=demo&file=demo%2Fsrc%2Fexamples%2FLocalStorageExample.jsx), or run it from a checkout with `npm ci && npm run demo`.
 
 ## Install
 
@@ -28,7 +28,10 @@ React 19 or later, and Node 24 or later for your build and your server. With Rea
 ## Quick start
 
 ```jsx
-import { definePersistedState, usePersistedState } from '@plq/use-persisted-state'
+import {
+  definePersistedState,
+  usePersistedState,
+} from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/local-storage'
 
 // Once, outside your components
@@ -36,8 +39,9 @@ const settings = definePersistedState('settings', storage)
 
 export default function Counter() {
   const [count, setCount] = usePersistedState(settings, 'count', 0)
+  const increment = () => setCount(count => count + 1)
 
-  return <button onClick={() => setCount(count => count + 1)}>{count}</button>
+  return <button onClick={increment}>{count}</button>
 }
 ```
 
@@ -53,13 +57,13 @@ Use the same definition and the same key. No provider or context is needed.
 const settings = definePersistedState('settings', storage)
 
 function ThemeButton() {
-  const [theme, setTheme] = usePersistedState(settings, 'theme', 'light')
+  const [theme, setTheme] = usePersistedState(settings, 'theme', 'dark')
 
-  return <button onClick={() => setTheme('dark')}>{theme}</button>
+  return <button onClick={() => setTheme('light')}>{theme}</button>
 }
 
 function Page() {
-  const [theme] = usePersistedState(settings, 'theme', 'light')
+  const [theme] = usePersistedState(settings, 'theme', 'dark')
 
   return <main className={theme}>Follows the button at once</main>
 }
@@ -80,14 +84,19 @@ import storage from '@plq/use-persisted-state/storages/session-storage'
 Extension storage is asynchronous, so it has its own hook, `useAsyncPersistedState`.
 
 ```jsx
-import { definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
+import {
+  definePersistedState,
+  useAsyncPersistedState,
+} from '@plq/use-persisted-state'
 import { local } from '@plq/use-persisted-state/storages/chrome-storage'
 
 const settings = definePersistedState('settings', local)
 
 function Counter() {
   const [count, setCount] = useAsyncPersistedState(settings, 'count', 0)
-  const increment = () => setCount(count => count + 1).catch(console.error)
+  const increment = () => {
+    setCount(count => count + 1).catch(console.error)
+  }
 
   return <button onClick={increment}>{count}</button>
 }
@@ -118,7 +127,11 @@ The type comes from the initial value. Name it yourself when the initial value s
 ```tsx
 type User = { name: string }
 
-const [user, setUser] = usePersistedState<User | null>(settings, 'user', null)
+const [user, setUser] = usePersistedState<User | null>(
+  settings,
+  'user',
+  null,
+)
 ```
 
 ### Handle a failed write
@@ -156,7 +169,11 @@ import Counter from './Counter'
 const subscribe = () => () => {}
 
 export default function CounterInBrowser() {
-  const isBrowser = useSyncExternalStore(subscribe, () => true, () => false)
+  const isBrowser = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  )
 
   return isBrowser ? <Counter /> : null
 }
@@ -174,10 +191,23 @@ Any object with `get`, `set`, `remove` and `onChanged` works. This one keeps val
 const items = new Map()
 
 const memoryStorage = {
-  get: keys => Object.fromEntries([...items].filter(([key]) => [keys].flat().includes(key))),
-  set: entries => Object.entries(entries).forEach(([key, value]) => items.set(key, value)),
-  remove: keys => [keys].flat().forEach(key => items.delete(key)),
-  onChanged: { addListener() {}, removeListener() {}, hasListener: () => false },
+  get: keys => {
+    const wanted = [keys].flat()
+    const found = [...items].filter(([key]) => wanted.includes(key))
+
+    return Object.fromEntries(found)
+  },
+  set: entries => {
+    for (const key in entries) items.set(key, entries[key])
+  },
+  remove: keys => {
+    for (const key of [keys].flat()) items.delete(key)
+  },
+  onChanged: {
+    addListener() {},
+    removeListener() {},
+    hasListener: () => false,
+  },
 }
 
 const settings = definePersistedState('settings', memoryStorage)
@@ -202,12 +232,17 @@ Create one definition per name. If the methods return promises, use `useAsyncPer
 
 ### Storage adapters
 
-| Import from `@plq/use-persisted-state/storages/` | Exports | Hook | Changes from elsewhere |
-| --- | --- | --- | --- |
-| `local-storage` | default | `usePersistedState` | other tabs of the same origin |
-| `session-storage` | default | `usePersistedState` | frames of the same origin in the same tab |
-| `chrome-storage` | `local`, `sync`, `managed` (read-only) | `useAsyncPersistedState` | other parts of the extension |
-| `browser-storage` | `local`, `sync`, `managed` (read-only) | `useAsyncPersistedState` | other parts of the extension |
+Import an adapter from `@plq/use-persisted-state/storages/<adapter>`.
+
+| Adapter | Also follows changes from |
+| --- | --- |
+| `local-storage` | other tabs of the same origin |
+| `session-storage` | same-origin frames in the same tab |
+| `chrome-storage` | other parts of the extension |
+| `browser-storage` | other parts of the extension |
+
+- `local-storage` and `session-storage` have a default export. Use them with `usePersistedState`.
+- `chrome-storage` and `browser-storage` export `local`, `sync` and `managed`, which is read-only. Use them with `useAsyncPersistedState`.
 
 ## Good to know
 
@@ -233,7 +268,7 @@ Stored values carry over, and the old `createPersistedState` factories still wor
 
 ## Help and contributing
 
-Found a bug or have a question? [Open an issue](https://github.com/Akurganow/use-persisted-state/issues). Contributions are welcome: [CONTRIBUTING.md](https://github.com/Akurganow/use-persisted-state/blob/main/CONTRIBUTING.md) explains the setup and the commit convention, and the [code of conduct](https://github.com/Akurganow/use-persisted-state/blob/main/CODE_OF_CONDUCT.md) applies.
+Have a question? [Ask in Discussions](https://github.com/Akurganow/use-persisted-state/discussions/categories/q-a). Found a bug? [Open an issue](https://github.com/Akurganow/use-persisted-state/issues/new/choose). Contributions are welcome: [CONTRIBUTING.md](https://github.com/Akurganow/use-persisted-state/blob/main/CONTRIBUTING.md) explains the setup and the commit convention, and the [code of conduct](https://github.com/Akurganow/use-persisted-state/blob/main/CODE_OF_CONDUCT.md) applies.
 
 ## A note from the creator
 
