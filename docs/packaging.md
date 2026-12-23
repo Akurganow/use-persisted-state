@@ -174,7 +174,7 @@ closure possible at a future major; without it there is no mechanism at all.
 `lib/utils/storage-event-router` and `lib/utils/use-storage-handler` changed their exports or parameters.
 Version 3.0.0 also deleted `lib/utils/use-isomorphic-layout-effect`. That path no longer resolves
 although the map is unchanged, which is an exception to the rule above. The
-[migration section of the README](../README.md#migrating-from-2x) names these changes.
+[migration guide](migrating-to-v3.md#imports-from-libutils) names these changes.
 
 **One reason for keeping it open has since gone.** `Storage` and `AsyncStorage` used to live only
 under `lib/@types/`, so the README sent every TypeScript consumer writing an adapter into `lib/`, and

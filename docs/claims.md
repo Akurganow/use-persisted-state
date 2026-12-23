@@ -12,7 +12,7 @@ defect. A change to an owner that changes a claim updates this list in the same 
 - **Node >= 24** — `engines` in [`package.json`](../package.json). CI runs the version in
   [`.node-version`](../.node-version) and, on Linux only, Node 26.
 - **Browsers and extension environments** that provide the storage the chosen adapter wraps — see
-  [storage adapters](../README.md#storage-adapters). Like React 19, the package names no minimum
+  [storage adapters](storage-adapters.md). Like React 19, the package names no minimum
   browser versions: it expects a modern browser and uses current built-ins such as `Object.hasOwn`
   without polyfills. CI runs the unit and integration suites in jsdom, the functional suite in Node, and
   the end-to-end suite in Chromium, Firefox and WebKit.
@@ -34,7 +34,7 @@ the same exception, for compatibility only, and that is not a promise.
 
 ## Storage behaviour
 
-Owners: [How values are stored](../README.md#how-values-are-stored) for consumers, and the
+Owners: [How values are stored](storage-format.md) for consumers, and the
 [storage API](storage-api.md) for adapter authors.
 
 - **One entry per definition.** A definition keeps all of its keys in one storage entry,
@@ -47,9 +47,9 @@ Owners: [How values are stored](../README.md#how-values-are-stored) for consumer
   first and takes the stored value once it has loaded.
 - **An entry the library cannot read is not rebuilt.** One case is excepted: in extension storage
   the bundled adapters report a non-string value as absent, and the next write replaces it — see
-  [An entry the library cannot read](../README.md#an-entry-the-library-cannot-read).
+  [An entry the library cannot read](storage-format.md#an-entry-the-library-cannot-read).
 - **Values follow `JSON.stringify`**, so a few do not survive it — see
-  [Values JSON cannot carry](../README.md#values-json-cannot-carry).
+  [Values JSON cannot carry](storage-format.md#values-json-cannot-carry).
 
 ## Versioning
 

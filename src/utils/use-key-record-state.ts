@@ -276,9 +276,9 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>>(
       //   internal definition that the hook moves to.
       // - The record has had no effect run, and the run of a render that came before the record's commit is still
       //   open. A render's run lasts until the first microtask after the render. The record holds that render's read
-      //   and what was set through it since. The README states this case under "`usePersistedState` only": an updater
-      //   given in such a render, or in a layout effect of a commit in the same task, starts from the value the hook
-      //   holds. The updater misses a write that another hook made since the render.
+      //   and what was set through it since. docs/hooks.md states this case under "During a render or a layout
+      //   effect": an updater given in such a render, or in a layout effect of a commit in the same task, starts from
+      //   the value the hook holds. The updater misses a write that another hook made since the render.
       // In every other state an updater starts from storage. Either the record's effect run has ended, or the record
       // has had none and no such render's run is open. Once its render's run is over, that holds for the record of a
       // render React discarded, of a hook that `<Activity>` mounted hidden, and of a commit React makes in a later
