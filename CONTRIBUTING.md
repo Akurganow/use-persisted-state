@@ -53,7 +53,7 @@ On Linux, add `--with-deps` to install their system libraries too.
 | `src/@types/` | Public type definitions |
 | `__tests__/` | Test suite: Vitest in `unit/`, `integration/` and `functional/`, Playwright in `e2e/` |
 | `demo/` | Vite example app (not published) |
-| `docs/` | Documentation, including the [storage API](docs/storage-api.md), [packaging](docs/packaging.md) and the [published claims](docs/claims.md) |
+| `docs/` | Documentation. For users: [hooks](docs/hooks.md), [storage adapters](docs/storage-adapters.md), [storage format](docs/storage-format.md), [storage API](docs/storage-api.md) and [migration](docs/migrating-to-v3.md). For maintainers: [packaging](docs/packaging.md) and the [published claims](docs/claims.md) |
 | `.agents/rules/` | Agent rules — see [agent configuration](.agents/rules/agent-configuration.md) |
 | `lib/` | Build output produced by `tsc` — never edit it by hand |
 | `esm/`, `storages/` | Hand-written wrappers over `lib/` — see [packaging](docs/packaging.md) |
@@ -127,8 +127,6 @@ value that the test checks. A helper may return what it observed, so the test ca
 `.jscpd.json` holds the configuration. These stay out of the check:
 
 - `package-lock.json` and `CHANGELOG.md`, because npm and release-it write them.
-- The repeated examples in `README.md`, between `<!-- jscpd:ignore-start -->` and
-  `<!-- jscpd:ignore-end -->`. Each section keeps a complete example that a reader can copy as it is.
 - Test code that repeats other test code, between `// jscpd:ignore-start` and `// jscpd:ignore-end`. This
   covers a test or a test component whose setup, steps, assertions or table of cases repeat another's. It
   applies only when a helper for them would break the helper rule in the paragraph above. One example is a

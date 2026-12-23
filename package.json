@@ -1,7 +1,7 @@
 {
   "name": "@plq/use-persisted-state",
   "version": "3.0.0",
-  "description": "useState hook with persistence in storage",
+  "description": "React useState hook that persists state to localStorage, sessionStorage, chrome.storage or any custom storage",
   "type": "commonjs",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -127,13 +127,21 @@
   },
   "keywords": [
     "react",
+    "react-hooks",
     "hook",
+    "usestate",
     "storage",
+    "localstorage",
     "local-storage",
+    "sessionstorage",
     "session-storage",
+    "chrome-extension",
+    "chrome-storage",
+    "webextension",
     "persistence",
     "persist",
-    "sync"
+    "sync",
+    "typescript"
   ],
   "author": "Alexander Kurganov <a.kurganow@gmail.com>",
   "license": "MIT",

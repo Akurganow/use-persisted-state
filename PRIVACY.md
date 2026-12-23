@@ -31,7 +31,7 @@ Only in the storage backend the application chose, through the adapter it passed
   [docs/storage-api.md](docs/storage-api.md).
 
 Each definition keeps all of its keys in one entry, `persisted_state_hook:<name>`;
-[How values are stored](README.md#how-values-are-stored) gives its shape. The entry is a plain,
+[How values are stored](docs/storage-format.md) gives its shape. The entry is a plain,
 unencrypted string — see [SECURITY.md](SECURITY.md).
 
 ## What it logs

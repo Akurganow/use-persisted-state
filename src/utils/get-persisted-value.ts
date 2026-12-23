@@ -73,7 +73,7 @@ export function readPersistedValue<T>(
     persisted = {}
   }
 
-  // Resolved even when the entry holds the key: the README says the hook calls an `initialValue` function whenever it
+  // Resolved even when the entry holds the key: docs/hooks.md says the hook calls an `initialValue` function when it
   // starts on a key.
   const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
   const stored = readStoredItem(persisted, key)
