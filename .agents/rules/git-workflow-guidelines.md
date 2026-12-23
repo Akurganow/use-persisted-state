@@ -23,7 +23,7 @@ them. A wrong type ships a wrong version to everyone who installs the package.
 | --- | --- |
 | `fix:`, `perf:`, `revert:` | patch |
 | `feat:` | minor |
-| `BREAKING CHANGE:` in the body | major |
+| `BREAKING CHANGE:` in the body | none: the release fails, because 3.0.0 exists |
 | `chore:`, `docs:`, `test:`, `refactor:`, `build:`, `ci:` | no release |
 
 Use `feat:` for feature commits. The current release configuration also accepts the non-standard

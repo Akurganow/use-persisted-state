@@ -55,7 +55,7 @@ if (!existsSync(join(packageRoot, 'lib', 'index.js'))) {
 console.log(`${spec} is not on the registry — publishing.`)
 
 // Lifecycle scripts stay off: prepublishOnly would rebuild with the publish rights.
-// Without the tag npm would move latest to this version.
+// Without a dist-tag npm refuses a version below the highest one.
 const publish = spawnSync('npm publish --ignore-scripts --tag previous', {
   cwd: packageRoot,
   stdio: 'inherit',

@@ -26,12 +26,12 @@ contract_version: 4
 
 ## Fence
 
-- Lint (`npm run lint`, Biome) runs on every push and pull request to main, on Linux, macOS and Windows: .github/workflows/main.yml
+- Lint (`npm run lint`, Biome) runs on every push and pull request to previous, on Linux, macOS and Windows: .github/workflows/main.yml
 - The type check of the tests (`npm run typecheck`), the unit tests (`npm run test`, Jest) and the same tests in random order (`npm run test:random`) run after lint on the same three systems: .github/workflows/main.yml
 - The build (`npm run build`, `tsc`) and the package check (`npm run check:package`: packed-tarball smoke matrix, wrapper declarations, publint, attw) run after the tests on the same three systems: .github/workflows/main.yml
 - The fence exercises React 19 only. A regression on an older React in the peer range passes it.
 - The fence does not compare the package check of the base revision with the changed one. A compatibility break of a path that scripts/smoke-consumer.mjs does not name passes it.
-- The fence does not run the release. A break in .release-it.js or scripts/publish-release.mjs shows only on the push to main: .github/workflows/release.yml
+- The fence does not run the release. A break in .release-it.js or scripts/publish-release.mjs shows only on the push to previous: .github/workflows/release.yml
 
 ## Regression proof
 

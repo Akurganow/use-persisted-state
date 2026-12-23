@@ -50,8 +50,8 @@ Restoring an established contract is the exception: that is a patch fix even tho
 observable. Newly incompatible behaviour remains breaking.
 
 Releases are cut automatically from every push to `previous`, so merging a pull request is what publishes.
-The version comes from the commit messages alone: only `feat`, `feature`, `fix`, `perf`, `revert` and
-a declared breaking change earn one, and a push carrying nothing else ends in "No new version to
+The version comes from the commit messages alone: only `feat`, `feature`, `fix`, `perf` and
+`revert` earn one, a declared breaking change fails the release, and a push carrying nothing else ends in "No new version to
 release" and a green run, so dependency updates cost a no-op rather than a version.
 
 A release that does happen runs `release-it`, which bumps the version in `package.json`, writes
@@ -68,9 +68,9 @@ The release loop relies on these invariants:
 - The `checks` job of `release.yml` runs the checks and holds only `contents: read`. No
   `.release-it.js` hook runs a check, because hooks run with the publish rights.
 - The `release` job publishes the `lib/` that the `checks` job built, with
-  `npm publish --ignore-scripts --tag previous`, so nothing rebuilds with the publish rights. No check or build
-  runs with the publish rights. The split does not protect `lib/` itself, because the `checks` job's
-  dependencies can still change it.
+  `npm publish --ignore-scripts --tag previous`, so nothing rebuilds with the publish rights. No check
+  or build runs with the publish rights. The split does not protect `lib/` itself, because the `checks`
+  job's dependencies can still change it.
 - release-it bumps the version with `npm version`, which runs the `preversion`, `version` and
   `postversion` scripts with the publish rights. `package.json` defines none of them. Do not add
   them.
@@ -78,15 +78,16 @@ The release loop relies on these invariants:
   carries `[skip ci]` to prevent a release loop.
 - The workflow stays at `.github/workflows/release.yml`, the filename bound to npm trusted publishing.
 - `git.requireBranch` refuses a release from any ref but `previous`, a dry run included. It stops
-  accidents only, because a branch carries its own copy of `.release-it.js`.
-- `whatBump` maps breaking notes to major, `feat` and `feature` to minor, and `fix`, `perf`, and
+  accidents only, because a branch carries its own copy of `.release-it.js`. A retry does not run
+  release-it, and the `npm` environment limits its ref.
+- `whatBump` maps breaking notes to major, which fails here because 3.0.0 exists, `feat` and `feature` to minor, and `fix`, `perf`, and
   `revert` to patch; other commit types do not release. Re-measure this ladder before changing it or
   upgrading its release-it plugin or preset.
 - The configuration stays in `.release-it.js` because `whatBump` is a function and release-it merges
   this file with `package.json`.
 
-After a partial release failure, run **Release** with **retry-current** in GitHub Actions. It targets
-the existing tagged version, retains OIDC, and safely repeats the idempotent steps.
+After a partial release failure, run **Release** with **retry-current** in GitHub Actions. It
+publishes the version already tagged, if npm lacks it, and creates its GitHub release, if that is missing.
 
 ### Known upgrade constraint
 

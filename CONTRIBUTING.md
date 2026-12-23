@@ -93,7 +93,7 @@ installs the package.**
 | --- | --- |
 | `fix:`, `perf:`, `revert:` | patch |
 | `feat:` | minor |
-| `BREAKING CHANGE:` in the body/footer | major |
+| `BREAKING CHANGE:` in the body/footer | none: the release fails, because 3.0.0 exists |
 | `chore:`, `docs:`, `test:`, `refactor:`, `build:`, `ci:` | no release |
 
 Use `feat:` for feature commits. The current release configuration also accepts the non-standard
@@ -123,8 +123,8 @@ Use the body to explain **why** the change was made. The diff already shows what
 
 ## Releases
 
-The branch `previous` holds version 2, which gets security fixes. npm publishes its versions under
-the dist-tag `previous`, so `latest` stays on the version from the default branch.
+The branch `previous` holds version 2, which gets security fixes. Its versions go to npm under the
+dist-tag `previous`, so `latest` stays on the version from `main`.
 
 Releases are cut automatically. Every push to `previous` runs the GitHub Actions **Release** workflow,
 which runs `release-it`: the version and changelog are derived from the conventional commit history.
@@ -140,10 +140,11 @@ formatting a heading before the run decides there is no version; nothing is writ
 published. It is noise in the log, not a symptom.
 
 The workflow can also be started by hand from the Actions tab to rehearse the release with
-`--dry-run` or retry the currently tagged release after an outage. A dry run prints what a release
-would do and runs none of the checks. Start either on `previous`. The guard in `.release-it.js` makes
-release-it refuse any other ref, a dry run included. A run reads that file from the ref it starts on,
-so a branch whose copy lacks the guard is not refused.
+`--dry-run`, or with `retry-current` to finish a release whose tag was pushed but whose npm version or
+GitHub release is missing. A dry run prints what a release would do and runs none of the checks. A retry
+builds the current head of `previous`, so run it before other changes land. Start either on `previous`.
+The guard in `.release-it.js` makes a dry run refuse any other ref, unless that ref's copy lacks it. The
+`npm` environment refuses a retry on any other ref but `main`.
 
 ## Reporting bugs and security issues
 
