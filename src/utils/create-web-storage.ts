@@ -1,4 +1,5 @@
 import type { Storage, StorageChange, StorageChangeEvent } from '../@types/storage'
+import callEachThenRethrow from './call-each-then-rethrow'
 import { createChangeNotifier } from './change-notifier'
 import { addRoute, removeRoute, type StorageEventRoute } from './storage-event-router'
 
@@ -6,12 +7,12 @@ function toKeyList(keys: string | string[]): string[] {
   return Array.isArray(keys) ? keys : [keys]
 }
 
-/** Adapts a Web Storage area. With `undefined`, as on a server, it reads back nothing and discards every write. */
+/** Adapts a Web Storage area. With `undefined` it is inert: it reads back nothing and discards every write. */
 export default (storage: globalThis.Storage | undefined): Storage => {
   // Per instance: the localStorage and sessionStorage adapters must not share listeners.
   const notifier = createChangeNotifier()
 
-  // Only a missing global is inert; anything else a caller passes has to fail on first use.
+  // Only `undefined` is inert; anything else a caller passes has to fail on first use.
   if (storage === undefined) {
     return {
       get: () => ({}),
@@ -21,41 +22,72 @@ export default (storage: globalThis.Storage | undefined): Storage => {
     }
   }
 
-  // The keys this adapter last saw holding a value. A clear in another document names no key,
-  // so this is the only record of what it removed; every hook reads its key here on mount.
-  const presentKeys = new Set<string>()
+  // The keys this adapter saw holding a value and has not reported as removed. A clear in another document names no
+  // key, so this is the only record of what it removed; every hook reads its key here on mount. Finding a key absent, in
+  // `get` or `remove`, does not forget it: that can happen between a clear and its event, while the hooks still show
+  // the value.
+  const rememberedKeys = new Set<string>()
 
-  function notePresence(key: string, value: string | null | undefined): void {
-    if (value === null || value === undefined) {
-      presentKeys.delete(key)
-    } else {
-      presentKeys.add(key)
+  const recordAndFire = (changes: { [key: string]: StorageChange }): void => {
+    const entries = Object.entries(changes)
+
+    // An empty change map would still call every listener.
+    if (entries.length === 0) return
+
+    for (const [key, change] of entries) {
+      if (change.newValue == null) rememberedKeys.delete(key)
+      else rememberedKeys.add(key)
     }
+
+    notifier.fire(changes)
+  }
+
+  // The event of a removal or a clear is a queued task, so a key may be written again by now. The hooks still get the
+  // removal: the value now held can lack their items, and a hook keeps its item when a value lacks it.
+  const fireRemoval = (removal: { [key: string]: StorageChange }): void => {
+    // Picked before the removal is delivered, so a key that was absent and that a listener then writes through the
+    // adapter is reported once, by that write.
+    const rewrittenKeys = Object.keys(removal).filter(key => storage.getItem(key) !== null)
+    const fireHeldValues = (): void => {
+      const changes = new Map<string, StorageChange>()
+
+      for (const key of rewrittenKeys) {
+        // Read after the removal was delivered, because a listener can write or remove the key meanwhile.
+        const newValue = storage.getItem(key)
+
+        if (newValue !== null) changes.set(key, { oldValue: null, newValue })
+      }
+
+      recordAndFire(Object.fromEntries(changes))
+    }
+
+    callEachThenRethrow(
+      [() => recordAndFire(removal), fireHeldValues],
+      step => step(),
+      'The delivery of a removal and the delivery of the values now held both threw',
+    )
   }
 
   const route: StorageEventRoute = {
     storage,
-    fire(changes) {
-      for (const [key, change] of Object.entries(changes)) notePresence(key, change.newValue)
+    fireKeyed(key, change) {
+      // An absent `newValue` reports a removal, as a `null` one does.
+      if (change.newValue == null) {
+        fireRemoval({ [key]: change })
 
-      notifier.fire(changes)
-    },
-    fireClear() {
-      const changes = new Map<string, StorageChange>()
-
-      for (const key of presentKeys) {
-        // This event is a queued task, so a write made since the clear may already be here. Nothing removed
-        // the value now held; a write from another document reports itself with its own keyed event.
-        if (storage.getItem(key) !== null) continue
-
-        presentKeys.delete(key)
-
-        // The browser reports a null oldValue for a clear, and the removed bytes are gone, so none is invented.
-        changes.set(key, { oldValue: null, newValue: null })
+        return
       }
 
-      // A key known to hold nothing is not reported: a removal resets every hook on it.
-      if (changes.size > 0) notifier.fire(Object.fromEntries(changes))
+      // The event is a queued task, so a newer write may have landed since. The event's own value would then take the
+      // hooks back to an older one, so they get the value the area holds now. Dropping the event would lose data: until
+      // the newer write's event arrives, an updater would start from the value before both writes.
+      const newValue = storage.getItem(key)
+
+      if (newValue !== null) recordAndFire({ [key]: { oldValue: change.oldValue, newValue } })
+    },
+    fireClear() {
+      // The browser reports a null oldValue for a clear, and the removed bytes are gone, so none is invented.
+      fireRemoval(Object.fromEntries([...rememberedKeys].map(key => [key, { oldValue: null, newValue: null }])))
     },
   }
 
@@ -76,6 +108,21 @@ export default (storage: globalThis.Storage | undefined): Storage => {
     },
   }
 
+  // Reports the changes that landed even when a later write throws, so no listener stays out of step with storage.
+  // `write` records a key only after its storage call returns, so the map never names a write that did not land.
+  function writeAndNotify(write: (changes: Map<string, StorageChange>) => void): void {
+    const changes = new Map<string, StorageChange>()
+    const performWrite = (): void => write(changes)
+    const notifyLanded = (): void => recordAndFire(Object.fromEntries(changes))
+
+    // The step order is the error order: when both throw, the write error comes first.
+    callEachThenRethrow(
+      [performWrite, notifyLanded],
+      step => step(),
+      'A storage write and the notification of the changes that landed both threw',
+    )
+  }
+
   return {
     get: keys => {
       const result = new Map<string, string>()
@@ -83,56 +130,46 @@ export default (storage: globalThis.Storage | undefined): Storage => {
       for (const key of toKeyList(keys)) {
         const item = storage.getItem(key)
 
-        notePresence(key, item)
-
         // `null` is the only answer meaning absence; an empty string is a value the caller stored.
-        if (item !== null) result.set(key, item)
+        if (item === null) continue
+
+        rememberedKeys.add(key)
+        result.set(key, item)
       }
 
       return Object.fromEntries(result)
     },
     set: items => {
-      const changes = new Map<string, StorageChange>()
+      writeAndNotify(changes => {
+        for (const [key, value] of Object.entries(items)) {
+          const oldValue = storage.getItem(key)
 
-      for (const [key, value] of Object.entries(items)) {
-        const oldValue = storage.getItem(key)
+          storage.setItem(key, value)
 
-        storage.setItem(key, value)
-
-        presentKeys.add(key)
-
-        changes.set(key, {
-          oldValue,
-          newValue: value,
-        })
-      }
-
-      // Nothing was asked for, so nothing changed.
-      if (changes.size > 0) notifier.fire(Object.fromEntries(changes))
+          changes.set(key, {
+            oldValue,
+            newValue: value,
+          })
+        }
+      })
     },
     remove: keys => {
-      const changes = new Map<string, StorageChange>()
+      writeAndNotify(changes => {
+        for (const key of toKeyList(keys)) {
+          const oldValue = storage.getItem(key)
 
-      for (const key of toKeyList(keys)) {
-        const oldValue = storage.getItem(key)
+          // Nothing was there, so nothing changed. A reported removal resets every
+          // hook on the entry, calling a functional initial value to do it.
+          if (oldValue === null) continue
 
-        notePresence(key, oldValue)
+          storage.removeItem(key)
 
-        // Nothing was there, so nothing changed. A reported removal resets every
-        // hook on the entry, calling a functional initial value to do it.
-        if (oldValue === null) continue
-
-        storage.removeItem(key)
-
-        presentKeys.delete(key)
-
-        changes.set(key, {
-          oldValue,
-          newValue: null,
-        })
-      }
-
-      if (changes.size > 0) notifier.fire(Object.fromEntries(changes))
+          changes.set(key, {
+            oldValue,
+            newValue: null,
+          })
+        }
+      })
     },
     onChanged,
   }

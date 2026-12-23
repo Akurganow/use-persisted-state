@@ -1,25 +1,75 @@
 import React from 'react'
-import createPersistedState from '@plq/use-persisted-state'
+import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '@plq/use-persisted-state'
+import { CounterButtons } from '../counter-buttons'
+import { logFailure, logStorage } from '../storage-log'
+
+// This is a minimal custom adapter over localStorage. It leaves out two things that docs/storage-api.md describes:
+// - It does not queue a write that a listener makes while the adapter delivers a change. The example at
+//   docs/storage-api.md#example does that, with a cap of 100 changes.
+// - It does not handle a late event as "A late event is checked" and "A clear names no key" under "Contract notes"
+//   describe: it does not check a keyed event, and it skips a key that was written again since a clear.
+// A comment in the `storage` listener below names one more difference from that document.
 
 let listeners = []
 
-function fireStorageEvent(changes) {
-  for (const listener of listeners) {
-    listener(changes)
+// This set holds the keys that this storage saw holding a value and has not reported as removed. A clear in another
+// tab names no key, so these keys are the only record of what the clear removed.
+const presentKeys = new Set()
+
+function notePresence(key, value) {
+  if (value === null) {
+    presentKeys.delete(key)
+  } else {
+    presentKeys.add(key)
   }
 }
 
+// A listener can throw, as a hook's does when its initial value throws during a reset. The others still have to run.
+function deliverChanges(changes) {
+  const errors = []
+
+  for (const listener of listeners) {
+    try {
+      listener(changes)
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, 'Storage change listeners threw')
+}
+
 globalThis.addEventListener('storage', event => {
-  if (event.key) {
-    const changes = {
-      [event.key]: {
-        newValue: event.newValue,
-        oldValue: event.oldValue,
-      },
+  // This check also drops a keyed event that carries no `storageArea`. "A clear names no key" under "Contract notes" in
+  // docs/storage-api.md says how the bundled adapters deliver such an event.
+  if (event.storageArea !== localStorage) return
+
+  if (event.key === null) {
+    const changes = {}
+
+    for (const key of presentKeys) {
+      if (localStorage.getItem(key) !== null) continue
+
+      notePresence(key, null)
+
+      // The browser does not report the value that the clear removed.
+      changes[key] = { oldValue: null, newValue: null }
     }
 
-    fireStorageEvent(changes)
+    if (Object.keys(changes).length > 0) deliverChanges(changes)
+
+    return
   }
+
+  notePresence(event.key, event.newValue)
+
+  deliverChanges({
+    [event.key]: {
+      newValue: event.newValue,
+      oldValue: event.oldValue,
+    },
+  })
 })
 
 const storage = {
@@ -27,16 +77,16 @@ const storage = {
     new Promise(resolve => {
       const result = {}
 
-      if (Array.isArray(keys)) {
-        for (const key of keys) {
-          const item = localStorage.getItem(key)
+      for (const key of [keys].flat()) {
+        const item = localStorage.getItem(key)
 
-          if (item) result[key] = item
-        }
-      } else {
-        const item = localStorage.getItem(keys)
+        // Only `null` means that nothing is stored. An empty string is a stored value. A read that finds nothing does
+        // not forget the key. Another tab may have cleared the storage area already, and the event of that clear has
+        // still to report the key.
+        if (item === null) continue
 
-        if (item) result[keys] = item
+        presentKeys.add(key)
+        result[key] = item
       }
 
       resolve(result)
@@ -49,6 +99,7 @@ const storage = {
         const oldValue = localStorage.getItem(key)
 
         localStorage.setItem(key, value)
+        notePresence(key, value)
 
         changes[key] = {
           oldValue,
@@ -56,7 +107,7 @@ const storage = {
         }
       }
 
-      fireStorageEvent(changes)
+      deliverChanges(changes)
 
       resolve()
     }),
@@ -64,29 +115,23 @@ const storage = {
     new Promise(resolve => {
       const changes = {}
 
-      if (Array.isArray(keys)) {
-        for (const key of keys) {
-          const oldValue = localStorage.getItem(key)
+      for (const key of [keys].flat()) {
+        const oldValue = localStorage.getItem(key)
 
-          localStorage.removeItem(key)
+        // A reported removal resets every hook on the key, so a key that held nothing is not reported. The storage
+        // does not forget the key either, for the reason that `get` gives.
+        if (oldValue === null) continue
 
-          changes[key] = {
-            oldValue,
-            newValue: null,
-          }
-        }
-      } else {
-        const oldValue = localStorage.getItem(keys)
+        localStorage.removeItem(key)
+        notePresence(key, null)
 
-        localStorage.removeItem(keys)
-
-        changes[keys] = {
+        changes[key] = {
           oldValue,
           newValue: null,
         }
       }
 
-      fireStorageEvent(changes)
+      if (Object.keys(changes).length > 0) deliverChanges(changes)
 
       resolve()
     }),
@@ -95,7 +140,7 @@ const storage = {
       listeners.push(listener)
     },
     removeListener(listener) {
-      listeners = listeners.filter(l => l === listener)
+      listeners = listeners.filter(l => l !== listener)
     },
     hasListener(listener) {
       return listeners.includes(listener)
@@ -103,52 +148,27 @@ const storage = {
   },
 }
 
-const [usePersistedState, clear] = createPersistedState('async_example', storage)
+// Demo only: shows each call to this storage in the log below.
+const loggedStorage = logStorage('custom async storage', storage)
+const asyncExample = definePersistedState('async_example', loggedStorage)
 const initialValue = 0
 
 function Actions() {
-  const [, setCount] = usePersistedState('count', initialValue)
+  const [, setCount] = useAsyncPersistedState(asyncExample, 'count', initialValue)
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount - 1)
-        }}
-      >
-        -
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          clear()
-        }}
-      >
-        Clear
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(initialValue)
-        }}
-      >
-        Initial
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount + 1)
-        }}
-      >
-        +
-      </button>
+      <CounterButtons
+        setCount={update => setCount(update).catch(logFailure)}
+        initialValue={initialValue}
+        clear={() => clearPersistedState(asyncExample).catch(logFailure)}
+      />
     </div>
   )
 }
 
 function Count() {
-  const [count] = usePersistedState('count', initialValue)
+  const [count] = useAsyncPersistedState(asyncExample, 'count', initialValue)
 
   return <div>{count}</div>
 }

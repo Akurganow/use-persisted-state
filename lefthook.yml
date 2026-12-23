@@ -1,0 +1,6 @@
+pre-commit:
+  jobs:
+    - name: lint
+      run: npm run lint
+    - name: duplicates
+      run: npm run lint:duplicates

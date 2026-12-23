@@ -1,51 +1,62 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.6/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["src/**", "__tests__/**", "demo/src/**", "esm/**", "storages/**", "scripts/**", "*.mjs", "*.js"]
+    "includes": [
+      "src/**",
+      "__tests__/**",
+      "demo/src/**",
+      "esm/**",
+      "storages/**",
+      "scripts/**",
+      "biome-plugins/**",
+      "*.mjs",
+      "*.js"
+    ]
   },
+  "plugins": [
+    {
+      "path": "./biome-plugins/no-backend-global.grit",
+      "includes": ["src/**", "!src/storages/**", "biome-plugins/fixtures/no-backend-global.ts"]
+    },
+    "./biome-plugins/use-prefix-calls-hook.grit",
+    {
+      "path": "./biome-plugins/no-to-be-defined.grit",
+      "includes": ["__tests__/**", "biome-plugins/fixtures/no-to-be-defined.ts"]
+    },
+    {
+      "path": "./biome-plugins/no-manual-mock-restore.grit",
+      "includes": ["__tests__/**", "biome-plugins/fixtures/no-manual-mock-restore.ts"]
+    }
+  ],
   "formatter": {
-    "enabled": true,
     "indentStyle": "space",
-    "indentWidth": 2,
-    "lineWidth": 120,
-    "lineEnding": "lf"
+    "lineWidth": 120
   },
   "javascript": {
     "formatter": {
       "quoteStyle": "single",
       "semicolons": "asNeeded",
-      "trailingCommas": "all",
-      "arrowParentheses": "asNeeded",
-      "quoteProperties": "asNeeded",
-      "bracketSpacing": true
+      "arrowParentheses": "asNeeded"
     },
-    "globals": ["chrome", "browser"],
     "jsxRuntime": "reactClassic"
   },
   "linter": {
-    "enabled": true,
     "rules": {
       "preset": "recommended",
       "complexity": {
-        "noExcessiveCognitiveComplexity": {
-          "level": "error",
-          "options": {
-            "maxAllowedComplexity": 15
-          }
-        },
+        "noExcessiveCognitiveComplexity": "error",
         "noForEach": "error",
         "noImplicitCoercions": "error",
         "noUselessUndefined": "error"
       },
       "correctness": {
         "noUnusedImports": "error",
-        "noUnusedVariables": "error",
-        "useHookAtTopLevel": "error"
+        "noUnusedVariables": "error"
       },
       "style": {
         "noExportedImports": "error",
@@ -64,7 +75,6 @@
     }
   },
   "assist": {
-    "enabled": true,
     "actions": {
       "source": {
         "organizeImports": "off"
@@ -74,16 +84,10 @@
   "overrides": [
     {
       "includes": ["__tests__/**"],
-      "javascript": {
-        "globals": ["jest", "describe", "it", "test", "expect", "beforeEach", "afterEach", "beforeAll", "afterAll"]
-      },
       "linter": {
         "rules": {
           "complexity": {
             "useArrowFunction": "off"
-          },
-          "style": {
-            "noMagicNumbers": "off"
           },
           "suspicious": {
             "noApproximativeNumericConstant": "off",
@@ -97,11 +101,20 @@
       }
     },
     {
-      "includes": ["demo/**"],
+      "includes": ["src/**"],
       "linter": {
         "rules": {
           "style": {
-            "noJsxLiterals": "off"
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@plq/is": {
+                    "message": "Do not import from the root of @plq/is in src/. lib/ is CommonJS, so the root loads every check into a consumer's bundle. Import each check from its own subpath, such as `import isFunction from '@plq/is/is-function'`."
+                  }
+                }
+              }
+            }
           }
         }
       }

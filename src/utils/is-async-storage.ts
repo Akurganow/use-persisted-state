@@ -1,4 +1,5 @@
-import { isAsyncFunction, isFunction, isPromise } from '@plq/is'
+import isAsyncFunction from '@plq/is/is-async-function'
+import isPromise from '@plq/is/is-promise'
 import type { AsyncStorage } from '../@types/storage'
 
 type StorageCandidate = {
@@ -7,10 +8,10 @@ type StorageCandidate = {
   remove?: unknown
 }
 
-// `@plq/is` classifies async functions as their own type, so `isFunction` alone rejects them.
-const isCallableMember = (member: unknown): boolean => isFunction(member) || isAsyncFunction(member)
-
-/** Narrows a storage to {@link AsyncStorage}. Inspecting never writes: `set` and `remove` are never called. */
+/**
+ * Narrows a storage to {@link AsyncStorage}. Detection never calls `set` or `remove`. When all three members are
+ * callable and `get` is not declared `async`, `get('')` runs once, side effects included, and its result is discarded.
+ */
 export default function isAsyncStorage(storage: unknown): storage is AsyncStorage {
   const candidate = storage as StorageCandidate | null | undefined
 
@@ -20,7 +21,7 @@ export default function isAsyncStorage(storage: unknown): storage is AsyncStorag
 
   const { get, set, remove } = candidate
 
-  if (!isCallableMember(set) || !isCallableMember(remove)) {
+  if (typeof set !== 'function' || typeof remove !== 'function') {
     return false
   }
 
@@ -29,7 +30,7 @@ export default function isAsyncStorage(storage: unknown): storage is AsyncStorag
     return true
   }
 
-  if (!isFunction(get)) {
+  if (typeof get !== 'function') {
     return false
   }
 
@@ -48,7 +49,7 @@ export default function isAsyncStorage(storage: unknown): storage is AsyncStorag
     return false
   }
 
-  // An unclaimed rejection terminates the process on Node 15+, so the discarded probe still has to be claimed.
+  // An unclaimed rejection terminates the process on Node, so the discarded probe still has to be claimed.
   probe.then(undefined, () => undefined)
 
   return true

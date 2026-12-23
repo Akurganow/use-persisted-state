@@ -9,8 +9,11 @@ second registry: a hook loaded through `import` would stop seeing writes made th
 same tab. `esm/` therefore contains hand-written wrappers that re-export `lib/` through small CommonJS
 bridges, not a second build.
 
-For the same reason the package must **not** gain `"type": "module"`, `sideEffects: false`, or a real
-dual build, and must keep `main` and `types` for resolvers that never read `exports`.
+For the same reason the package must **not** gain `"type": "module"` or a real dual build, and must
+keep `main` and `types` for resolvers that never read `exports`. It must not declare
+`sideEffects: false` either, because the storage adapters act at import. `sideEffects` lists the
+adapter files instead, as
+[Keeping the `sideEffects` list complete](#keeping-the-sideeffects-list-complete) describes.
 
 ## Why the wrappers are committed while `lib/` is not
 
@@ -18,14 +21,16 @@ They look like build output and are not: nothing in this repository generates th
 build output, and it is correctly absent from git. `esm/` and `storages/` are sources that happen to
 be small.
 
-Generating them instead was measured rather than argued: the generator came to 101 lines against 87
-lines of wrapper, because the export names cannot be read statically out of the CommonJS build and
-have to be collected at runtime, which drags in the same global stubs the smoke test needs. It would
-also drop the comments that explain the constraint — the part worth keeping.
+Generating them instead was measured rather than argued, before the root bridges of #1038 existed:
+the generator came to 101 lines against 87 lines of wrapper. The export names cannot be read
+statically out of the CommonJS build. They have to be collected at runtime, which drags in the same
+global stubs the smoke test needs. It would also drop the comments that explain the constraint — the
+part worth keeping.
 
 The obvious objection is drift: add an adapter, forget its wrapper. That fails loudly. `publint` and
 `attw` name the missing file, `check:smoke` catches a wrapper whose shape no longer matches the
-build, and `check:types` catches a declaration re-exporting a name that is gone.
+build, `check:types` catches a declaration re-exporting a name that is gone, and `check:side-effects`
+catches an adapter file that `sideEffects` does not list.
 
 Reaching for a dual-package builder — tshy, pkgroll, unbuild, tsdown — is the one move to avoid. All
 of them emit two compiled copies, which is the second registry this whole layer exists to prevent.
@@ -38,12 +43,14 @@ flowchart LR
   imp["exports['.'].import<br/>esm/index.mjs + esm/index.d.mts"]
   req["exports['.'].require<br/>lib/index.js + lib/index.d.ts"]
   def["exports['.'].default<br/>lib/index.js"]
+  bridges["esm/root/*.cjs<br/>one bridge per export"]
   build["lib/ — the single CJS compilation"]
 
   consumer -->|import condition| imp
   consumer -->|require condition| req
   consumer -->|neither condition| def
-  imp -->|re-export| build
+  imp -->|re-export| bridges
+  bridges -->|require one module| build
   req --> build
   def --> build
 ```
@@ -97,8 +104,8 @@ handed back `module.exports` — an object, not the function — and
 tested. Routing `import` to the wrapper for all runtimes fixes it, and cannot reintroduce the
 dual-package hazard because the wrapper is not a second copy.
 
-`smoke-consumer.mjs` locks this down: it asserts that a listener registered through `import` fires on a
-write made through `require`.
+`smoke-consumer.mjs` locks this down: it asserts that every export of a documented entry point is the same object
+through `import` and through `require`.
 
 ### The wrappers do not rely on a default import of CommonJS
 
@@ -110,18 +117,25 @@ and TypeScript's `esModuleInterop` emit. A wrapper written as `import cjs from '
 then re-exported `undefined` (#967).
 
 The portable case is a default import of an **unflagged** CommonJS module, which yields
-`module.exports` under every convention. Each wrapper therefore default-imports a bridge beside it,
-`esm/index.cjs` or `esm/storages/<name>.cjs`, whose whole content is
-`module.exports = { exports: require('../lib/…') }`. The bridge never carries the marker itself, and
-the `require` cache keeps the build a single instance. webpack, for instance, types a
-`module.exports = { … }` object literal with static keys as `exportsType: "default"` with
-`defaultObject: "redirect"`, and `Module.getExportsType` answers `"default-with-named"` for it in strict
-and non-strict importers alike.
+`module.exports` under every convention. Each wrapper therefore default-imports bridges, and a bridge
+never carries the marker itself. The `require` cache keeps the build a single instance. The bridges
+take two forms:
+
+- **The root wrapper,** `esm/index.mjs`, re-exports the default of one bridge per export. Each bridge,
+  `esm/root/<module>.cjs`, is `module.exports = require('../../lib/<module>.js').default`, so its
+  default import is the one function the export names. [Bundlers leave out what a consumer does not
+  use](#bundlers-leave-out-what-a-consumer-does-not-use) says why the root takes this form.
+- **An adapter wrapper,** `esm/storages/<name>.mjs`, default-imports `esm/storages/<name>.cjs`, which is
+  `module.exports = { exports: require('../../lib/storages/<name>.js') }`, and reads its values from
+  `exports`. webpack types such an object literal with static keys as `exportsType: "default"` with
+  `defaultObject: "redirect"`, and `Module.getExportsType` answers `"default-with-named"` for it in
+  strict and non-strict importers alike.
 
 Two simpler forms were measured and rejected:
 
 - **Re-exporting the build directly,** as in `module.exports = require(…)`, makes webpack follow the
-  re-export to the flagged build, so the bridge is flagged again.
+  re-export to the flagged build, so the bridge is flagged again. A root bridge reads `.default` from
+  the build instead. Its `module.exports` is then a function, which webpack has no module to follow to.
 - **Probing the namespace,** by importing `* as namespace` and picking whichever of it or its `default`
   carries the marker, gives correct values. But under `javascript/auto` it names a `default` export
   the browser and chrome adapters lack. webpack reports that as `export 'default' … was not found`,
@@ -130,6 +144,14 @@ Two simpler forms were measured and rejected:
 
 The smoke matrix's `interop:` checks compile every wrapper with TypeScript's CommonJS emit and require
 the same values `require` returns, because Node alone can only exercise its own convention.
+
+A default import of CommonJS is not portable in types either. In an ES module under `node16` or
+`nodenext`, TypeScript gives it the type of the whole `module.exports`, and `export { default } from`
+re-exports that type. The declarations of the root, `local-storage` and `session-storage` therefore
+take the default from `import build = require(…)`, which reads the build as CommonJS under `bundler`
+too. An `import()` type with the `resolution-mode` attribute gives the same type, but needs TypeScript
+5.3. `attw` does not check the type of an ES module's default. The smoke matrix's `types:` checks do,
+for the entry points that `scripts/smoke-consumer/usage.ts` imports.
 
 ### `./lib/*` stays open, including the internal utilities
 
@@ -141,10 +163,18 @@ The risk of leaving them open is low. The adapters keep their routing in closure
 cannot obtain those objects, and removing a route with a foreign object is a no-op. The worst a
 consumer achieves is subscribing to their own events that nothing addresses.
 
-**The cost is real and points upstream.** Everything that lands in `lib/` — internal helpers included
-— becomes a compatibility obligation the moment it ships. That is an argument against adding modules
-under `src/utils/` without need, not an argument against the map. The map is also what makes a
-deliberate, announced closure possible at a future major; without it there is no mechanism at all.
+**The cost is real and points upstream.** Every module that lands in `lib/` — internal helpers included
+— gets a path that consumers can import from the moment it ships. A later change to its exports then
+breaks a consumer that imports them. That is an argument against adding modules under `src/utils/`
+without need, not an argument against the map. The map is also what makes a deliberate, announced
+closure possible at a future major; without it there is no mechanism at all.
+
+**Version 3.0.0 keeps the pattern, but not the old call shapes of the internal utilities.** The
+`./lib/*` pattern stays in the map. `lib/utils/get-persisted-value`, `lib/utils/extension-storage`,
+`lib/utils/storage-event-router` and `lib/utils/use-storage-handler` changed their exports or parameters.
+Version 3.0.0 also deleted `lib/utils/use-isomorphic-layout-effect`. That path no longer resolves
+although the map is unchanged, which is an exception to the rule above. The
+[migration section of the README](../README.md#migrating-from-2x) names these changes.
 
 **One reason for keeping it open has since gone.** `Storage` and `AsyncStorage` used to live only
 under `lib/@types/`, so the README sent every TypeScript consumer writing an adapter into `lib/`, and
@@ -164,9 +194,18 @@ meant to publish. It also only half-closes anything, since `node10` resolvers an
 ### The node10 stubs in `storages/`
 
 TypeScript's `node10` resolver and older bundlers ignore `exports` and look for a real file at the
-subpath. `storages/*.js` and `storages/*.d.ts` are those files. Node 16+ never reaches them — the
+subpath. `storages/*.js` and `storages/*.d.ts` are those files. Node never reaches them — the
 exports map answers first — so they are reachable only by file path, which is why the smoke matrix
 loads them that way.
+
+### A bundler must read `exports` to bundle the root entry point
+
+`lib/` requires each `@plq/is` check from its own subpath, such as `@plq/is/is-function`. `@plq/is`
+ships no file at those subpaths: only its `exports` map points at them. Bundlers that ignore
+`exports`, such as webpack 4 and Browserify, cannot resolve these requires, so they cannot bundle the
+package's root entry point. A consumer of the root needs a bundler that reads `exports`. The storage
+adapters require no `@plq/is`, so the `storages/*` stubs still serve them. Type resolution of the
+supported entry points is unaffected, because no published declaration imports `@plq/is`.
 
 ### `./src/*` is kept for compatibility, and is not a supported entry point
 
@@ -189,6 +228,61 @@ file path relative to the emitted JavaScript, and `exports` plays no part in tha
 packed tarball. Resolution only — whether a given runtime can execute TypeScript is not something the
 exports map decides.
 
+## Bundlers leave out what a consumer does not use
+
+A consumer that imports one hook from the root should carry neither the deprecated factories nor the
+hook and the definition code of the other kind. Three parts of the package allow that.
+
+- **The root wrapper reaches each module on its own.** `esm/index.mjs` never loads `lib/index.js`,
+  which requires every module. Each line only re-exports the default of one bridge. A line such as
+  `export const usePersistedState = bridge.exports.default` would keep every bridge in every bundle. A
+  bundler cannot drop a property read, because the read may run a getter. So the read lives in the
+  bridge, and a bundler leaves out the whole bridge when nothing imports its export. A new root export
+  therefore adds a bridge in `esm/root/` and one re-export line in `esm/index.mjs`. Like every root
+  export, it also needs its name in `src/index.ts` and `esm/index.d.mts`.
+- **`definePersistedState` loads the code of neither kind.** It detects the kind and returns the kind,
+  the name and the storage. The first hook or clear that gets the definition fills in the internal
+  definition, which stays on the definition object: a new one, or one that a synchronous hook already
+  has for the same storage and name. So the hooks and `clearPersistedState` share one write queue and
+  one listener registry per definition. `createAsyncPersistedState` builds its internal definition at
+  once. `clearPersistedState` takes either kind, so it loads the code of both.
+- **`sideEffects` lists the files that act at import.** A bundler leaves out an unused file only when
+  the list does not name it.
+
+The change for #1038 was measured with esbuild 0.28.2, Rollup 4.70.2 and webpack 5.113.0. A root
+import of `definePersistedState` and `usePersistedState` with the local storage adapter shrank by 22.8%
+to 22.9% gzipped. The asynchronous counterpart shrank by 9.3% to 10.7%.
+
+### Keeping the `sideEffects` list complete
+
+**Only a storage adapter may act at import.** Every other module only declares, requires and exports.
+State private to a module, such as a `WeakMap` created at its top level, counts as a declaration,
+because a bundler that leaves the module out also leaves out the only code that reaches that state.
+The adapters do act: the extension adapters add a listener to `onChanged` of `chrome.storage` or
+`browser.storage`, and the web storage adapters read `localStorage` or `sessionStorage` of `window`.
+
+`sideEffects` therefore names every adapter file under `lib/`, `esm/` and `storages/`, and nothing
+else. A new adapter adds four entries:
+
+- `./lib/storages/<name>.js`, the adapter;
+- `./esm/storages/<name>.mjs` and `./esm/storages/<name>.cjs`, its wrapper and bridge;
+- `./storages/<name>.js`, its node10 stub.
+
+The wrapper, the bridge and the stub are listed because they load the adapter. A bundler that leaves
+out a file also leaves out what only that file loads.
+
+The TypeScript sources of the adapters, `src/storages/*.ts`, are not listed, although `./src/*` still
+resolves for compatibility. A bundler that compiles them may therefore leave out an adapter imported
+there for its effect alone. `./src/*` is not a supported entry point, as described above.
+
+A missing entry fails quietly. A consumer that uses an adapter's export keeps the adapter whatever the
+list says, so only an import made for its effect alone loses that effect. `check:side-effects` guards
+the list. It reads the file list that `npm pack --dry-run` reports. It fails unless `sideEffects`
+names exactly the `.js`, `.cjs` and `.mjs` files under `lib/storages/`, `esm/storages/` and
+`storages/`. Its message names the files missing from the list and the entries that match no adapter
+file. A module outside those directories that acts at import breaks the rule above, and only a review
+can catch it.
+
 ## The gate
 
 `npm run check:package` runs `scripts/check-package.mjs`, which executes every check and reports all of
@@ -198,10 +292,11 @@ public and compatibility paths from the packed package — never ran.
 
 | Check | Proves |
 | --- | --- |
-| `check:smoke` | Packs a tarball, installs it into a throwaway consumer, and exercises the maintained public and compatibility path matrix, including shared identity where applicable and the wrappers under the `__esModule` interop convention. |
+| `check:smoke` | Packs a tarball, installs it into a throwaway consumer, and exercises the maintained public and compatibility path matrix, including shared identity where applicable and the wrappers under the `__esModule` interop convention. Type-checks `scripts/smoke-consumer/usage.ts` against the package, as an ES module and as CommonJS, under `nodenext` and `bundler`. |
 | `check:types` | Type-checks the hand-written declarations in `esm/` and `storages/` against the build output. |
 | `check:publint` | Common `package.json` publishing mistakes. |
-| `check:attw` | That the types a consumer gets match the JavaScript they get, per resolver. |
+| `check:attw` | That the package breaks no `attw` rule on how types match the JavaScript, per resolver. No rule covers the type of an ES module's default. |
+| `check:side-effects` | That `sideEffects` names exactly the published storage adapter files. |
 
 The smoke consumer installs `@plq/is` and the React peers from the lockfile in
 `scripts/smoke-consumer/`. `check:smoke` fails if the tarball install adds or changes a package.
@@ -216,10 +311,11 @@ rebuild can leave deleted output in the packed tarball and produce a false green
 
 ### Why attw excludes the `./lib` entry point
 
-`check:attw` runs with `--exclude-entrypoints lib`. Every other entry point is checked with the full
-rule set, and all of them are green on `node10`, `node16` from CJS, `node16` from ESM, and `bundler`.
+`check:attw` runs with `--exclude-entrypoints lib`, and `attw` checks no wildcard entry point, such as
+`./lib/*` and `./src/*`. Every other entry point is checked with the full rule set, and all of them
+are green on `node10`, `node16` from CJS, `node16` from ESM, and `bundler`.
 
-`./lib` alone reports two rules:
+Without the exclusion, `attw` reports two rules for `./lib`:
 
 - **`CJSOnlyExportsDefault`** — `tsc` emits `exports.__esModule = true` plus `exports.default` without
   also assigning `module.exports`, so a default import needs `.default`.
@@ -232,4 +328,5 @@ returns, which breaks every existing consumer — so they cannot be fixed here, 
 current behaviour (`assertLegacyIdentity`) precisely so it keeps working unchanged.
 
 The exclusion is scoped to that one entry point rather than done with `--ignore-rules`, so the same two
-rules stay enforced everywhere else. If a wrapper regresses, attw goes red.
+rules stay enforced for every other entry point `attw` checks. If the map sends `import` of the root
+or a web storage adapter to the build, attw goes red.

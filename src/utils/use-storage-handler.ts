@@ -1,32 +1,33 @@
 import type React from 'react'
-import { useEffect, useRef } from 'react'
-import type { AsyncStorage, Storage, StorageChange } from '../@types/storage'
-import { isFunction } from '@plq/is'
-import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
-import { INITIAL_SOURCE, type ValueSource } from './get-persisted-value'
-import useIsomorphicLayoutEffect from './use-isomorphic-layout-effect'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import type { StorageChange, StorageChangeEvent } from '../@types/storage'
+import isFunction from '@plq/is/is-function'
+import type { ParseEntry, PersistedEntry } from './parse-persisted-entry'
+import { isOmittedFromEntry } from './get-new-item'
+import { INITIAL_SOURCE, isSameStoredSource, readStoredItem, type ValueSource } from './get-persisted-value'
+import type { KeyRecord, VisitRun } from './use-key-record-state'
 
 // A stored `null` is a value, so absence needs a status of its own rather than a `null` value.
-type StoredValue<T> = { status: 'stored'; value: T; serialized: string } | { status: 'unavailable' }
+type StoredValue<T> = { status: 'stored'; value: T; source: ValueSource } | { status: 'absent' | 'unparseable' }
 
 type ApplyValue<T> = (value: T, source: ValueSource) => void
 
-function readStoredValue<T>(key: string, entry: string): StoredValue<T> {
+function readStoredValue<T>(key: string, entry: string, parseEntry: ParseEntry): StoredValue<T> {
   let parsed: PersistedEntry
 
   try {
-    parsed = parsePersistedEntry(entry)
+    parsed = parseEntry(entry)
   } catch (err) {
     console.error("use-persisted-state: Can't parse value from storage", err)
 
-    return { status: 'unavailable' }
+    return { status: 'unparseable' }
   }
 
-  if (!hasOwnPersistedKey(parsed, key)) return { status: 'unavailable' }
+  const stored = readStoredItem(parsed, key)
 
-  const value = parsed[key]
+  if (stored === undefined) return { status: 'absent' }
 
-  return { status: 'stored', value: value as T, serialized: JSON.stringify(value) }
+  return { status: 'stored', value: stored.value as T, source: stored.source }
 }
 
 function applyInitialValue<T>(applyValue: ApplyValue<T>, latestInitialValue: React.RefObject<T | (() => T)>): void {
@@ -36,36 +37,38 @@ function applyInitialValue<T>(applyValue: ApplyValue<T>, latestInitialValue: Rea
   applyValue(initialValue, INITIAL_SOURCE)
 }
 
+/** Hands the item to `applyValue` unless the hook already holds it, and returns what `entry` says of the item. */
 function applyStoredEntry<T>(
-  itemKey: string,
+  record: KeyRecord<T>,
   entry: string,
   applyValue: ApplyValue<T>,
-  valueSource: React.RefObject<ValueSource> | undefined,
-): void {
-  const stored = readStoredValue<T>(itemKey, entry)
+  parseEntry: ParseEntry,
+): StoredValue<T>['status'] {
+  const stored = readStoredValue<T>(record.key, entry, parseEntry)
 
-  if (stored.status !== 'stored') return
-
-  const source = valueSource?.current
+  if (stored.status !== 'stored') return stored.status
 
   // Every write rewrites the whole entry, so most changes leave this item as it was. Decoding it
   // again would hand consumers a new identity for the same value and wake every effect keyed on it.
-  if (source?.from === 'storage' && source.serialized === stored.serialized) return
+  if (!isSameStoredSource(record.valueSource, stored.source)) applyValue(stored.value, stored.source)
 
-  applyValue(stored.value, { from: 'storage', serialized: stored.serialized })
+  return stored.status
 }
 
 function createStorageHandler<T>(
-  itemKey: string,
-  storageKey: string,
+  record: KeyRecord<T>,
   applyValue: ApplyValue<T>,
   latestInitialValue: React.RefObject<T | (() => T)>,
-  valueSource: React.RefObject<ValueSource> | undefined,
+  parseEntry: ParseEntry,
 ) {
+  // Invariant the entry feed relies on: a change with a `newValue` never throws here. The parse runs inside a catch.
+  // The sync hook's `applyValue` only records state. The async hook's confirms the value and replays the pending sets,
+  // and the replay catches what an updater throws. Nothing here writes, so a feed's delivery never reaches the
+  // notifier's limit of 100 changes. Only a removal can throw, because it calls a functional initial value.
   return (changes: { [key: string]: StorageChange }): void => {
-    for (const [key, change] of Object.entries(changes)) {
-      if (key !== storageKey) continue
-
+    // The map holds one change, because a feed delivers one change at a time. The `changes` option requires that
+    // change to be of the hook's entry.
+    for (const change of Object.values(changes)) {
       if (change.newValue === null || change.newValue === undefined) {
         // Applied every time: the listener cannot prove the current React state
         // already matches, so comparing `oldValue` would skip resets that are needed.
@@ -73,53 +76,84 @@ function createStorageHandler<T>(
         continue
       }
 
-      applyStoredEntry<T>(itemKey, change.newValue, applyValue, valueSource)
+      applyStoredEntry<T>(record, change.newValue, applyValue, parseEntry)
     }
   }
 }
 
 /**
- * Catches up with a change made after the render that read `entry` and before the subscription
- * existed, which no listener received.
+ * Whether storage held the value the hook shows. A `'caller'` value landed, because a failed write rolls it back. But
+ * JSON may have omitted it from the entry, as it omits `undefined`.
+ */
+function hasBeenStored({ key, valueSource, latestValue }: KeyRecord<unknown>): boolean {
+  if (valueSource.from !== 'caller') return valueSource.from === 'storage'
+
+  return !isOmittedFromEntry(key, latestValue)
+}
+
+/**
+ * Catches up with a change made while the hook did not listen, such as one between its render and its subscription.
  */
 function reconcileEntry<T>(
-  itemKey: string,
+  record: KeyRecord<T>,
   entry: string | undefined,
   applyValue: ApplyValue<T>,
   latestInitialValue: React.RefObject<T | (() => T)>,
-  valueSource: React.RefObject<ValueSource>,
+  parseEntry: ParseEntry,
 ): void {
   if (entry !== undefined) {
-    applyStoredEntry<T>(itemKey, entry, applyValue, valueSource)
+    const status = applyStoredEntry<T>(record, entry, applyValue, parseEntry)
+
+    // The entry can lack the key because JSON omitted this hook's own value. A value that storage held has left it since.
+    if (status === 'absent' && hasBeenStored(record)) applyInitialValue(applyValue, latestInitialValue)
 
     return
   }
 
-  // Unlike a removal event, absence here is no proof that anything was removed: a hook already
-  // showing its initial value would only be handed a new identity of it.
-  if (valueSource.current.from !== 'initial') applyInitialValue(applyValue, latestInitialValue)
+  // A set writes the entry even when JSON omits its value, so a missing entry was removed, or an inert adapter discarded
+  // the set. Either way a stored or a set value resets. A hook that shows an initial value, from its start or from a
+  // reset, keeps it, even when `initialValue` has changed since.
+  if (record.valueSource.from !== 'initial') applyInitialValue(applyValue, latestInitialValue)
+}
+
+interface StorageHandlerOptions {
+  /** The definition's parser, so hooks that share an entry parse it once. */
+  parseEntry: ParseEntry
+  /**
+   * The change event of an entry feed, which the hook subscribes to. A feed delivers the changes of its own entry
+   * only. The handler applies every change it gets, so the feed must be the feed of the hook's entry.
+   */
+  changes: StorageChangeEvent
+  /**
+   * Reads the entry, for a hook that read it during render. The subscription starts later than that render, so the
+   * hook reads the entry again just before it subscribes.
+   */
+  readEntry?: () => string | undefined
+  /**
+   * Gets each run as it opens. The hook already listens by then, so it hears of a change that a read started here
+   * misses. It must keep its identity during a visit, because a new function ends the run and opens another.
+   */
+  onRunOpen?: (run: VisitRun) => void
 }
 
 /**
- * Keeps a hook in step with changes to its entry. `valueSource` must describe the value the hook holds,
- * which an `applyValue` that checks a change first updates later than it is called; without it every
- * stored change is applied, as before values were tracked by source, which keeps five-argument callers
- * of the `lib/utils` path working. Pass `readEntry` when the hook read the entry during render: the
- * subscription starts later, so it reads again.
+ * Keeps a hook in step with changes to its entry, and holds a run open on `record` while the hook listens.
+ * `applyValue` must keep its identity during a visit, as `onRunOpen` must. It must store the source it gets in
+ * `record.valueSource`, because the handler compares each stored item with that source. The run ends when `<Activity>`
+ * hides the hook, when it unmounts, when it starts another visit and when it gets other `changes`.
  */
 export default function useStorageHandler<T>(
-  key: string,
-  storageKey: string,
+  record: KeyRecord<T>,
   applyValue: ApplyValue<T>,
-  storage: AsyncStorage | Storage,
   initialValue: T | (() => T),
-  valueSource?: React.RefObject<ValueSource>,
-  readEntry?: () => string | undefined,
+  options: StorageHandlerOptions,
 ): void {
+  // Destructured so the effect depends on the members, not on the object callers pass anew on every render.
+  const { parseEntry, changes, readEntry, onRunOpen } = options
   const latestInitialValue = useRef(initialValue)
 
   // An abandoned render must not change the fallback observed by the active listener.
-  useIsomorphicLayoutEffect(() => {
+  useLayoutEffect(() => {
     latestInitialValue.current = initialValue
   }, [initialValue])
 
@@ -127,18 +161,21 @@ export default function useStorageHandler<T>(
     // Before subscribing, as React's own external-store shim does: a read that throws ends the effect
     // before it returns its cleanup, so a listener added first would never be removed. Nothing can run
     // between this synchronous read and the subscription below.
-    if (readEntry && valueSource) {
-      reconcileEntry<T>(key, readEntry(), applyValue, latestInitialValue, valueSource)
-    }
+    if (readEntry) reconcileEntry<T>(record, readEntry(), applyValue, latestInitialValue, parseEntry)
 
-    const handleStorage = createStorageHandler<T>(key, storageKey, applyValue, latestInitialValue, valueSource)
+    const handleStorage = createStorageHandler<T>(record, applyValue, latestInitialValue, parseEntry)
+    const run: VisitRun = { isActive: true }
+    // The record's readers see `run` as read-only.
+    const opened: { run: VisitRun | undefined } = record
 
-    storage.onChanged.addListener(handleStorage)
+    changes.addListener(handleStorage)
+    opened.run = run
+    onRunOpen?.(run)
 
     return () => {
-      if (storage.onChanged.hasListener(handleStorage)) {
-        storage.onChanged.removeListener(handleStorage)
-      }
+      // First, so a `removeListener` that throws cannot leave the run open.
+      run.isActive = false
+      changes.removeListener(handleStorage)
     }
-  }, [key, storage.onChanged, storageKey, applyValue, valueSource, readEntry])
+  }, [record, changes, applyValue, readEntry, parseEntry, onRunOpen])
 }

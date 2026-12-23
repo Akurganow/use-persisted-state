@@ -9,9 +9,9 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ### Prerequisites
 
-- **Node.js** — the version used for development is pinned in [`.node-version`](.node-version);
-  version managers such as `fnm`, `nvm` or `asdf` pick it up automatically. The library itself
-  supports Node >= 16.
+- **Node.js** — the version used for development is pinned in [`.node-version`](.node-version).
+  `fnm` reads that file. `nvm` does not, so pass the version to `nvm install`. The library itself
+  supports Node >= 24.
 - **npm** — the repository uses `package-lock.json`, so install with `npm ci`.
 
 ### Setup
@@ -22,23 +22,43 @@ cd use-persisted-state
 npm ci
 ```
 
+`npm ci` also installs a pre-commit hook through [lefthook](https://lefthook.dev). The hook runs
+`npm run lint` and `npm run lint:duplicates` and stops the commit when either fails. Both check the files in the
+working tree, so a change you have not staged can stop the commit too. If you installed with `--ignore-scripts`,
+install the hook with `npx lefthook install`.
+
+The end-to-end tests need the browsers Playwright drives.
+
+Install them, and again after an upgrade of `@playwright/test`:
+
+```sh
+npx playwright install chromium firefox webkit
+```
+
+On Linux, add `--with-deps` to install their system libraries too.
+
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
 | `src/index.ts` | Public entry point |
-| `src/create-persisted-state.ts` | Synchronous hook factory |
-| `src/create-async-persisted-state.ts` | Asynchronous hook factory |
+| `src/define-persisted-state.ts` | `definePersistedState`, which detects the backend kind once |
+| `src/use-persisted-state.ts` | `usePersistedState`, the hook for a synchronous definition |
+| `src/use-async-persisted-state.ts` | `useAsyncPersistedState`, the hook for an asynchronous definition |
+| `src/clear-persisted-state.ts` | `clearPersistedState` |
+| `src/create-persisted-state.ts` | Deprecated synchronous factory, a shim over the definition and the hook |
+| `src/create-async-persisted-state.ts` | Deprecated asynchronous factory, a shim over the definition and the hook |
 | `src/storages/` | Bundled storage adapters |
 | `src/utils/` | Internal helpers |
 | `src/@types/` | Public type definitions |
-| `__tests__/` | Jest test suite |
+| `__tests__/` | Test suite: Vitest in `unit/`, `integration/` and `functional/`, Playwright in `e2e/` |
 | `demo/` | Vite example app (not published) |
 | `docs/` | Documentation, including the [storage API](docs/storage-api.md), [packaging](docs/packaging.md) and the [published claims](docs/claims.md) |
 | `.agents/rules/` | Agent rules — see [agent configuration](.agents/rules/agent-configuration.md) |
 | `lib/` | Build output produced by `tsc` — never edit it by hand |
 | `esm/`, `storages/` | Hand-written wrappers over `lib/` — see [packaging](docs/packaging.md) |
 | `scripts/` | Package checks run by `npm run check:package` |
+| `biome-plugins/` | Lint plugins that catch defects reviews kept finding, with their fixtures — see [Lint plugins](#lint-plugins) |
 
 The supported API is the package root and the documented storage adapter entry points. Legacy
 `./lib/*` and compatibility `./src/*` paths remain resolvable; changes to them require the
@@ -51,21 +71,93 @@ untouched.
 | Task | Command |
 | --- | --- |
 | Run tests | `npm test` |
+| Run one kind of test | `npm run test:unit`, `npm run test:integration` or `npm run test:functional` |
+| Run the end-to-end tests | `npm run test:e2e` (needs the browsers from Setup) |
 | Run tests in watch mode | `npm run test:watch` |
 | Type-check the tests | `npm run typecheck` |
 | Lint (Biome) | `npm run lint` |
 | Lint and apply safe fixes | `npm run lint:fix` |
-| Format | `npm run format` |
+| Find copied code (jscpd) | `npm run lint:duplicates` |
 | Build the library | `npm run build` |
 | Build in watch mode | `npm run build:watch` |
 | Check what would be published | `npm run check:package` (needs `npm run build` first) |
 | Run the demo app | `npm run demo` |
 
+### Lint plugins
+
+`npm run lint` runs the GritQL plugins in `biome-plugins/` as lint rules. A pattern sees syntax only: it cannot
+read the file path or types. To limit a plugin to some paths, list them in its `includes` in `biome.json`. Biome
+has no test runner for plugins, so each plugin has a fixture that `npm run lint` checks. To add a plugin:
+
+1. Write `biome-plugins/<plugin-name>.grit`. The file name is the rule name in `lint/plugin/<plugin-name>`.
+   `npx biome inspect file <path>` prints the syntax tree of a file, which names the nodes a pattern can match.
+   Group an alternation in a regex, as in `r"(?:chrome|browser)"`. Without the group, a longer name such as
+   `chromeVersion` matches too.
+2. Start each diagnostic message with `<plugin-name>:`. Biome's diagnostic header shows only `plugin`.
+3. Register the plugin under `plugins` in `biome.json`. If you limit it with `includes`, add the fixture's path
+   to that `includes` list too.
+4. Write `biome-plugins/fixtures/<plugin-name>.ts` with a part that fires and a part that stays quiet.
+   Biome lints the fixture but nothing compiles or runs it.
+5. Put `// biome-ignore lint/plugin/<plugin-name>: <reason>` above each line that should fire.
+
+If the plugin stops firing on a suppressed line, Biome reports the suppression as unused. That report is a
+warning, and `npm run lint` runs `biome check --error-on-warnings`, so the warning fails it. Any other Biome
+warning fails `npm run lint` too, including a warning that a Biome upgrade adds. `npm run lint:fix` reports the
+warning and exits 0. If the plugin fires on the quiet part, its own error fails `npm run lint`.
+
+An unused suppression in a fixture means that the plugin did not fire on that line. Check these, from the configuration to the pattern:
+
+1. The plugin is registered under `plugins` in `biome.json`.
+2. The plugin's `includes`, if it has one, lists the fixture.
+3. The name after `lint/plugin/` matches the plugin's file name.
+4. The pattern still matches the line.
+
+### Duplicate check
+
+`npm run lint:duplicates` runs [jscpd](https://github.com/kucherenko/jscpd) over the whole repository and
+fails on any clone it finds. A clone is code of 5 or more lines and 50 or more tokens that appears in two or
+more places. These are jscpd's default sizes.
+
+To fix a clone, move the shared code into one place: a utility in `src/utils/`, or a test helper where
+[the testing rule](.agents/rules/testing.md#where-a-test-goes) puts shared fixtures. Move only code that
+expresses one policy and changes together, as [DRY](.agents/rules/code-design-best-practices.md#dry) in the
+design rules says. A test helper sets up or acts, and the test asserts: a helper holds no `expect` and no
+value that the test checks. A helper may return what it observed, so the test can assert it.
+
+`.jscpd.json` holds the configuration. These stay out of the check:
+
+- `package-lock.json` and `CHANGELOG.md`, because npm and release-it write them.
+- The repeated examples in `README.md`, between `<!-- jscpd:ignore-start -->` and
+  `<!-- jscpd:ignore-end -->`. Each section keeps a complete example that a reader can copy as it is.
+- Test code that repeats other test code, between `// jscpd:ignore-start` and `// jscpd:ignore-end`. This
+  covers a test or a test component whose setup, steps, assertions or table of cases repeat another's. It
+  applies only when a helper for them would break the helper rule in the paragraph above. One example is a
+  contract tested in both hook suites, `__tests__/integration/use-persisted-state/` and
+  `__tests__/integration/use-async-persisted-state/`. Another is a test that ends the way an earlier test ends.
+  Each copy keeps its own code, so a test reads without a jump to a helper.
+
+Add an exception only with the maintainer's agreement, and write its reason in the list above.
+
+One copy of repeated test code stays unmarked, so the check still sees it, and every other copy gets the
+markers. The first of these rules that fits picks the unmarked copy:
+
+1. Across the two hook suites, the copy in `use-persisted-state/` stays unmarked.
+2. In one file, the first copy stays unmarked.
+3. Across other files, the copy in the file whose path sorts first stays unmarked.
+
+A comment above each pair of markers names the unmarked copy. It quotes the test title or names the component.
+It adds the file when the copy is in another file. Keep the quoted title on one line, so `git grep` finds it.
+
+When you rename the unmarked copy, `git grep` its old name and update the comments. When you delete it, the
+rules above pick a new unmarked copy among the rest. Move the markers off that copy, and update the comments.
+
 ## Testing
 
-Tests live in `__tests__/` and run on Jest with `ts-jest` in a `jsdom` environment, using React
-Testing Library. Browser storage is mocked with `jest-localstorage-mock` and
-`jest-webextension-mock`.
+Tests live in `__tests__/`. Vitest with React Testing Library runs the kinds in
+`unit/`, `integration/` and `functional/`. The Playwright tests in `e2e/` run the built package in real browsers.
+[The testing rule](.agents/rules/testing.md#where-a-test-goes) says where a new test goes.
+In the unit and integration kinds, web storage is jsdom's own, and extension storage is the fake in
+`__tests__/helpers/webextension-storage-fake.ts`.
 
 Guidelines:
 
@@ -111,8 +203,8 @@ Use the body to explain **why** the change was made. The diff already shows what
    dependencies — the package deliberately has exactly one (`@plq/is`) and is chosen for being
    small. Do not edit `lib/` (build output) or `CHANGELOG.md` (generated on release), and do not
    bump the version in `package.json` — releases handle both.
-4. **Verify locally:** `npm run lint`, `npm run typecheck`, `npm test` and `npm run build` must all
-   pass. CI runs those four on Linux, macOS and Windows for every pull request, and
+4. **Verify locally:** `npm run lint`, `npm run lint:duplicates`, `npm run typecheck`, `npm test` and
+   `npm run build` must all pass. CI runs those five on Linux, macOS and Windows for every pull request, and
    `npm run check:package` on the build output. For published-path or compatibility changes, run
    `npm run build` followed by `npm run check:package` in clean checkouts of both the base and changed
    revisions; `tsc` does not remove stale ignored `lib/` files. Add an explicit

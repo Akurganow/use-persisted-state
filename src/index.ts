@@ -1,25 +1,19 @@
-import createSyncPersistedState from './create-persisted-state'
-import createAsyncPersistedState from './create-async-persisted-state'
-
-import isAsyncStorage from './utils/is-async-storage'
-
-import type { Storage, AsyncStorage } from './@types/storage'
-import type { PersistedState } from './@types/hook'
-
-export default function createPersistedState<S extends Storage | AsyncStorage>(
-  name: string,
-  storage: S,
-): [PersistedState, () => void | Promise<void>] {
-  if (isAsyncStorage(storage)) {
-    return createAsyncPersistedState(name, storage as AsyncStorage)
-  }
-
-  return createSyncPersistedState(name, storage as Storage)
-}
-
+// The deprecated factory that detects the kind lives in its own module. The ES module wrapper then reaches it without
+// loading this file, which loads every other module of the package.
+export { default } from './create-persisted-state-of-either-kind'
+export { default as definePersistedState } from './define-persisted-state'
+export { default as usePersistedState } from './use-persisted-state'
+export { default as useAsyncPersistedState } from './use-async-persisted-state'
+export { default as clearPersistedState } from './clear-persisted-state'
 export { default as createPersistedState } from './create-persisted-state'
 export { default as createAsyncPersistedState } from './create-async-persisted-state'
 
-// Both appear in the signatures above, so a consumer writing an adapter can name them from the entry point.
+// The public signatures name these types, so a consumer writing an adapter can name them from the entry point.
 export type { AsyncStorage, Storage, StorageChange, StorageChangeEvent, StorageChangeListener } from './@types/storage'
-export type { PersistedState, UsePersistedState } from './@types/hook'
+export type {
+  AsyncPersistedStateDefinition,
+  PersistedState,
+  PersistedStateDefinition,
+  UseAsyncPersistedState,
+  UsePersistedState,
+} from './@types/hook'

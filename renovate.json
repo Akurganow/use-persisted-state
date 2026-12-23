@@ -27,8 +27,8 @@
       "groupName": "types"
     },
     {
-      "matchPackageNames": ["jest", "jest-*", "ts-jest", "@types/jest"],
-      "groupName": "jest"
+      "matchPackageNames": ["vitest", "@vitest/**", "jsdom"],
+      "groupName": "vitest"
     },
     {
       "matchPackageNames": ["react", "react-dom", "@types/react", "@types/react-dom", "@testing-library/**"],
@@ -43,8 +43,8 @@
       "groupName": "release-tooling"
     },
     {
-      "description": "ts-jest declares a TypeScript range below 7, and taking 7 would need --legacy-peer-deps or an overrides entry, which this repository forbids.",
-      "matchPackageNames": ["typescript"],
+      "description": "The type check must not offer Node APIs that Node 24, the lowest Node in engines, lacks.",
+      "matchPackageNames": ["@types/node"],
       "matchUpdateTypes": ["major"],
       "enabled": false
     },

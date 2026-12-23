@@ -9,14 +9,14 @@ promise.
 ## What it stores
 
 The library stores the values the application passes to the hook's setters, serialized with
-`JSON.stringify`, under the factory name and the hook keys the application chose. It stores nothing
+`JSON.stringify`, under the definition name and the hook keys the application chose. It stores nothing
 else and collects nothing of its own: no identifiers, no device information, no usage data, no
 telemetry. Which values are persisted is the application's choice.
 
 ## Where it stores it
 
 Only in the storage backend the application chose, through the adapter it passed to
-`createPersistedState`:
+`definePersistedState`:
 
 - **`storages/local-storage`, `storages/session-storage`** — the browser's Web Storage for the
   application's own origin, on the user's device. A `sessionStorage` entry ends with the tab
@@ -30,21 +30,22 @@ Only in the storage backend the application chose, through the adapter it passed
 - **A custom adapter** — wherever that adapter writes. The contract it implements is in
   [docs/storage-api.md](docs/storage-api.md).
 
-Each factory keeps all of its keys in one entry, `persisted_state_hook:<name>`;
+Each definition keeps all of its keys in one entry, `persisted_state_hook:<name>`;
 [How values are stored](README.md#how-values-are-stored) gives its shape. The entry is a plain,
 unencrypted string — see [SECURITY.md](SECURITY.md).
 
 ## What it logs
 
-The library writes to the console only to report a read that failed: an entry it cannot parse, or a
-`get` that an asynchronous backend rejected. The report is one `console.error` call that carries the
-error as the parser or the backend raised it. A JSON parser's message can quote part of the text it
-rejected, or all of a short one, so a fragment of a stored entry can appear in the console. The
-library logs nothing for a failed write.
+The library writes to the console in two cases. One is a read that failed: an entry it cannot parse,
+or a `get` that an asynchronous backend rejected. The other is an application's `initialValue`
+function that threw when the library checked a removal an asynchronous storage reported and reset a
+hook. Each report is one `console.error` call that carries the error as it was raised. A JSON
+parser's message can quote part of the text it rejected, or all of a short one, so a fragment of a
+stored entry can appear in the console. The library logs nothing for a failed write.
 
 A failed write reaches the application instead. A setter called on an entry that will not parse
-throws or rejects with the parser's error, which can quote the entry in the same way. The
-application decides where that error goes.
+throws or rejects with the parser's error, which can quote the entry in the same way. The application
+decides where that error goes.
 
 ## What it sends
 
@@ -57,7 +58,7 @@ what it is given.
 
 ## How it is removed
 
-The factory's `clear()` asks the adapter to remove the factory's whole storage entry, and the entry
-is gone once that call succeeds. The library persists the data nowhere else. Two things are outside
-the library: a copy that a sync service or a custom adapter keeps, and the `managed` area, which
+`clearPersistedState(definition)` asks the adapter to remove the definition's whole storage entry, and
+the entry is gone once that call succeeds. The library persists the data nowhere else. Two things are
+outside the library: a copy that a sync service or a custom adapter keeps, and the `managed` area, which
 only administrator policy changes.

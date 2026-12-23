@@ -8,6 +8,5 @@
     // in the build output.
     "skipLibCheck": false
   },
-  "include": ["esm/**/*.d.mts", "storages/**/*.d.ts"],
-  "exclude": ["node_modules"]
+  "include": ["esm/**/*.d.mts", "storages/**/*.d.ts"]
 }
