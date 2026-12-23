@@ -141,7 +141,7 @@ Both work like `useState`: they return the current state and a setter that accep
   The sets made before it through this hook are replayed on that value first. If a condition fails, the confirmed value may be older than storage. The write then starts from what storage holds, or from `initialValue` when storage holds nothing.
 - On a mount, on a key change and when `<Activity>` shows the hook, a set made while the hook renders or in a layout effect can take its turn before the hook's passive effects run. The hook does not listen at that turn, so an updater's write starts from what storage holds. A plain value set through the hook gives the hook a value, but confirms no value until its write lands.
 - A write queued after a storage report's check waits until that check has read the entry and applied. An updater passed from a change listener that runs after the hook's own listener therefore starts from what that check found. One passed from a listener that runs first does so too, as long as the adapter delivers the change to the hook before the updater's write takes its turn. The write's own read then serves as the report's check: the hook confirms any item found, and the write starts from the confirmed value. The hook may first show the updater on the value before the change, then on what the read found. The bundled adapters deliver a change to hooks first. A custom adapter that delivers the hook's listener in a later task lets the write run before the hook has the report, so the write starts from the value before the change.
-- **Updaters must be pure**, as React asks of `useState` updaters. The hook can call an updater more than once per set. The hook replays the pending sets when it confirms a value and when a set fails. The hook calls an updater when it shows the updater. It also calls the updater on each replay before the write takes its turn, when the replay has a value to apply the updater to. At that turn it calls the updater once, unless reading storage fails first. Each replay calls an updater at most once.
+- **Updaters must be pure**, as React asks of `useState` updaters. The hook can call an updater more than once per set. The hook replays the pending sets when it confirms a value and when a set fails. The hook calls an updater when it shows the updater. It also calls the updater on each replay before the write takes its turn, when the replay has a value to apply the updater to. At that turn it calls the updater once, unless reading storage fails first. Each replay calls an updater at most once. 100 updaters given at once to a hook that has loaded take 5,150 calls in all.
 - An updater given before the hook has a value for its key waits for one. It is the exception to the optimistic update: it is shown once the hook has a value. The hook has no value for its key at mount, after a key change, or after it gets a definition of another storage or name. A plain value set through the hook gives it one, and so do the load and the landing of a write. A failed set made before the hook had a value leaves it without one. An updater whose write runs before the hook has a value starts from what storage holds, or from `initialValue` when storage holds nothing.
 - Sets made while such an updater waits apply in call order.
 - A write that lands is shown, even before the hook's passive effects have run and while `<Activity>` hides the hook.
@@ -218,7 +218,7 @@ Version 3 requires React 19 or later and Node 24 or later. [Requirements](#requi
 - A [custom storage](#use-custom-storage)'s `onChanged.removeListener` must do nothing for a listener that is not registered. The hooks no longer call `hasListener` first.
 - The bundled web storage adapters check a `storage` event for a key against what the storage holds. When an event names its `storageArea`, they report a removal if the event carries no value, and then the value the storage holds now, if it holds one. They ignore an event that names no `storageArea` and does not match what the storage holds. In a test, write the event's `newValue` to the storage, or remove the key for a removal, before you dispatch the event.
 
-A factory becomes a definition at module scope plus a hook that takes it.
+A factory becomes a definition at module scope plus a hook that takes it. The deprecated factories still work until 4.0.0, with the differences listed below, so this step can wait.
 
 Before:
 
@@ -254,7 +254,7 @@ function Counter() {
 - Rename a local `usePersistedState` destructured from a factory, as in `const [usePersistedState, clear] = createPersistedState(...)`, because both names cannot share one scope.
 - Import the new `usePersistedState`.
 - The returned hook becomes `usePersistedState(definition, key, initialValue)` for a synchronous backend or `useAsyncPersistedState(definition, key, initialValue)` for an asynchronous one.
-- `clear()` becomes `clearPersistedState(definition)`. Both can now read the entry before they remove it. When that read fails, they remove nothing, and the call throws, or rejects on an asynchronous backend.
+- `clear()` becomes `clearPersistedState(definition)`. Both now reset the hooks even on a storage that does not report its own removals. In 2.x those hooks kept their values. Both can now read the entry before they remove it. When that read fails, they remove nothing, and the call throws, or rejects on an asynchronous backend.
 - Given an asynchronous storage, the hook of the named `createPersistedState` now throws a `TypeError` at its first read. It used to read the backend as synchronous and lose the entry's other keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)). Use `definePersistedState` and `useAsyncPersistedState` instead.
 - A component can call a deprecated factory during render with a new name or another storage. Its hook then shows, follows and writes the entry of that name in that storage. In 2.x the hook went on writing the entry it started with, and the asynchronous hook also went on showing the value of that entry.
 - A component that calls a deprecated factory of a synchronous storage during render no longer reads its entry again on every render. In 2.x a re-render also picked up a value that the storage had not reported. One case is a value that code in the same tab wrote with `localStorage.setItem`. Another is a value from another component's factory, on a storage that does not report its own writes. The hook now misses such a value, as a hook created at module scope always did, and its next updater replaces it. Create the definition once, at module scope, and write through its hooks.
@@ -371,9 +371,12 @@ they read back nothing and discard every write. That happens without a `window`,
 [server-side rendering](#server-side-rendering)), and where the browser denies access or has no such area.
 The [HTML Standard](https://html.spec.whatwg.org/multipage/webstorage.html#dom-localstorage) has the storage
 getter throw a `SecurityError` for an opaque origin, such as a sandboxed iframe's. It also lets the browser
-throw one where its policy forbids storage. On an inert adapter, a set still reaches the other hooks of its
-definition, because the definition delivers its own writes. A later `clearPersistedState` call resets
-those hooks, except a hook whose reset threw (see [`clearPersistedState`](#clearpersistedstatedefinition)).
+throw one where its policy forbids storage.
+
+On an inert adapter, a set still reaches the other hooks of its definition, because the definition delivers its
+own writes. A hook that sets before it listens, such as in a layout effect at mount, loses that value. It resets
+to its initial value when it begins to listen. A later `clearPersistedState` call resets the hooks that a set
+reached, except a hook whose reset threw (see [`clearPersistedState`](#clearpersistedstatedefinition)).
 
 A bundled web storage adapter's `set` and `remove`, called directly with several keys, notify listeners of
 the keys that landed even when a later key fails, then rethrow the failure. If that notification throws too,

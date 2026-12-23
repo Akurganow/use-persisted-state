@@ -9,8 +9,8 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ### Prerequisites
 
-- **Node.js** — the version used for development is pinned in [`.node-version`](.node-version);
-  version managers such as `fnm`, `nvm` or `asdf` pick it up automatically. The library itself
+- **Node.js** — the version used for development is pinned in [`.node-version`](.node-version).
+  `fnm` reads that file. `nvm` does not, so pass the version to `nvm install`. The library itself
   supports Node >= 24.
 - **npm** — the repository uses `package-lock.json`, so install with `npm ci`.
 

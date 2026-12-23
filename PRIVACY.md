@@ -36,16 +36,16 @@ unencrypted string — see [SECURITY.md](SECURITY.md).
 
 ## What it logs
 
-The library writes to the console only to report a read that failed: an entry it cannot parse, or a
-`get` that an asynchronous backend rejected. The report is one `console.error` call that carries the
-error as the parser or the backend raised it. A JSON parser's message can quote part of the text it
-rejected, or all of a short one, so a fragment of a stored entry can appear in the console. The
-library logs nothing for a failed write.
+The library writes to the console in two cases. One is a read that failed: an entry it cannot parse, or
+a `get` that an asynchronous backend rejected. The other is an application's `initialValue` function
+that threw while it reset a hook after another writer's removal in an asynchronous storage. Each report
+is one `console.error` call that carries the error as it was raised. A JSON parser's message can quote
+part of the text it rejected, or all of a short one, so a fragment of a stored entry can appear in the
+console. The library logs nothing for a failed write.
 
 A failed write reaches the application instead. A setter called on an entry that will not parse
-throws or rejects with the parser's error, which can quote the entry in the same way. When the read
-that rolls back an asynchronous write fails too, the setter rejects with an `AggregateError` that
-also carries the backend's read error. The application decides where that error goes.
+throws or rejects with the parser's error, which can quote the entry in the same way. The application
+decides where that error goes.
 
 ## What it sends
 
