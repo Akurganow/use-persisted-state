@@ -1,16 +1,27 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    // ts-jest transpiles per file and does not type-check, so this config is the
+    // Vitest strips types from each file without checking them, so this config is the
     // only thing standing between a type error in a test and nobody noticing.
     "noEmit": true,
     "rootDir": ".",
     // The base list exists for the extension adapters in src; tests additionally
-    // need jest's globals, which are ambient and not reachable through imports.
-    // jest-dom is registered through setupFilesAfterEnv, which tsc cannot see, so
-    // its matcher declarations have to be named here or every matcher is a type error.
-    "types": ["jest", "chrome", "@testing-library/jest-dom"]
+    // need Vitest's globals, which are ambient and not reachable through imports,
+    // and the e2e config and tests need Node's types.
+    "types": ["vitest/globals", "chrome", "node"],
+    // The e2e fixture imports the package by name. Its types come from src, so the check needs no build first;
+    // Vite resolves the same names to the built package at run time.
+    "paths": {
+      "@plq/use-persisted-state": ["./src/index.ts"],
+      "@plq/use-persisted-state/storages/*": ["./src/storages/*.ts"]
+    }
   },
-  "include": ["__tests__/**/*.ts", "__tests__/**/*.tsx", "src/**/*.ts"],
-  "exclude": ["node_modules", "lib"]
+  "include": [
+    "__tests__/**/*.ts",
+    "__tests__/**/*.tsx",
+    "src/**/*.ts",
+    "vitest.config.mts",
+    "playwright.config.ts",
+    "__tests__/e2e/app/vite.config.mts"
+  ]
 }

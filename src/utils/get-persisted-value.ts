@@ -1,52 +1,97 @@
-import { isFunction } from '@plq/is'
-import parsePersistedEntry, { hasOwnPersistedKey, type PersistedEntry } from './parse-persisted-entry'
+import isFunction from '@plq/is/is-function'
+import parsePersistedEntry, { hasOwnPersistedKey, type ParseEntry, type PersistedEntry } from './parse-persisted-entry'
 
 /**
  * Where the value a hook holds came from. A stored item is identified by its serialization, because
- * every read decodes it into a new object: comparing serializations is what tells an event that left
- * the item untouched from one that changed it. No `serialized` means that no stored item is noted.
+ * reading a changed entry decodes every item in it into a new object. Comparing serializations tells an
+ * event that left the item untouched from one that changed it.
  */
-export type ValueSource =
-  | { from: 'storage'; serialized: string }
-  | { from: 'initial'; serialized?: undefined }
-  // `serialized` is the item last known to be stored: the set value's own only once its write succeeds. The
-  // asynchronous hook omits it.
-  | { from: 'caller'; serialized?: string }
+export type ValueSource = { from: 'storage'; serialized: string } | { from: 'initial' } | { from: 'caller' }
 
 export const INITIAL_SOURCE: ValueSource = { from: 'initial' }
 
 export const CALLER_SOURCE: ValueSource = { from: 'caller' }
+
+// All hooks of a definition share one parsed entry object. Weak, so the cached sources go with that entry once the
+// parser replaces it.
+const sourcesByEntry = new WeakMap<PersistedEntry, Map<string, ValueSource>>()
+
+/**
+ * Reads the item stored under `key` in `entry`, or `undefined` when `entry` has no such own key. Hooks that read one
+ * entry object get one source object for the item. A value mutated in place, which the README forbids, keeps the source
+ * of the unmutated item. That source no longer describes the value.
+ */
+export function readStoredItem(entry: PersistedEntry, key: string): PersistedValue<unknown> | undefined {
+  if (!hasOwnPersistedKey(entry, key)) return undefined
+
+  let itemSources = sourcesByEntry.get(entry)
+
+  if (itemSources === undefined) {
+    itemSources = new Map()
+    sourcesByEntry.set(entry, itemSources)
+  }
+
+  let source = itemSources.get(key)
+
+  if (source === undefined) {
+    source = { from: 'storage', serialized: JSON.stringify(entry[key]) }
+    itemSources.set(key, source)
+  }
+
+  return { value: entry[key], source }
+}
+
+/** Whether both describe one stored item, so applying `reported` would only change the value's identity. */
+export function isSameStoredSource(current: ValueSource, reported: ValueSource): boolean {
+  return current.from === 'storage' && reported.from === 'storage' && current.serialized === reported.serialized
+}
 
 export interface PersistedValue<T> {
   value: T
   source: ValueSource
 }
 
-/** Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. */
-export function readPersistedValue<T>(key: string, initialValue: T | (() => T), persist?: string): PersistedValue<T> {
-  let initialPersist: PersistedEntry
+/**
+ * Resolves a hook's starting value by key presence, so a persisted `null` is not mistaken for an absence. A broken
+ * entry gives `initialValue`, and the parse error is logged on `console.error`.
+ */
+export function readPersistedValue<T>(
+  key: string,
+  initialValue: T | (() => T),
+  entry: string | undefined,
+  parseEntry: ParseEntry,
+): PersistedValue<T> {
+  let persisted: PersistedEntry
 
+  // Only the parse is caught: an `initialValue` function that throws is the caller's error, not a broken entry.
   try {
-    initialPersist = parsePersistedEntry(persist)
+    persisted = parseEntry(entry)
   } catch (err) {
     // A shared backend can hold a foreign or truncated entry, so a parse failure must not stop the mount.
     console.error("use-persisted-state: Can't parse value from storage", err)
 
-    initialPersist = {}
+    persisted = {}
   }
 
+  // Resolved even when the entry holds the key: the README says the hook calls an `initialValue` function whenever it
+  // starts on a key.
   const resolvedInitialValue = isFunction(initialValue) ? initialValue() : initialValue
+  const stored = readStoredItem(persisted, key)
 
-  if (hasOwnPersistedKey(initialPersist, key)) {
-    const value = initialPersist[key]
-
-    return { value: value as T, source: { from: 'storage', serialized: JSON.stringify(value) } }
-  }
+  if (stored !== undefined) return stored as PersistedValue<T>
 
   return { value: resolvedInitialValue, source: INITIAL_SOURCE }
 }
 
-/** The value alone, for callers of the `lib/utils/get-persisted-value` path, which stays resolvable. */
-export default function getPersistedValue<T>(key: string, initialValue: T | (() => T), persist?: string): T {
-  return readPersistedValue<T>(key, initialValue, persist).value
+/**
+ * The value an updater starts from when the hook's value may be older than storage. Unlike `readPersistedValue`, it
+ * throws on a broken entry, and it calls an `initialValue` function only when the entry lacks the key.
+ */
+export function readUpdaterStart<T>(key: string, initialValue: T | (() => T), entry: string | undefined): T {
+  // Parsed afresh, not through the definition's shared parser, so an updater that mutates its argument changes no hook.
+  const persisted = parsePersistedEntry(entry)
+
+  if (hasOwnPersistedKey(persisted, key)) return persisted[key] as T
+
+  return isFunction(initialValue) ? initialValue() : initialValue
 }

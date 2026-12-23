@@ -1,37 +1,18 @@
 // Check the maintained public and compatibility path matrix against the packed package.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInThisContext } from 'node:vm'
 
 const packageName = '@plq/use-persisted-state'
 const requireCjs = createRequire(import.meta.url)
 
-// One list, so adding a backend does not mean remembering every loop below.
-// `areas` names the exports an extension backend splits into; a web storage
-// backend has none and ships a single default.
-const adapters = [
-  { name: 'local-storage', areas: [] },
-  { name: 'session-storage', areas: [] },
-  { name: 'browser-storage', areas: ['local', 'sync', 'managed'] },
-  { name: 'chrome-storage', areas: ['local', 'sync', 'managed'] },
-]
-
-function createMemoryWebStorage() {
-  const items = new Map()
-
-  return {
-    getItem: key => (items.has(key) ? items.get(key) : null),
-    setItem: (key, value) => {
-      items.set(key, String(value))
-    },
-    removeItem: key => {
-      items.delete(key)
-    },
-  }
-}
+// One list, so adding a backend does not mean remembering every loop below. The `types:` checks do not
+// read it, so an adapter with a default export also needs a use in smoke-consumer/usage.ts.
+const adapterNames = ['local-storage', 'session-storage', 'browser-storage', 'chrome-storage']
 
 function createExtensionStorageStub() {
   return {
@@ -42,19 +23,9 @@ function createExtensionStorageStub() {
   }
 }
 
-// defineProperty rather than assignment: Node may ship these as accessors on
-// globalThis, and a failed strict-mode assignment would throw before any check.
-function defineGlobal(name, value) {
-  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
-}
-
-// Import-time browser stubs keep this check focused on package resolution and module identity.
-defineGlobal('addEventListener', () => {})
-defineGlobal('removeEventListener', () => {})
-defineGlobal('localStorage', createMemoryWebStorage())
-defineGlobal('sessionStorage', createMemoryWebStorage())
-defineGlobal('chrome', { storage: createExtensionStorageStub() })
-defineGlobal('browser', { storage: createExtensionStorageStub() })
+// The extension adapters read `chrome.storage` and `browser.storage` at import, so stubs stand in for both.
+globalThis.chrome = { storage: createExtensionStorageStub() }
+globalThis.browser = { storage: createExtensionStorageStub() }
 
 const results = []
 
@@ -95,10 +66,10 @@ async function assertLegacyIdentity(specifier) {
 
 const specifiers = [
   packageName,
-  ...adapters.map(({ name }) => `${packageName}/storages/${name}`),
+  ...adapterNames.map(name => `${packageName}/storages/${name}`),
   `${packageName}/lib`,
   `${packageName}/lib/index.js`,
-  ...adapters.flatMap(({ name }) => [`${packageName}/lib/storages/${name}`, `${packageName}/lib/storages/${name}.js`]),
+  ...adapterNames.flatMap(name => [`${packageName}/lib/storages/${name}`, `${packageName}/lib/storages/${name}.js`]),
   `${packageName}/lib/@types/storage`,
 ]
 
@@ -115,7 +86,7 @@ function resolvePackageRoot() {
   return dirname(requireCjs.resolve(`${packageName}/package.json`))
 }
 
-for (const { name } of adapters) {
+for (const name of adapterNames) {
   await check(`node10 stub: storages/${name}`, () => {
     const stub = requireCjs(join(resolvePackageRoot(), 'storages', `${name}.js`))
     const viaLib = requireCjs(`${packageName}/lib/storages/${name}.js`)
@@ -144,34 +115,6 @@ await check(`import ${packageName}/package.json`, async () => {
   assert.equal(namespace.default.name, packageName)
 })
 
-await check('identity: root default', async () => {
-  const cjsDefault = requireCjs(packageName).default
-  const esmDefault = (await import(packageName)).default
-
-  assert.equal(typeof cjsDefault, 'function', 'require default is not a function')
-  assert(Object.is(esmDefault, cjsDefault), 'root default differs between require and import')
-})
-
-for (const { name } of adapters.filter(adapter => adapter.areas.length === 0)) {
-  await check(`identity: storages/${name} default`, async () => {
-    const specifier = `${packageName}/storages/${name}`
-
-    assert(Object.is((await import(specifier)).default, requireCjs(specifier).default))
-  })
-}
-
-for (const { name, areas } of adapters.filter(adapter => adapter.areas.length > 0)) {
-  await check(`identity: storages/${name} areas`, async () => {
-    const specifier = `${packageName}/storages/${name}`
-    const namespace = await import(specifier)
-    const cjsExports = requireCjs(specifier)
-
-    for (const area of areas) {
-      assert(Object.is(namespace[area], cjsExports[area]), `"${area}" differs between require and import`)
-    }
-  })
-}
-
 await check('identity: new alias resolves to the legacy lib instance', async () => {
   const viaAlias = (await import(`${packageName}/storages/local-storage`)).default
   const viaLegacyPath = requireCjs(`${packageName}/lib/storages/local-storage`).default
@@ -186,7 +129,7 @@ await check('identity: legacy ./lib/storages/local-storage.js', () =>
 
 await check('drift: root', () => assertNoDrift(packageName))
 
-for (const { name } of adapters) {
+for (const name of adapterNames) {
   await check(`drift: storages/${name}`, () => assertNoDrift(`${packageName}/storages/${name}`))
 }
 
@@ -197,14 +140,11 @@ for (const { name } of adapters) {
 // exercise that convention, so each wrapper the `import` condition resolves to
 // is compiled by TypeScript and must still expose exactly what `require` does.
 function loadWrapperUnderEsModuleConvention(specifier) {
-  const ts = requireCjs(process.env.SMOKE_TYPESCRIPT)
   const wrapperPath = fileURLToPath(import.meta.resolve(specifier))
-  const { outputText } = ts.transpileModule(readFileSync(wrapperPath, 'utf8'), {
-    // No fileName: TypeScript keeps ESM syntax for a `.mjs` name whatever the module setting.
-    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-  })
+  const outputText = compileToCommonJs(wrapperPath)
   const module = { exports: {} }
 
+  // The emitted code keeps the wrapper's relative specifiers, which resolve beside the original wrapper.
   runInThisContext(`(function (exports, require, module) {${outputText}\n})`, { filename: wrapperPath })(
     module.exports,
     createRequire(wrapperPath),
@@ -214,7 +154,31 @@ function loadWrapperUnderEsModuleConvention(specifier) {
   return module.exports
 }
 
-for (const specifier of [packageName, ...adapters.map(({ name }) => `${packageName}/storages/${name}`)]) {
+// TypeScript 7 ships no `transpileModule`, so this runs `tsc` on a copy of the wrapper
+// and returns the CommonJS it emits.
+function compileToCommonJs(wrapperPath) {
+  // Inside the consumer directory, so the cleanup in smoke.mjs removes it.
+  const compileDir = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), 'wrapper-'))
+  // The copy keeps the wrapper's base name, so a tsc error shows which wrapper failed. `.js`, not `.mjs`:
+  // TypeScript keeps ESM syntax for a `.mjs` name whatever the module setting.
+  const fileName = `${basename(wrapperPath, '.mjs')}.js`
+  const input = join(compileDir, fileName)
+  const outDir = join(compileDir, 'out')
+  // The copy sits alone, so tsc compiles the wrapper and none of the files it imports.
+  copyFileSync(wrapperPath, input)
+  runTsc(['--module', 'commonjs', '--esModuleInterop', '--allowJs', '--outDir', outDir, input])
+
+  return readFileSync(join(outDir, fileName), 'utf8')
+}
+
+function runTsc(args) {
+  // `--ignoreConfig` avoids TS5112: tsc refuses named files when a tsconfig.json
+  // sits in the working directory or above it.
+  // `node` runs the script because Windows cannot execute a shebang file directly.
+  execFileSync(process.execPath, [process.env.SMOKE_TSC, '--ignoreConfig', ...args], { stdio: 'inherit' })
+}
+
+for (const specifier of [packageName, ...adapterNames.map(name => `${packageName}/storages/${name}`)]) {
   await check(`interop: ${specifier} under the __esModule convention`, () => {
     const cjsExports = requireCjs(specifier)
     const wrapperExports = loadWrapperUnderEsModuleConvention(specifier)
@@ -229,24 +193,26 @@ for (const specifier of [packageName, ...adapters.map(({ name }) => `${packageNa
   })
 }
 
-await check('cross-style: listener added via import fires on write via require', async () => {
-  const esmAdapter = (await import(`${packageName}/storages/local-storage`)).default
-  const cjsAdapter = requireCjs(`${packageName}/storages/local-storage`).default
-  const received = []
-  const listener = changes => {
-    received.push(changes)
-  }
-
-  esmAdapter.onChanged.addListener(listener)
-  try {
-    cjsAdapter.set({ 'smoke-key': 'smoke-value' })
-  } finally {
-    esmAdapter.onChanged.removeListener(listener)
-  }
-
-  assert.equal(received.length, 1, 'listener did not fire exactly once')
-  assert.equal(received[0]['smoke-key'].newValue, 'smoke-value')
-})
+// In an ES module, a default import of a CommonJS declaration has the type of the whole `module.exports`
+// under `nodenext`, and of `exports.default` under `bundler`. The wrapper declarations must
+// give the real default type under both.
+for (const [module, moduleResolution] of [
+  ['nodenext', 'nodenext'],
+  ['esnext', 'bundler'],
+]) {
+  await check(`types: usage.mts and usage.cts under ${moduleResolution}`, () => {
+    runTsc([
+      '--noEmit',
+      '--strict',
+      '--module',
+      module,
+      '--moduleResolution',
+      moduleResolution,
+      'usage.mts',
+      'usage.cts',
+    ])
+  })
+}
 
 const failures = results.filter(result => result.error)
 

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 // Smoke resolves published specifiers; run it before static package checks.
-const checks = ['check:smoke', 'check:types', 'check:publint', 'check:attw']
+const checks = ['check:smoke', 'check:types', 'check:publint', 'check:attw', 'check:side-effects']
 
 const failures = []
 

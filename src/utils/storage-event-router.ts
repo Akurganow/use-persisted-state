@@ -1,9 +1,11 @@
 import type { StorageChange } from '../@types/storage'
+import callEachThenRethrow from './call-each-then-rethrow'
 
 /** An adapter waiting for DOM storage events about the area it wraps. */
 export interface StorageEventRoute {
   storage: globalThis.Storage
-  fire(changes: { [key: string]: StorageChange }): void
+  /** Handles an event about `key`. The event can be late, so the adapter checks it against its area. */
+  fireKeyed(key: string, change: StorageChange): void
   /** The area was cleared. The event names none of the removed keys, so only the adapter can tell which they were. */
   fireClear(): void
 }
@@ -12,15 +14,22 @@ const routes = new Set<StorageEventRoute>()
 
 let subscription: ((event: StorageEvent) => void) | null = null
 
+const ROUTING_FAILURE = 'Web storage adapters threw while handling a storage event'
+
+// This runs as the DOM `storage` listener, so what it rethrows reaches the browser's error reporting, not a caller.
 function routeStorageEvent(event: StorageEvent): void {
   const { key, storageArea } = event
 
   // The HTML Standard gives a null key to the event of `clear()` alone, and always names its area. An
   // unlabelled one, such as `new StorageEvent('storage')` with no init, cannot say which area was emptied.
   if (key === null) {
-    for (const route of routes) {
-      if (storageArea === route.storage) route.fireClear()
-    }
+    callEachThenRethrow(
+      routes,
+      route => {
+        if (storageArea === route.storage) route.fireClear()
+      },
+      ROUTING_FAILURE,
+    )
 
     return
   }
@@ -28,12 +37,19 @@ function routeStorageEvent(event: StorageEvent): void {
   // Anything else without a string key is not a storage event, though it was dispatched under the type.
   if (typeof key !== 'string') return
 
-  for (const route of routes) {
-    // An event a consumer synthesized often cannot name an area, so those still reach every route.
-    if (storageArea == null || storageArea === route.storage) {
-      route.fire({ [key]: { newValue: event.newValue, oldValue: event.oldValue } })
-    }
-  }
+  callEachThenRethrow(
+    routes,
+    route => {
+      if (storageArea != null && storageArea !== route.storage) return
+
+      // A synthesized event often names no area. It is taken to be about another area, unless this one matches what it
+      // reports.
+      if (storageArea == null && route.storage.getItem(key) !== (event.newValue ?? null)) return
+
+      route.fireKeyed(key, { newValue: event.newValue, oldValue: event.oldValue })
+    },
+    ROUTING_FAILURE,
+  )
 }
 
 // A runtime can provide half the DOM event API, and subscribing where nothing can unsubscribe strands a listener.

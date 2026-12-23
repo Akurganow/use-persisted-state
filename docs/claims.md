@@ -7,13 +7,15 @@ defect. A change to an owner that changes a claim updates this list in the same 
 
 ## Supported environments
 
-- **React and React DOM >= 16.8** — `peerDependencies` in [`package.json`](../package.json). CI
-  exercises React 19 only.
-- **Node >= 16** — `engines` in [`package.json`](../package.json). CI runs only the version in
-  [`.node-version`](../.node-version).
+- **React >= 19**, with no React DOM peer — `peerDependencies` in [`package.json`](../package.json).
+  CI exercises only the React version in `package-lock.json`.
+- **Node >= 24** — `engines` in [`package.json`](../package.json). CI runs the version in
+  [`.node-version`](../.node-version) and, on Linux only, Node 26.
 - **Browsers and extension environments** that provide the storage the chosen adapter wraps — see
-  [storage adapters](../README.md#storage-adapters). CI runs no browser: the suite uses jsdom and
-  mocked storage.
+  [storage adapters](../README.md#storage-adapters). Like React 19, the package names no minimum
+  browser versions: it expects a modern browser and uses current built-ins such as `Object.hasOwn`
+  without polyfills. CI runs the unit and integration suites in jsdom, the functional suite in Node, and
+  the end-to-end suite in Chromium, Firefox and WebKit.
 - **Server-side rendering** needs precautions — see
   [server-side rendering](../README.md#server-side-rendering). The library targets browsers.
 
@@ -26,19 +28,20 @@ Owner: [packaging](packaging.md).
   `session-storage`, `browser-storage` and `chrome-storage`.
 
 Each resolves under CommonJS and ES module resolution, with types for both; `npm run check:package`
-checks this in CI. The legacy `./lib/*` paths stay resolvable as a compatibility obligation. The
-`./src/*` paths resolve too, for compatibility only, and that is not a promise.
+checks this in CI. The legacy `./lib/*` paths stay resolvable as a compatibility obligation, except
+`./lib/utils/use-isomorphic-layout-effect`, which 3.0.0 deleted. The `./src/*` paths resolve too, with
+the same exception, for compatibility only, and that is not a promise.
 
 ## Storage behaviour
 
 Owners: [How values are stored](../README.md#how-values-are-stored) for consumers, and the
 [storage API](storage-api.md) for adapter authors.
 
-- **One entry per factory.** A factory keeps all of its keys in one storage entry,
+- **One entry per definition.** A definition keeps all of its keys in one storage entry,
   `persisted_state_hook:<name>`.
 - **Strings, unencrypted** — see [SECURITY.md](../SECURITY.md).
 - **Nothing is sent** — see [PRIVACY.md](../PRIVACY.md).
-- **Components stay in sync.** Hooks on the same factory and key follow each other; the
+- **Components stay in sync.** Hooks on the same definition and key follow each other; the
   `local-storage` adapter also follows other browser tabs.
 - **Synchronous and asynchronous backends.** On an asynchronous one a hook renders its initial value
   first and takes the stored value once it has loaded.

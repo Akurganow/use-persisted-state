@@ -1,10 +1,11 @@
 ---
-description: What this library is, its public API surface, commands, and which upgrades are blocked
+description: What this library is, its public API surface, commands, releases, and how scripts compile with TypeScript
 trigger: always
 tags:
   - overview
   - library
   - versioning
+  - typescript
 ---
 
 ## Project Overview
@@ -15,7 +16,8 @@ Legacy `./lib/*` and compatibility `./src/*` paths remain resolvable, so changes
 compatibility checks described in [packaging](../../docs/packaging.md).
 
 - **Runtime dependencies: `@plq/is` only.** Keep it that way — this package is chosen for being small.
-- **Peer:** React >= 16.8 (hooks), supports 18 and 19.
+- **Peer:** React >= 19.
+- **Node:** >= 24 (`engines`); CI runs the version in `.node-version` and, on Linux only, Node 26.
 - **Entry point** is `src/index.ts`. Storage adapters live in `src/storages/`, internal helpers in
   `src/utils/`, and public types in `src/@types/`.
 - **`lib/` is build output** produced by `tsc`. Never edit it by hand.
@@ -29,14 +31,20 @@ compatibility checks described in [packaging](../../docs/packaging.md).
 | Test | `npm test` |
 | Type check | `npm run typecheck` |
 | Lint | `npm run lint` |
+| Find copied code | `npm run lint:duplicates` |
 | Build | `npm run build` |
 | Check the published package | `npm run check:package` (needs `npm run build` first) |
 | Demo dev server | `npm run demo` |
 
-`typecheck` is the only gate that type-checks the test suite — `ts-jest` transpiles per file without
-checking types, so a type error in a test reaches `main` unnoticed without it. `check:package` packs
+`typecheck` is the only gate that type-checks the test suite — Vitest strips types from each file
+without checking them, so a type error in a test reaches `main` unnoticed without it. `check:package` packs
 a tarball, runs the maintained public and compatibility smoke matrix, then checks the wrapper
 declarations, `publint` and `attw`; see [packaging](../../docs/packaging.md).
+
+`npm ci` installs a lefthook pre-commit hook that runs `lint` and `lint:duplicates`. The hook lives in the
+clone's shared `.git`, so it runs in every worktree. In a worktree without `node_modules` it cannot find Biome
+or jscpd and stops every commit, so run `npm ci --ignore-scripts` there first. That install adds no hook. CI
+installs the same way.
 
 ### Versioning
 
@@ -84,11 +92,12 @@ The release loop relies on these invariants:
 After a partial release failure, run **Release** with **retry-current** in GitHub Actions. It targets
 the existing tagged version, retains OIDC, and safely repeats the idempotent steps.
 
-### Known upgrade constraint
+### TypeScript has no stable compiler API
 
-- **TypeScript must not go to 7.** TypeScript 7 ships the Go compiler and exposes no stable
-  programmatic API, so every tool that type-checks through one is stranded — ts-jest here,
-  typescript-eslint and ts-morph elsewhere. `ts-jest` still declares `typescript@">=4.3 <7"`, and
-  installing 7 fails with ERESOLVE rather than degrading quietly, so the whole test suite stops
-  running. The blocker is TypeScript, not ts-jest: no ts-jest release can fix this before the API
-  lands. Revisit when TypeScript 7.1 ships, not on ts-jest releases.
+- **`check:package` runs the `tsc` command.** TypeScript 7 ships no stable JavaScript compiler API
+  ([announcement](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/)). The
+  `typescript` package root exports only its version. In 7.0.2 the unstable API under
+  `typescript/unstable/*` has no `transpileModule`. `scripts/smoke-consumer.mjs` compiles each ESM
+  wrapper with the `tsc` command of this repository, not with the API. No other tool imports this
+  repository's `typescript`: Vitest needs none, and `@arethetypeswrong/cli` carries its own
+  TypeScript 5.
