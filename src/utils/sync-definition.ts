@@ -8,7 +8,7 @@ import type { Storage, StorageChangeEvent } from '../@types/storage'
 import { readKind, type SyncDeclaration, toEntryKey, type VisitScope } from './definition'
 import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
-import { readPersistedValue, resolveStoredUpdate } from './get-persisted-value'
+import { readPersistedValue, readUpdaterStart } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
 import { createEntryFeed } from './entry-feed'
 
@@ -88,7 +88,7 @@ function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
     return {
       initialValue,
       latestValue: persisted.value,
-      valueSource: { current: persisted.source },
+      valueSource: persisted.source,
       takenCount: 0,
     }
   }
@@ -102,7 +102,7 @@ function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
 
   // Only an updater needs what storage holds.
   const resolveFromStorage = <T>(target: KeyRecord<T>, newState: React.SetStateAction<T>): T =>
-    isFunction(newState) ? resolveStoredUpdate<T>(target.key, target.initialValue, newState, readEntry()) : newState
+    isFunction(newState) ? newState(readUpdaterStart<T>(target.key, target.initialValue, readEntry())) : newState
 
   const persistUncommitted = <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>): void => {
     persist(record, resolveFromStorage(record, newState))

@@ -1,4 +1,3 @@
-import type React from 'react'
 import isFunction from '@plq/is/is-function'
 import parsePersistedEntry, { hasOwnPersistedKey, type ParseEntry, type PersistedEntry } from './parse-persisted-entry'
 
@@ -84,19 +83,15 @@ export function readPersistedValue<T>(
   return { value: resolvedInitialValue, source: INITIAL_SOURCE }
 }
 
-/** An update with no base in memory; unlike `readPersistedValue`, a broken entry throws and `initialValue` stays lazy. */
-export function resolveStoredUpdate<T>(
-  key: string,
-  initialValue: T | (() => T),
-  newState: React.SetStateAction<T>,
-  entry: string | undefined,
-): T {
-  if (!isFunction(newState)) return newState
-
+/**
+ * The value an updater starts from when the hook's value may be older than storage. Unlike `readPersistedValue`, it
+ * throws on a broken entry, and it calls an `initialValue` function only when the entry lacks the key.
+ */
+export function readUpdaterStart<T>(key: string, initialValue: T | (() => T), entry: string | undefined): T {
   // Parsed afresh, not through the definition's shared parser, so an updater that mutates its argument changes no hook.
   const persisted = parsePersistedEntry(entry)
 
-  if (hasOwnPersistedKey(persisted, key)) return newState(persisted[key] as T)
+  if (hasOwnPersistedKey(persisted, key)) return persisted[key] as T
 
-  return newState(isFunction(initialValue) ? initialValue() : initialValue)
+  return isFunction(initialValue) ? initialValue() : initialValue
 }

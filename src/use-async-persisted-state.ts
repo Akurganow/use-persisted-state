@@ -6,7 +6,6 @@ import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from './@t
 import { type AsyncKeyRecord, confirmValue, requireAsyncDefinition, trustedConfirmed } from './utils/async-definition'
 import useStorageHandler from './utils/use-storage-handler'
 import useKeyRecordState, { type VisitRun } from './utils/use-key-record-state'
-import useVisitRun from './utils/use-visit-run'
 import { type PersistedValue, readPersistedValue, type ValueSource } from './utils/get-persisted-value'
 
 /**
@@ -47,15 +46,6 @@ export default function useAsyncPersistedState<T>(
     },
     [visitRecord, applyVisitValue],
   )
-
-  // Subscribed before the load, or a write between the read and the subscription would be lost.
-  // A removal resets to the `initialValue` passed now, not the record's.
-  // No `readEntry`: the load below reads the entry, and the render reads nothing.
-  // The record's feed is the feed of the hook's entry, because a hook whose entry changes starts a new visit.
-  useStorageHandler<T>(visitRecord.key, applyStoredValue, initialValue, visitRecord.valueSource, {
-    parseEntry: visitRecord.parseEntry,
-    changes: visitRecord.feed.changes,
-  })
 
   const loadPersistedValue = useCallback(
     async (run: VisitRun): Promise<void> => {
@@ -113,8 +103,15 @@ export default function useAsyncPersistedState<T>(
     [visitRecord, applyVisitValue],
   )
 
-  // `loadPersistedValue` keeps its identity during a visit, so each run of the visit's effects loads once.
-  useVisitRun(visitRecord, visitRecord.feed.changes, loadPersistedValue)
+  // The load starts once the hook listens, or a write between the read and the subscription would be lost.
+  // A removal resets to the `initialValue` passed now, not the record's.
+  // No `readEntry`: the load reads the entry, and the render reads nothing.
+  // The record's feed is the feed of the hook's entry, because a hook whose entry changes starts a new visit.
+  useStorageHandler<T>(visitRecord, applyStoredValue, initialValue, {
+    parseEntry: visitRecord.parseEntry,
+    changes: visitRecord.feed.changes,
+    onRunOpen: loadPersistedValue,
+  })
 
   return [value, setPersistedState]
 }

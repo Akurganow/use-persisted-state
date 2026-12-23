@@ -1,47 +1,19 @@
-import { createListenerRegistry, toStorageChanges, toStoredItems } from '../../../src/utils/extension-storage'
+import { createExtensionStorages, toStorageChanges, toStoredItems } from '../../../src/utils/extension-storage'
 
 describe('extension-storage', function () {
-  describe('listener registry', function () {
-    test('dispatches to listeners of the area that changed', function () {
-      const registry = createListenerRegistry()
-      const listener = vi.fn()
+  // Both browsers also report `session` changes, an area this library does not track. Dispatching one would throw.
+  test('ignores changes from an area it does not track', function () {
+    const area = { get: vi.fn(), set: vi.fn(), remove: vi.fn() }
+    const addListener = vi.fn()
+    const adapters = createExtensionStorages({ local: area, sync: area, managed: area, onChanged: { addListener } })
+    const listener = vi.fn()
 
-      registry.createOnChanged('local').addListener(listener)
-      registry.fire({ key: { oldValue: null, newValue: 'value' } }, 'local')
+    for (const adapter of Object.values(adapters)) adapter.onChanged.addListener(listener)
 
-      expect(listener).toHaveBeenCalledTimes(1)
-    })
+    const [[reportChange]] = addListener.mock.calls
 
-    test('does not leak a change between areas', function () {
-      const registry = createListenerRegistry()
-      const listener = vi.fn()
-
-      registry.createOnChanged('local').addListener(listener)
-      registry.fire({ key: { oldValue: null, newValue: 'value' } }, 'sync')
-
-      expect(listener).not.toHaveBeenCalled()
-    })
-
-    // Both browsers also report `session` changes, an area this library does not
-    // track. Dispatching one used to read an undefined listener set and throw.
-    test('ignores changes from an area it does not track', function () {
-      const registry = createListenerRegistry()
-      const listener = vi.fn()
-
-      registry.createOnChanged('local').addListener(listener)
-
-      expect(() => {
-        registry.fire({ key: { oldValue: null, newValue: 'value' } }, 'session' as never)
-      }).not.toThrow()
-      expect(listener).not.toHaveBeenCalled()
-    })
-
-    // The hooks remove their listener on cleanup without asking `hasListener` first.
-    test('ignores the removal of a listener that is not registered', function () {
-      const registry = createListenerRegistry()
-
-      expect(() => registry.createOnChanged('local').removeListener(vi.fn())).not.toThrow()
-    })
+    expect(() => reportChange({ key: { oldValue: null, newValue: 'value' } }, 'session')).not.toThrow()
+    expect(listener).not.toHaveBeenCalled()
   })
 
   describe('value narrowing', function () {

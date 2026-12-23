@@ -1,12 +1,42 @@
 import { clearPersistedState, definePersistedState, useAsyncPersistedState } from '../../../src'
-import React from 'react'
-import { renderHook, act } from '@testing-library/react'
+import React, { Suspense, startTransition } from 'react'
+import { renderHook, act, render, screen } from '@testing-library/react'
 import type { AsyncPersistedStateDefinition, UseAsyncPersistedState } from '../../../src/@types/hook'
 import type { AsyncStorage } from '../../../src/@types/storage'
 import type { MockInstance } from 'vitest'
-import { flushPendingWork, renderUnderActivity } from '../../helpers/render-harness'
+import {
+  Suspender,
+  type SuspenseGate,
+  createSuspenseGate,
+  flushPendingWork,
+  renderUnderActivity,
+} from '../../helpers/render-harness'
 import { startWrite } from '../../helpers/outcomes'
 import { landIncrement, setupAsync, visit } from './fixtures'
+
+type SuspendingCounterControls = { setCount: UseAsyncPersistedState<number>[1] }
+
+/** Suspends while the hook shows 1, and hands its setter to `controls`. */
+const SuspendingCounter = ({
+  definition,
+  gate,
+  controls,
+}: {
+  definition: AsyncPersistedStateDefinition
+  gate: SuspenseGate
+  controls: SuspendingCounterControls
+}) => {
+  const [count, setCount] = useAsyncPersistedState<number>(definition, 'a', 0)
+
+  controls.setCount = setCount
+
+  return (
+    <>
+      <span data-testid="value">{count}</span>
+      {count === 1 && <Suspender gate={gate} />}
+    </>
+  )
+}
 
 describe('a backend that fails the read', () => {
   let consoleError: MockInstance
@@ -151,6 +181,34 @@ describe('write failures', () => {
     )
 
     await expect(write).rejects.toThrow('updater failed')
+  })
+
+  test('keeps the screen when an updater throws while a transition holds back an earlier set', async () => {
+    // Fails if the updater that throws is shown as a value: the held set then reaches the screen as the fallback.
+    const { holdWrites, definition } = setupAsync({ a: 5 }, { ownChanges: 'unreported' })
+    const gate = createSuspenseGate(new Promise<never>(() => undefined))
+    const controls: SuspendingCounterControls = { setCount: async () => undefined }
+
+    render(
+      <Suspense fallback={<span data-testid="fallback" />}>
+        <SuspendingCounter definition={definition} gate={gate} controls={controls} />
+      </Suspense>,
+    )
+    await flushPendingWork()
+    // Neither set settles, so only the updater itself can change what is shown.
+    holdWrites()
+
+    await act(async () => {
+      startTransition(() => void controls.setCount(1))
+    })
+    await act(async () => {
+      void controls.setCount(() => {
+        throw new Error('updater failed')
+      })
+    })
+
+    expect(screen.queryByTestId('fallback')).toBeNull()
+    expect(screen.getByTestId('value').textContent).toBe('5')
   })
 
   test('runs an updater that throws on the shown value again at its turn, on the report a check confirms', async () => {
