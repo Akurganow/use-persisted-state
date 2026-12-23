@@ -4,10 +4,11 @@ import callEachThenRethrow from './call-each-then-rethrow'
 export interface ChangeNotifier {
   /**
    * Delivers `changes` to every listener, in write order. Each change reaches the listeners `markFeedListener` marked
-   * first, then the others, each group in subscription order. Called by a listener during a delivery, it only queues
-   * `changes` and returns. The call that started the delivery throws the errors of every change it delivered. That
-   * call throws one error as it is, and several as an `AggregateError` in delivery order. Once listeners have written
-   * more than 100 changes during one delivery, the delivery drops the rest, and that call throws an error saying so.
+   * first, then the others, each group in subscription order. Each group has a queue. A call made while a group gets a
+   * change leaves `changes` in the queue of that group, for the call that started the delivery. So a write of an
+   * unmarked listener reaches the marked ones at once. Each call throws the errors of what it delivered: one error as it
+   * is, and several as an `AggregateError` in delivery order. Once more than 100 changes were written during a delivery
+   * to a group, the delivery drops the rest, and the call that started it throws an error saying so.
    */
   fire(changes: { [key: string]: StorageChange }): void
   hasListeners(): boolean
@@ -15,14 +16,16 @@ export interface ChangeNotifier {
 }
 
 /**
- * A delivery hands on at most this many changes written during it, the queued changes, then drops the rest. Without a
- * limit, a listener that writes on every change would keep the delivery running and freeze the page.
+ * A delivery takes at most this many changes written during it from the queue, then drops the rest. Without a limit, a
+ * listener that writes on every change would keep the delivery running and freeze the page.
  */
 const MAX_QUEUED_CHANGES = 100
 
 // A feed listener is the storage listener of an entry feed, which passes each change on to the hooks of its
 // definition. It takes a change before the other listeners run. An updater that one of the other listeners passes
-// to a setter then starts from that change, not from the value before it (#1060).
+// to a setter then starts from that change or a newer one, not from the value before it (#1060). It also takes a change
+// written during a delivery at once. If that change waited in the queue, it could reach the hooks after a newer set of
+// theirs.
 const feedListeners = new WeakSet<StorageChangeListener>()
 
 /** Marks a feed listener, so a notifier delivers to it before the notifier's other listeners. */
@@ -30,27 +33,22 @@ export function markFeedListener(listener: StorageChangeListener): void {
   feedListeners.add(listener)
 }
 
-// A feed adds its storage listener when a hook subscribes and no other hook of the feed is subscribed. One added
-// during a delivery, after the feed listeners have run, misses the change in flight. Both hooks read the entry to
-// catch up: the sync hook just before it subscribes, and the async hook in its load.
-function* inDeliveryOrder(listeners: Set<StorageChangeListener>): Generator<StorageChangeListener> {
-  for (const listener of listeners) if (feedListeners.has(listener)) yield listener
-
-  for (const listener of listeners) if (!feedListeners.has(listener)) yield listener
-}
-
 function throwEndlessDelivery(): never {
   throw new Error(
-    `use-persisted-state: storage change listeners wrote more than ${MAX_QUEUED_CHANGES} changes during one delivery. The delivery dropped the remaining changes, so a hook can show a value storage no longer holds. A listener that writes on every change causes this, even when it writes the value the entry already holds, because storage reports every write. Stop writing once the entry holds what the listener wants.`,
+    `use-persisted-state: storage change listeners wrote more than ${MAX_QUEUED_CHANGES} changes during one delivery. The delivery dropped the remaining changes, so a listener can miss the value that storage holds. A listener that writes on every change causes this, even when it writes the value the entry already holds, because storage reports every write. Stop writing once the entry holds what the listener wants.`,
   )
 }
 
-/** Holds the subscribers of a single change source, so a change never reaches listeners that subscribed elsewhere. */
-export function createChangeNotifier(): ChangeNotifier {
-  const listeners = new Set<StorageChangeListener>()
+type Changes = { [key: string]: StorageChange }
+
+/**
+ * Queues changes for `listeners`. The returned function takes a change, and returns the steps that deliver the queue, or
+ * none while an earlier call delivers it. The caller has to run every step.
+ */
+function createQueue(listeners: Set<StorageChangeListener>): (changes: Changes) => Iterable<() => void> {
   // A listener that writes makes the notifier fire again before the change it handles has reached the later
   // listeners. Delivered at once, that newer change would reach them first, and the older one would overwrite it.
-  const pendingChanges: { [key: string]: StorageChange }[] = []
+  const pendingChanges: Changes[] = []
   let isDelivering = false
 
   // The generator is lazy, so a change that a listener queues during the loop is still delivered by the same loop.
@@ -60,7 +58,7 @@ export function createChangeNotifier(): ChangeNotifier {
     for (;;) {
       const changes = pendingChanges.shift()
 
-      if (!changes) return
+      if (!changes) break
 
       // The count includes the change the outer call fired, so that change and 100 queued ones are delivered.
       if (deliveredCount > MAX_QUEUED_CHANGES) {
@@ -70,42 +68,61 @@ export function createChangeNotifier(): ChangeNotifier {
 
         yield throwEndlessDelivery
 
-        return
+        break
       }
 
-      for (const listener of inDeliveryOrder(listeners)) yield () => listener(changes)
+      for (const listener of listeners) yield () => listener(changes)
 
       deliveredCount += 1
     }
+
+    isDelivering = false
+  }
+
+  return changes => {
+    pendingChanges.push(changes)
+
+    if (isDelivering) return []
+
+    isDelivering = true
+
+    return deliveries()
+  }
+}
+
+/** Holds the subscribers of a single change source, so a change never reaches listeners that subscribed elsewhere. */
+export function createChangeNotifier(): ChangeNotifier {
+  const feeds = new Set<StorageChangeListener>()
+  const others = new Set<StorageChangeListener>()
+  const queueForFeeds = createQueue(feeds)
+  const queueForOthers = createQueue(others)
+  const groupOf = (listener: StorageChangeListener) => (feedListeners.has(listener) ? feeds : others)
+
+  // A feed adds its storage listener when its first hook subscribes. One added after the feeds got a change misses it,
+  // and both hooks read the entry to catch up: the sync hook just before it subscribes, and the async hook in its load.
+  function* inDeliveryOrder(groups: Iterable<() => void>[]): Generator<() => void> {
+    for (const group of groups) yield* group
   }
 
   return {
     fire(changes) {
-      pendingChanges.push(changes)
+      // Both queues take the change before any listener runs, so what a feed listener writes waits behind it in both.
+      const groups = [queueForFeeds(changes), queueForOthers(changes)]
 
-      // A nested call only queues its change. The delivery under way delivers it and throws the errors it causes.
-      if (isDelivering) return
-
-      isDelivering = true
-
-      try {
-        callEachThenRethrow(deliveries(), deliver => deliver(), 'Storage change listeners threw')
-      } finally {
-        isDelivering = false
-      }
+      callEachThenRethrow(inDeliveryOrder(groups), deliver => deliver(), 'Storage change listeners threw')
     },
     hasListeners() {
-      return listeners.size > 0
+      return feeds.size + others.size > 0
     },
     onChanged: {
       addListener(listener) {
-        listeners.add(listener)
+        groupOf(listener).add(listener)
       },
       removeListener(listener) {
-        listeners.delete(listener)
+        groupOf(listener).delete(listener)
       },
       hasListener(listener) {
-        return listeners.has(listener)
+        return groupOf(listener).has(listener)
       },
     },
   }
