@@ -26,7 +26,6 @@
   showing the value of that entry. A factory called during render with a
   storage object created on every render now makes its hook throw "Maximum
   update depth exceeded". Create the storage once.
-  `lib/utils/use-storage-handler` takes no `storageKey` argument.
 * a component that calls a deprecated factory of a synchronous
   storage during render no longer reads its entry again on every render. The hook
   misses a value that the storage did not report, for example one that code in the
@@ -35,45 +34,46 @@
 * a custom storage's `onChanged.removeListener` must do
   nothing for a listener that is not registered. The hooks no longer ask
   `hasListener` before removing their listener on cleanup.
-* a failed async write no longer reads the entry again.
-  The hook drops the set and shows its confirmed value with its other
-  pending sets replayed, and the setter rejects with the write error. It
-  never rejects with an AggregateError. An async updater can run more
-  than once per set: to show it, on each value confirmed while it is
-  pending, and at its write's turn. An updater given before the hook has
-  a value is shown once the hook has one. A write queued after a report
-  check waits for that check's read. A landed write shows the stored
-  item, also while <Activity> hides the hook.
+* an async updater can run more than once per set. The hook
+  runs it to show it, and at its write's turn. While it is pending, the hook also
+  runs it when it takes a newer stored value and when another set fails. A write
+  queued after a report check waits for that check's read. A landed write shows
+  the stored item, also while `<Activity>` hides the hook.
 * a failed write rolls back. A synchronous hook shows the
-  value it held before the set. An asynchronous hook reads the entry again
-  and shows what storage holds before its setter rejects. If that read
-  fails too, the hook shows the value it held before the set, and the
-  setter rejects with an AggregateError, write error first. Version 2 left
-  the failed value on screen. To keep the user's input, catch the setter's
-  error and keep that input in your own state.
+  value it held before the set, and the setter throws. An asynchronous hook drops
+  the set and replays its other pending sets on the last value it knows storage to
+  hold, and the setter rejects with the write error. Version 2 left the failed
+  value on screen. To keep the user's input, catch the setter's error and keep
+  that input in your own state.
+* on a storage that does not report its own changes, a set
+  and a clear now reach every hook of the definition. A set of a value that JSON
+  omits, such as `undefined`, still does not. The hook that made the set then
+  shows the value decoded from JSON, so a `Date` becomes a string. In 2.x a clear
+  left those hooks on their old value.
 * a write made inside a storage change listener now
   reaches the later listeners after the change being delivered. The outer
   write throws the errors that listeners throw on the nested change, and
   the nested write throws none. A listener that writes more than 100
-  changes during one delivery now gets an Error from the outer write,
+  changes during one delivery now makes the outer write throw an Error,
   where the old recursion overflowed the stack with a RangeError. Catch
   listener errors around the outer write, and stop writing from a listener
   once the entry holds what it wants.
 * clearPersistedState reads the entry before it removes
-  it. A read that fails removes nothing, and a synchronous storage whose
+  it, unless the last change the definition passed to its hooks was a value.
+  A read that fails removes nothing, and a synchronous storage whose
   get returns a promise makes it throw before any removal is issued.
   Inside a change listener of a bundled web storage adapter, a clear
   through a definition throws what that definition's hooks threw while
-  they reset. Several hook errors arrive as one AggregateError nested
-  inside the outer one.
+  they reset. Several hook errors arrive as one AggregateError, which
+  sits inside the outer one when other listeners threw too.
 * On an asynchronous backend, an updater given before
   the hook has a value for its key, at mount or after a key change, waits
   for storage and starts from what it holds, or from initialValue when it
-  holds nothing. It is shown when its queued write runs, not at once.
+  holds nothing. It is shown once the hook has a value, not at once.
   Sets made while it waits apply in call order. If reading storage fails,
   the waiting set is not shown and its promise rejects.
-* On an asynchronous backend, setting the value a hook
-  already holds can run the component once more; its children and
+* On an asynchronous backend, setting the primitive value a
+  hook already holds can run the component once more; its children and
   effects still do not run. A key change can cost one more commit. An
   updater given to a setter for a key the hook does not show runs after
   the factory's earlier writes have landed, and starts from storage or
@@ -84,11 +84,12 @@
   hooks' internal effects now run as layout effects instead of passive
   ones. The package expects a modern browser and uses current built-ins
   such as `Object.hasOwn` without polyfills.
-* the bundled web storage adapters drop a keyed
-  `storage` event whose `newValue` the area does not hold when the event
-  arrives. A synthesized event reaches the adapter's listeners only when
-  the area holds what it reports: write its `newValue` first, or remove
-  the key for a removal.
+* the bundled web storage adapters check a `storage` event
+  for a key against what the area holds. When the event names its `storageArea`,
+  they report a removal if the event carries no value. They then report the value
+  the area holds now, if it holds one. They ignore an event that names no area and
+  does not match what the area holds. Before you synthesize an event, write its
+  `newValue` to the area, or remove the key for a removal.
 * the local-storage and session-storage adapters are inert
   without a `window`. They read back nothing and discard every write, even where
   the runtime defines `localStorage` or `sessionStorage`. Node 26.10.0 defines
@@ -96,12 +97,14 @@
   stub only those globals need a DOM environment such as jsdom.
 * the root entry point now needs a bundler that reads
   `exports`. Webpack 4 and Browserify can no longer bundle it.
-* three modules under `lib/utils/` change in 3.0.0.
+* five modules under `lib/utils/` change in 3.0.0.
   `lib/utils/get-persisted-value` has no default export, and its
-  `readPersistedValue` requires a parser. `lib/utils/use-storage-handler`
-  takes no `storage` argument. It requires `valueSource` and an options
-  object with `parseEntry` and `changes`, and it takes `readEntry` in that
-  object.
+  `readPersistedValue` requires a parser. `lib/utils/use-storage-handler` takes
+  the hook's record in place of the key, and takes no `storageKey`, `storage` or
+  `valueSource` argument. It requires an options object with `parseEntry` and
+  `changes`, which can hold `readEntry`.
+  `lib/utils/extension-storage` has no `createListenerRegistry`. A route of
+  `lib/utils/storage-event-router` has `fireKeyed` in place of `fire`.
   `lib/utils/use-isomorphic-layout-effect` is gone, so its path no longer
   resolves.
 

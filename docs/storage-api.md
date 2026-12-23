@@ -17,6 +17,10 @@ for `useAsyncPersistedState`. The deprecated default export detects too. The dep
 
 ## Methods
 
+Every promise that an `AsyncStorage` returns must settle. A write or removal waits for the
+definition's earlier writes and removals, and for the reads that check earlier reports. One that never
+settles therefore blocks every later write and removal of that definition.
+
 ### `get(keys: string | string[]): { [key: string]: string }`
 
 Retrieves one or more items from the storage. Returns an object with one property per key that
