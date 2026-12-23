@@ -177,13 +177,15 @@ describe('write failures', () => {
     ['the value of that change, when it has the key', '{"gamma":"theirs"}', 'theirs'],
   ])("after a set reports another writer's change and fails, shows %s", (_name, theirEntry, shown) => {
     const failure = new Error('write conflict')
-    const { fakeStorage, set } = createFakeSyncStorage()
+    const entryKey = 'persisted_state_hook:conflict'
+    const { fakeStorage, set, stored } = createFakeSyncStorage()
     const { listeners, onChanged } = createChangeListeners()
     const definition = definePersistedState('conflict', { ...fakeStorage, onChanged })
     const { result, writeRequested } = mountOnGamma(definition, 'initial')
 
     set.mockImplementationOnce(() => {
-      for (const listener of listeners) listener({ 'persisted_state_hook:conflict': { newValue: theirEntry } })
+      stored[entryKey] = theirEntry
+      for (const listener of listeners) listener({ [entryKey]: { newValue: theirEntry } })
 
       throw failure
     })

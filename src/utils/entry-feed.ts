@@ -5,9 +5,8 @@ import { createChangeNotifier, markFeedListener } from './change-notifier'
  * The changes of one internal definition's entry, for that definition's hooks. A backend may skip reports of its own
  * writes (`docs/storage-api.md`), so the feed delivers each write and removal the definition makes itself. When the
  * backend reports that write as well, the feed passes the change to the hooks once. It also passes a late report of a
- * write when another report arrived after the write began, or when the first hook subscribed during the write. When
- * two own writes land before the backend reports the first, a synchronous hook shows the first value again, then the
- * second. The check of an asynchronous definition finds the second value.
+ * write when another report arrived after the write began, or when the first hook subscribed during the write. A report
+ * can be older than the entry, so the hooks take what the storage holds, unless the report is of a write under way.
  */
 export interface EntryFeed {
   /** What the definition's hooks subscribe to. It passes on only the changes of the definition's entry. */
@@ -77,17 +76,21 @@ interface PendingWrite {
 }
 
 /**
- * How an asynchronous definition handles a report. A report can arrive after newer writes have landed, so the
- * definition reads the entry before the hooks get the change.
+ * How a definition handles a report. A report can arrive after newer writes have landed, so the definition reads the
+ * entry and passes on what it holds.
  */
 export interface ReportChecks {
-  /** Gets the entry that a backend report carries, `undefined` for a removal. */
-  checkReport: (reported: string | undefined) => void
+  /**
+   * Gets the entry that a backend report carries, `undefined` for a removal. `pass` hands an entry or a removal to the
+   * hooks, and throws what they throw. A check that settles later uses `EntryFeed.passChecked`,
+   * which logs it.
+   */
+  checkReport: (reported: string | undefined, pass: (value: string | undefined) => void) => void
   /**
    * Called when the last hook stops listening. The reports that wait by then must pass nothing to a hook that mounts
-   * later. Their queued checks may still read.
+   * later. Their queued checks may still read. A definition whose checks end at once has none waiting.
    */
-  dropWaitingReports: () => void
+  dropWaitingReports?: () => void
 }
 
 /** Both an absent and a `null` `newValue` report a removal, which the feed writes down as `undefined`. */
@@ -102,12 +105,12 @@ function toChange(value: string | undefined): StorageChange {
 
 /**
  * Builds the feed of one internal definition. No registry shares it by storage and name, because separate definitions
- * of one entry are not coordinated. Without `reportChecks`, a report goes straight to the hooks.
+ * of one entry are not coordinated.
  */
 export function createEntryFeed(
   storage: Storage | AsyncStorage,
   entryKey: string,
-  reportChecks?: ReportChecks,
+  reportChecks: ReportChecks,
 ): EntryFeed {
   // A notifier keeps write order: a change delivered while another one is being delivered waits for it.
   const hooks = createChangeNotifier()
@@ -121,8 +124,7 @@ export function createEntryFeed(
   // not set the slot.
   // One slot, not a list of every write awaiting its echo. An older entry of a list is not what the hooks show. On a
   // backend that never reports its own writes, a list could drop a later outside change to that value, and the hooks
-  // would stay stale for good. The cost of one slot: when two own writes land before the first echo, a synchronous hook
-  // shows the first value again, then the second. The check of an asynchronous definition finds the second value.
+  // would stay stale for good. When two own writes land before the first echo, `checkReport` finds the second value.
   let awaitingEcho: { readonly written: string | undefined } | undefined
   // Whether the last change the feed passed to its hooks was a value. False after a removal, and while the feed has
   // passed nothing since its hooks subscribed. A dropped echo leaves it as it is, because the echoed change was passed
@@ -137,15 +139,13 @@ export function createEntryFeed(
     hooks.fire({ [entryKey]: toChange(value) })
   }
 
-  const takeReport = reportChecks?.checkReport ?? pass
-
   const markPendingWritesCrossed = (): void => {
     for (const pending of pendingWrites) pending.isCrossed = true
   }
 
   /**
-   * Hands the backend's reports of the entry to `reportChecks`, or without it to the hooks. A report that matches a
-   * synchronous own write still under way stands in for that write's delivery. One that matches an asynchronous own
+   * Hands the backend's reports of the entry to `reportChecks`. A report that matches a synchronous own write still
+   * under way goes to the hooks at once, and stands in for that write's delivery. One that matches an asynchronous own
    * write is held on it.
    */
   const onStorageChanged: StorageChangeListener = changes => {
@@ -171,11 +171,13 @@ export function createEntryFeed(
       // the call settles: the delivery stands for it if the write lands, and it is checked if the write fails.
       if (pending.isAsync) return
 
-      // During a synchronous call this report is its own write's. It stands in for the delivery.
-      break
+      // Passed without a read, because a synchronous backend can report its write before it stores it.
+      pass(reported)
+
+      return
     }
 
-    takeReport(reported)
+    reportChecks.checkReport(reported, pass)
   }
 
   // The feed's storage listener stands for every hook of the definition, so a bundled notifier delivers to it before
@@ -244,7 +246,7 @@ export function createEntryFeed(
 
       // The write stored nothing the feed can vouch for. A report held on it may be another writer's, or a late report
       // of an earlier own write, so it is checked like any report.
-      if (pending.isReported && hooks.hasListeners()) takeReport(pending.written)
+      if (pending.isReported && hooks.hasListeners()) reportChecks.checkReport(pending.written, pass)
 
       throw error
     }
@@ -282,7 +284,7 @@ export function createEntryFeed(
         // longer knows what the next hooks hold.
         awaitingEcho = undefined
         hasPassedValue = false
-        reportChecks?.dropWaitingReports()
+        reportChecks.dropWaitingReports?.()
       },
       hasListener: listener => hooks.onChanged.hasListener(listener),
     },

@@ -152,22 +152,22 @@ interface StorageChange {
 }
 ```
 
-`changes` maps each changed storage key to its old and new values. `newValue` is the string that the key now
-holds.
+`changes` maps each changed storage key to its old and new values. `newValue` is the string that the change
+stored.
 
 An absent or `null` `newValue` reports a removal. The library then resets every affected hook to its latest
 initial value, and never looks at `oldValue`. So report a removal only when the hooks should reset.
 
-A synchronous storage whose reports can arrive late has to report the value it holds now. `usePersistedState`
-takes each reported value as it is, so a late report can take a hook back to an older value.
+A report may arrive late, when the storage already holds another value. The hooks then take the value that the
+storage holds. After a late report of a removal they reset first.
 
 #### Report every change that others make
 
 A definition passes its own writes and removals to its hooks, so you need not report them. No order is required
 between a write and its report, if you do report it.
 
-Report every other change that remains in storage, sooner or later. A write by another definition is such a
-change, even when it goes through your `set`.
+Report every other change that remains in storage, at any time once `get` reflects it. A write by another
+definition is such a change, even when it goes through your `set`.
 
 #### Call every listener
 
@@ -183,7 +183,7 @@ Deliver changes to listeners in the order the writes happened. A write that a li
 other listeners after the change being delivered.
 
 An adapter that delivers that write at once makes it reach the later listeners first. The older change reaches
-them last, so a hook among them shows a value that storage no longer holds.
+them last, so a listener that uses `newValue` ends on a value that storage no longer holds.
 
 A listener that writes must stop once the entry holds what it wants. The [example](#example) queues such a write
 and caps a delivery, as the bundled web storage adapters do.
@@ -473,15 +473,13 @@ The definition does not drop that report in two cases, because another writer ma
 - another report arrived during an asynchronous write or removal;
 - the first hook began to listen during it.
 
-Two own writes can succeed before the backend reports the first. The hooks then show the first value again, then the
-second. It happens in two cases:
+Two own writes can succeed before the backend reports the first. That report does not match the second value, so the
+definition reads the entry. It finds the second value, and the hooks keep it. This happens in three cases:
 
 - A synchronous backend reports after `set` returns.
 - A listener on a bundled web storage adapter calls a setter twice during one delivery. The adapter holds both
   reports until the delivery ends.
-
-When both reports arrive in one task, React renders the hooks once, with the second value. On an `AsyncStorage`,
-the check of that late report finds the second value.
+- An `AsyncStorage` reports the first write late.
 
 ### How is a report checked on an `AsyncStorage`?
 
@@ -526,7 +524,10 @@ too, and that hook keeps its value.
 
 ### When does the library read again?
 
-A synchronous storage is read once more just before a hook starts to listen. The first read happens during render,
+The entry is read for each report of it, except a report of a write still under way and one that the definition
+drops as its own.
+
+A synchronous storage is also read just before a hook starts to listen. The first read happens during render,
 so a change made between the two reached no listener.
 
 - A `get` that throws there fails the mount, without leaving a listener registered.
@@ -575,7 +576,7 @@ updaters](hooks.md#from-a-change-listener) and [asynchronous
 updaters](hooks.md#when-another-writer-changes-the-entry).
 
 The bundled web storage adapters queue a change written during a delivery of the same storage. A write or clear
-through a definition still reaches that definition's listening hooks at once. The other listeners take it in
+through a definition still reaches that definition's listening hooks at once. The other listeners get it in
 queue order.
 
 The extension adapters call their listeners only from the browser's own `onChanged` event, never inside their own
