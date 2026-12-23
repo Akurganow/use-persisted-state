@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.3](https://github.com/Akurganow/use-persisted-state/compare/v3.0.2...v3.0.3) (2026-12-23)
+
+### Bug Fixes
+
+* keep a landed undefined when a storage listener throws ([#1122](https://github.com/Akurganow/use-persisted-state/issues/1122)) ([487f0ff](https://github.com/Akurganow/use-persisted-state/commit/487f0ff0f102bf51927032e4771559c7dba5d4b4)), closes [#1112](https://github.com/Akurganow/use-persisted-state/issues/1112)
+
 ## [3.0.2](https://github.com/Akurganow/use-persisted-state/compare/v3.0.1...v3.0.2) (2026-12-23)
 
 ### Bug Fixes
