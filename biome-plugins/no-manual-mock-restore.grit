@@ -1,0 +1,6 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+`$mock.mockRestore()` as $call where {
+  register_diagnostic(span=$call, message="no-manual-mock-restore: this test restores a mock by hand. vitest.config.mts sets restoreMocks: true, so Vitest restores every vi.spyOn spy before the next test. Delete this call. If the test needs the restore before it ends, add a biome-ignore comment with the reason.")
+}

@@ -1,53 +1,30 @@
 import React from 'react'
-import createPersistedState from '@plq/use-persisted-state'
+import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/session-storage'
+import { CounterButtons } from '../counter-buttons'
+import { logStorage } from '../storage-log'
 
-const [usePersistedState, clear] = createPersistedState('session_example', storage)
+// Demo only: shows each call to this storage in the log below.
+const loggedStorage = logStorage('sessionStorage', storage)
+const sessionExample = definePersistedState('session_example', loggedStorage)
 const initialValue = 0
 
 function Actions() {
-  const [, setCount] = usePersistedState('count', initialValue)
+  const [, setCount] = usePersistedState(sessionExample, 'count', initialValue)
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount - 1)
-        }}
-      >
-        -
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          clear()
-        }}
-      >
-        Clear
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(initialValue)
-        }}
-      >
-        Initial
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount + 1)
-        }}
-      >
-        +
-      </button>
+      <CounterButtons
+        setCount={setCount}
+        initialValue={initialValue}
+        clear={() => clearPersistedState(sessionExample)}
+      />
     </div>
   )
 }
 
 function Count() {
-  const [count] = usePersistedState('count', initialValue)
+  const [count] = usePersistedState(sessionExample, 'count', initialValue)
 
   return <div>{count}</div>
 }

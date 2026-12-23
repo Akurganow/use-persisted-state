@@ -1,13 +1,17 @@
 import React, { useState } from 'react'
-import createPersistedState from '@plq/use-persisted-state'
+import { clearPersistedState, definePersistedState, usePersistedState } from '@plq/use-persisted-state'
 import storage from '@plq/use-persisted-state/storages/local-storage'
+import { CounterButtons } from '../counter-buttons'
+import { logStorage } from '../storage-log'
 
-const [usePersistedState, clear] = createPersistedState('local_example', storage)
+// Demo only: shows each call to this storage in the log below.
+const loggedStorage = logStorage('localStorage', storage)
+const localExample = definePersistedState('local_example', loggedStorage)
 const initialValue = 0
 
 function Actions() {
   const [key, setKey] = useState('count')
-  const [, setCount] = usePersistedState(key, initialValue)
+  const [, setCount] = usePersistedState(localExample, key, initialValue)
 
   const handleChange = event => {
     const { value } = event.target
@@ -23,45 +27,14 @@ function Actions() {
           <option value="number">Number</option>
         </select>
       </div>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount - 1)
-        }}
-      >
-        -
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          clear()
-        }}
-      >
-        Clear
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(initialValue)
-        }}
-      >
-        Initial
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCount(prevCount => prevCount + 1)
-        }}
-      >
-        +
-      </button>
+      <CounterButtons setCount={setCount} initialValue={initialValue} clear={() => clearPersistedState(localExample)} />
     </div>
   )
 }
 
 function Count() {
-  const [count] = usePersistedState('count', initialValue)
-  const [number] = usePersistedState('number', initialValue)
+  const [count] = usePersistedState(localExample, 'count', initialValue)
+  const [number] = usePersistedState(localExample, 'number', initialValue)
 
   return (
     <div>
