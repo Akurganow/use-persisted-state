@@ -1,14 +1,15 @@
 name: Release
 
 # npm trusted publishing is bound to this filename.
-# Pushes to main release only histories accepted by whatBump in .release-it.js.
-# Publishing waits for the release commit and tag to reach origin/main.
+# Pushes to previous release only histories accepted by whatBump in .release-it.js.
+# Publishing waits for the release commit and tag to reach origin/previous.
+# scripts/publish-release.mjs sets the dist-tag previous, so latest stays on the version from main.
 # The checks run in a job without publish rights. The release job holds the
 # rights and runs no project check or build.
 on:
   push:
     branches:
-      - main
+      - previous
   # Allows dry runs and retrying a release after an npm or GitHub outage.
   workflow_dispatch:
     inputs:
@@ -129,9 +130,11 @@ jobs:
         run: |
           args=()
 
-          # Retrying targets the version already tagged rather than deriving a new one.
+          # Retrying targets the version already tagged rather than deriving a new one. The release commit and
+          # tag exist, so the retry only publishes and creates the GitHub release.
           if [ "$RETRY_CURRENT" = 'true' ]; then
-            args+=('--no-increment')
+            args+=('--no-increment' '--no-git.commit' '--no-git.tag' '--no-git.push')
+            args+=('--plugins.@release-it/conventional-changelog.infile=')
           fi
 
           if [ "$DRY_RUN" = 'true' ]; then

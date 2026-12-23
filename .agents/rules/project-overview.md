@@ -34,37 +34,41 @@ compatibility checks described in [packaging](../../docs/packaging.md).
 | Demo dev server | `npm run demo` |
 
 `typecheck` is the only gate that type-checks the test suite — `ts-jest` transpiles per file without
-checking types, so a type error in a test reaches `main` unnoticed without it. `check:package` packs
+checking types, so a type error in a test reaches `previous` unnoticed without it. `check:package` packs
 a tarball, runs the maintained public and compatibility smoke matrix, then checks the wrapper
 declarations, `publint` and `attw`; see [packaging](../../docs/packaging.md).
 
 ### Versioning
+
+The branch `previous` holds version 2, which gets security fixes. `scripts/publish-release.mjs`
+publishes it under the npm dist-tag `previous`, and `makeLatest` keeps its GitHub release from becoming
+the latest one.
 
 Public API changes follow semver. A behaviour change that users can observe — what the hook returns,
 when it re-renders, what lands in storage — is breaking even when the type signature is untouched.
 Restoring an established contract is the exception: that is a patch fix even though the correction is
 observable. Newly incompatible behaviour remains breaking.
 
-Releases are cut automatically from every push to `main`, so merging a pull request is what publishes.
+Releases are cut automatically from every push to `previous`, so merging a pull request is what publishes.
 The version comes from the commit messages alone: only `feat`, `feature`, `fix`, `perf`, `revert` and
 a declared breaking change earn one, and a push carrying nothing else ends in "No new version to
 release" and a green run, so dependency updates cost a no-op rather than a version.
 
 A release that does happen runs `release-it`, which bumps the version in `package.json`, writes
-`CHANGELOG.md`, commits both, tags the commit, pushes the branch and the tag back to `main`,
+`CHANGELOG.md`, commits both, tags the commit, pushes the branch and the tag back to `previous`,
 publishes to npm over OIDC, and creates the GitHub release. Nobody touches the version or the
 changelog by hand; the only human action is merging.
 
 The release loop relies on these invariants:
 
 - `npm.publish` stays off because release-it's npm phase precedes git push. The
-  `before:github:release` hook publishes only after the release commit and tag reach `origin/main`.
+  `before:github:release` hook publishes only after the release commit and tag reach `origin/previous`.
 - `scripts/publish-release.mjs` is idempotent. It skips an existing exact version, treats only a 404
   as absent, and fails on every other registry lookup error.
 - The `checks` job of `release.yml` runs the checks and holds only `contents: read`. No
   `.release-it.js` hook runs a check, because hooks run with the publish rights.
 - The `release` job publishes the `lib/` that the `checks` job built, with
-  `npm publish --ignore-scripts`, so nothing rebuilds with the publish rights. No check or build
+  `npm publish --ignore-scripts --tag previous`, so nothing rebuilds with the publish rights. No check or build
   runs with the publish rights. The split does not protect `lib/` itself, because the `checks` job's
   dependencies can still change it.
 - release-it bumps the version with `npm version`, which runs the `preversion`, `version` and
@@ -73,7 +77,7 @@ The release loop relies on these invariants:
 - The deploy key can bypass the branch ruleset and its pushes start workflows, so the release commit
   carries `[skip ci]` to prevent a release loop.
 - The workflow stays at `.github/workflows/release.yml`, the filename bound to npm trusted publishing.
-- `git.requireBranch` refuses a release from any ref but `main`, a dry run included. It stops
+- `git.requireBranch` refuses a release from any ref but `previous`, a dry run included. It stops
   accidents only, because a branch carries its own copy of `.release-it.js`.
 - `whatBump` maps breaking notes to major, `feat` and `feature` to minor, and `fix`, `perf`, and
   `revert` to patch; other commit types do not release. Re-measure this ladder before changing it or

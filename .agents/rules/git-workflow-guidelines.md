@@ -37,7 +37,7 @@ changed; it cannot show what you rejected and why.
 
 ### Branches
 
-Work on a branch, never directly on `main`. Names are lowercase and descriptive of the change —
+Work on a branch, never directly on `previous`. Names are lowercase and descriptive of the change —
 `fix-null-round-trip`, not `fix-1` or `patch-2`.
 
 ### Permission is per action
@@ -47,7 +47,7 @@ needs its own explicit instruction, every time. Being told to commit is not perm
 told to push is not permission to open a pull request. Being asked to prepare a release is not
 permission to publish one.
 
-Anything that lands on `main` runs the release workflow, so permission to merge is permission to
+Anything that lands on `previous` runs the release workflow, so permission to merge is permission to
 publish — there is no separate step left to withhold.
 
 When in doubt, stop and ask. An unwanted local commit costs a moment; an unwanted push or publish is

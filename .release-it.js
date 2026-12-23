@@ -40,7 +40,7 @@ module.exports = {
   hooks: {
     // Hooks run with the publish rights, so no check runs here. The checks job of release.yml runs them.
 
-    // Publish only after the release commit and tag reach origin/main; the script makes retries safe.
+    // Publish only after the release commit and tag reach origin/previous; the script makes retries safe.
     // This hook runs only while github.release remains enabled.
     'before:github:release': 'node scripts/publish-release.mjs',
 
@@ -52,8 +52,10 @@ module.exports = {
     // Deploy-key pushes start workflows, so the release commit must skip CI.
     // biome-ignore lint/suspicious/noTemplateCurlyInString: resolved by release-it, not by JS
     commitMessage: 'chore(release): ${version} [skip ci]',
-    // A manual run of the Release workflow accepts any ref; only main may be released.
-    requireBranch: 'main',
+    // A manual run of the Release workflow accepts any ref; only this branch may be released from its own copy.
+    requireBranch: 'previous',
+    // A tag that is not a version would hide the commits before it from whatBump.
+    tagMatch: 'v[0-9]*',
   },
   npm: {
     // release-it's npm phase precedes git push; the hook above preserves the required ordering.
@@ -64,6 +66,8 @@ module.exports = {
   github: {
     // GitHub releases are part of the published release contract.
     release: true,
+    // The latest release is the one from main.
+    makeLatest: false,
   },
   plugins: {
     '@release-it/conventional-changelog': {
