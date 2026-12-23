@@ -28,8 +28,9 @@ Owner: [packaging](packaging.md).
   `session-storage`, `browser-storage` and `chrome-storage`.
 
 Each resolves under CommonJS and ES module resolution, with types for both; `npm run check:package`
-checks this in CI. The legacy `./lib/*` paths stay resolvable as a compatibility obligation. The
-`./src/*` paths resolve too, for compatibility only, and that is not a promise.
+checks this in CI. The legacy `./lib/*` paths stay resolvable as a compatibility obligation, except
+`./lib/utils/use-isomorphic-layout-effect`, which 3.0.0 deleted. The `./src/*` paths resolve too, with
+the same exception, for compatibility only, and that is not a promise.
 
 ## Storage behaviour
 

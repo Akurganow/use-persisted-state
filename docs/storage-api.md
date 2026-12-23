@@ -195,9 +195,9 @@ A definition delivers the writes and removals it makes to its own hooks:
 Two own writes that land before the backend reports the first one make the hooks show the first value
 again, then the second. This happens on a synchronous backend that reports after `set` returns. It also
 happens on the bundled web storage adapters when a listener calls a setter twice during one delivery,
-because those adapters hold back the reports of both writes until the delivery ends. React then renders
-the hooks once, with the second value. On an `AsyncStorage`, the check of that late report finds the
-second value.
+because those adapters hold back the reports of both writes until the delivery ends. When both reports
+arrive in one task, React renders the hooks once, with the second value. On an `AsyncStorage`, the
+check of that late report finds the second value.
 
 A synchronous `Storage` is read once more as the library subscribes, immediately before
 `addListener`, because the first read happens during render and anything changed before the
@@ -247,6 +247,9 @@ the value it shows.
   - Before you synthesize an event, make the area hold what it reports: write its `newValue`, or
     remove the key for a removal. Otherwise the adapters treat an event that names its `storageArea`
     as a late one, and drop an event that names none.
+  - A synchronous adapter of your own needs the same check when its reports can be late. A
+    `usePersistedState` hook takes each reported value as it is, so a late report can take it back to an
+    older value.
 - **A clear names no key.** The browser reports `Storage.clear()` in another document as a
   [`storage` event](https://html.spec.whatwg.org/multipage/webstorage.html#dom-storage-clear) whose
   `key`, `oldValue` and `newValue` are all `null`, so it says nothing about what was removed. The
