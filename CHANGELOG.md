@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.2](https://github.com/Akurganow/use-persisted-state/compare/v3.0.1...v3.0.2) (2026-12-23)
+
+### Bug Fixes
+
+* fit the README examples to the npm page ([#1121](https://github.com/Akurganow/use-persisted-state/issues/1121)) ([cffbe95](https://github.com/Akurganow/use-persisted-state/commit/cffbe95f57b07537a907b8c96775b145b3f8e78c))
+
 ## [3.0.1](https://github.com/Akurganow/use-persisted-state/compare/v3.0.0...v3.0.1) (2026-12-23)
 
 ### Bug Fixes
