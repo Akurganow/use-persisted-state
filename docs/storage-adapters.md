@@ -103,7 +103,9 @@ Chrome provides the `browser` namespace itself from [Chrome
 declares a `devtools_page` gets it from Chrome 152. The
 [polyfill](https://github.com/mozilla/webextension-polyfill) does nothing there.
 
-For earlier versions, define `browser` with the polyfill, or with the guard from that Chrome guide:
+For earlier versions, define `browser` with the polyfill, or with the guard from that Chrome guide. The guard
+needs [Manifest V3 and Chrome 95](https://developer.chrome.com/docs/extensions/whats-new) or later, because the
+adapter needs a storage API that returns promises. The polyfill adds promises to older versions.
 
 ```js
 // define-browser.js
@@ -139,6 +141,9 @@ function Counter() {
 - The named exports are `local`, `sync` and `managed`, one per storage area. The managed area is read-only for
   the extension.
 - If your extension runs only in Chromium-based browsers, you can use this adapter without the polyfill.
+- It needs Manifest V3 and Chrome 95 or later, where `chrome.storage`
+  [returns promises](https://developer.chrome.com/docs/extensions/whats-new). For anything older, use
+  [`browser-storage`](#browserstorage) with the polyfill.
 - You must declare the `"storage"` permission in the
   [extension manifest](https://developer.chrome.com/docs/extensions/reference/manifest).
 

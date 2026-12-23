@@ -192,8 +192,10 @@ A hook reads only its definition's entry. A key that your app wrote before, such
 To take it over, read the old key in a function that you pass as the initial value:
 
 ```js
+import storage from '@plq/use-persisted-state/storages/local-storage'
+
 const settings = definePersistedState('settings', storage)
-const oldTheme = () => globalThis.window?.localStorage.getItem('theme') ?? 'light'
+const oldTheme = () => storage.get('theme').theme ?? 'light'
 
 function useTheme() {
   return usePersistedState(settings, 'theme', oldTheme)
@@ -201,15 +203,16 @@ function useTheme() {
 ```
 
 This function only reads, so it cannot lose data. Once the entry holds `theme`, the hook shows the stored value
-and ignores the function's result. `globalThis.window?.` keeps a server render from reading `localStorage`.
+and ignores the function's result. The adapter's `get` finds nothing on a server and where the browser denies
+access, so the function then returns `'light'`. A direct `localStorage.getItem` can throw there.
 
 - Keep the old key. Nothing is copied into the entry until the first set of the new one.
-- `getItem` returns a string. If your app stored JSON, parse it in the function.
+- `get` returns strings. If your app stored JSON, parse it in the function.
 - A removal or `clearPersistedState` brings the old value back. To get the default, remove the old key and set
   the default:
 
 ```js
-localStorage.removeItem('theme')
+storage.remove('theme')
 setTheme('light')
 ```
 

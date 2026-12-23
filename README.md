@@ -93,7 +93,7 @@ function Counter() {
 }
 ```
 
-- Declare the `"storage"` permission in `manifest.json`.
+- Declare the `"storage"` permission in `manifest.json`. `chrome-storage` needs Manifest V3 and Chrome 95 or later.
 - The hook shows the initial value until the stored value has loaded. It has no loading flag, so a component cannot tell "still loading" from "nothing stored".
 - To change a value based on the previous one, pass a function, as above. The function waits for the stored value. `setCount(count + 1)` before the load has finished would overwrite it.
 - The setter returns a promise. Await it, or give it a `catch`.

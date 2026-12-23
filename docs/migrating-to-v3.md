@@ -23,8 +23,10 @@ Do the steps that concern your app, in this order. Without them, an app, a build
 7. If you pass an asynchronous storage to the named `createPersistedState`, use `createAsyncPersistedState`
    or the [new API](#move-to-the-new-api). The hook now throws a `TypeError`. In 2.x it lost other stored
    keys ([#1002](https://github.com/Akurganow/use-persisted-state/issues/1002)).
-8. If a component calls a factory during render, create the storage once, at module scope. With a new storage
-   object on every render, the hook now throws "Maximum update depth exceeded". In 2.x it worked.
+8. If a component calls a factory during render, move the factory call and its storage to module scope. With a
+   new storage object on every render, the hook now throws "Maximum update depth exceeded". In 2.x it worked.
+   An asynchronous factory called on every render can also
+   [lose keys](hooks.md#keep-definitions-and-storages-stable).
 9. Run your type check. Where an asynchronous hook has the type `UsePersistedState`, change it to
    `UseAsyncPersistedState`. The [TypeScript changes](#typescript) say why.
 10. If you import from `lib/utils`, update those imports. The list of
@@ -90,6 +92,10 @@ storage, answers with a promise.
 | The returned hook, synchronous storage | `usePersistedState(definition, key, initialValue)` |
 | The returned hook, asynchronous storage | `useAsyncPersistedState(definition, key, initialValue)` |
 | `clear()` | `clearPersistedState(definition)` |
+
+If you wrote an asynchronous storage, declare its `get` with `async`. `createAsyncPersistedState` never checked
+the kind of storage, but `definePersistedState` [detects it](storage-api.md#how-does-it-tell-the-two-kinds-apart).
+A `get` that is not declared `async` and throws for an empty key counts as synchronous.
 
 The stored [entry](storage-format.md#one-entry-per-definition) keeps its name,
 `persisted_state_hook:<name>`, so the new code reads what the old code wrote.
