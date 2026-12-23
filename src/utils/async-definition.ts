@@ -12,7 +12,7 @@ import {
   INITIAL_SOURCE,
   isSameStoredSource,
   readStoredItem,
-  resolveStoredUpdate,
+  readUpdaterStart,
   type ValueSource,
 } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
@@ -34,10 +34,10 @@ interface LogEntry<T> {
  * landed. Fields, with who writes and who reads each:
  *
  * - `key`, `visitStorage`, `visitEntry`: tell visits apart, as `VisitScope` explains. `useKeyRecordState` in
- *   `use-key-record-state.ts` writes them and `isSameVisit` compares them. The writes in `async-definition.ts`
+ *   `use-key-record-state.ts` writes them and `isSameVisit` compares them. The load, the subscription and the writes
  *   read `key`.
  * - `initialValue`: resolved at creation, because it is shown until the load lands. The readers that may see a
- *   function take it wrapped. Those are `readPersistedValue` in the load and `resolveStoredUpdate`.
+ *   function take it wrapped. Those are `readPersistedValue` in the load and `readUpdaterStart`.
  *   `createKeyRecord` in `async-definition.ts` writes it. The load, the replay and the writes in
  *   `async-definition.ts` read it.
  * - `readEntry`, `parseEntry`: the load's read and the parser of the definition that made the record, so a definition
@@ -72,12 +72,12 @@ interface LogEntry<T> {
  *   value to start from is skipped, never shown on a guess. `useKeyRecordState` in `use-key-record-state.ts` writes
  *   them when the record takes a value. The subscription reads `valueSource` to skip a change that leaves the
  *   confirmed item as it was, and `trustedConfirmed` reads it too.
- * - `run`: the field of `KeyRecord` that holds the latest run of the visit's effects. `useVisitRun` opens and ends a
- *   run, and the hook listens while the run is active. Each run starts a load in `use-async-persisted-state.ts`. The
- *   load applies nothing once its run has ended, or when `trustedConfirmed` returns a value. A write in `enqueue` reads
- *   the run at its turn, as `trustedConfirmed` explains. A landed or failed write shows its result even while the hook
- *   is hidden, without reading `isActive`. The record keeps its value across the hiding, and the next updater shows on
- *   it.
+ * - `run`: the field of `KeyRecord` that holds the latest run of the subscribing effect. `useStorageHandler` opens and
+ *   ends a run, and the hook listens while the run is active. Each run starts a load in `use-async-persisted-state.ts`.
+ *   The load applies nothing once its run has ended, or when `trustedConfirmed` returns a value. A write in `enqueue`
+ *   reads the run at its turn, as `trustedConfirmed` explains. A landed or failed write shows its result even while the
+ *   hook is hidden, without reading `isActive`. The record keeps its value across the hiding, and the next updater
+ *   shows on it.
  */
 export interface AsyncKeyRecord<T> extends KeyRecord<T> {
   readonly initialValue: T
@@ -100,7 +100,7 @@ function applyUpdater<T>(updater: (prevState: T) => T, value: T): T {
   try {
     return updater(value)
   } catch {
-    // The updater runs again at its write's turn, and its setter rejects with the error then. Until that turn the
+    // Not lost: the updater runs again at its write's turn, and an error there rejects its setter. Until that turn the
     // replay goes on without it.
     return value
   }
@@ -109,8 +109,7 @@ function applyUpdater<T>(updater: (prevState: T) => T, value: T): T {
 /**
  * Applies `entries` to `start` in order, and returns the value the record shows. A plain value replaces what came
  * before it, so the result is the last plain value with the updaters after it applied. An updater with no value to
- * start from is skipped, never shown on a guess. `hasStart` says whether `start` is such a value. The setter and the
- * write's turn run an updater outside the replay, so its error reaches the setter there.
+ * start from is skipped, never shown on a guess. `hasStart` says whether `start` is such a value.
  */
 function replay<T>(start: T, hasStart: boolean, entries: readonly LogEntry<T>[]): T {
   let value = start
@@ -146,7 +145,7 @@ function showUpdater<T>(
     return
   }
 
-  show(shown, record.valueSource.current)
+  show(shown, record.valueSource)
 }
 
 /** Replays the pending sets on the confirmed value, and returns the value the record shows. */
@@ -211,7 +210,7 @@ export function trustedConfirmed<T>(
   const { key, run, confirmed, valueSource, parseEntry } = record
 
   if (!run?.isActive || confirmed?.run !== run) return undefined
-  if (confirmed.shouldMatchEntry && !holdsSource(key, entry, valueSource.current, parseEntry)) return undefined
+  if (confirmed.shouldMatchEntry && !holdsSource(key, entry, valueSource, parseEntry)) return undefined
 
   return confirmed
 }
@@ -385,7 +384,7 @@ export function createAsyncDefinition(name: string, storage: AsyncStorage): Asyn
       feed,
       initialValue: resolvedInitialValue,
       latestValue: resolvedInitialValue,
-      valueSource: { current: INITIAL_SOURCE },
+      valueSource: INITIAL_SOURCE,
       takenCount: 0,
       confirmed: undefined,
       lastRunToRead: undefined,
@@ -393,15 +392,18 @@ export function createAsyncDefinition(name: string, storage: AsyncStorage): Asyn
     }
   }
 
+  // The initial value is wrapped, because it was resolved with the record and can be a function itself.
+  const readStart = <T>(record: AsyncKeyRecord<T>, entry: string | undefined): T =>
+    readUpdaterStart<T>(record.key, () => record.initialValue, entry)
+
   // Queued behind earlier writes; the hook has committed another visit, so nothing shows.
   const persistUncommitted = <T>(record: AsyncKeyRecord<T>, newState: React.SetStateAction<T>): Promise<void> =>
-    queueEntryWrite(record, entry =>
-      getNewItem<T>(
-        record.key,
-        entry,
-        resolveStoredUpdate<T>(record.key, () => record.initialValue, newState, entry),
-      ),
-    )
+    queueEntryWrite(record, entry => {
+      // Only an updater needs the start value, and reading it parses the entry once more.
+      const value = isFunction(newState) ? newState(readStart(record, entry)) : newState
+
+      return getNewItem<T>(record.key, entry, value)
+    })
 
   /**
    * The value `entry` writes, computed at its turn: `entry` and the pending sets before it, applied to a start value.
@@ -410,14 +412,7 @@ export function createAsyncDefinition(name: string, storage: AsyncStorage): Asyn
    */
   const valueAtTurn = <T>(record: AsyncKeyRecord<T>, entry: LogEntry<T>, stored: string | undefined): T => {
     const trusted = trustedConfirmed(record, stored)
-    const start = trusted
-      ? trusted.value
-      : resolveStoredUpdate<T>(
-          record.key,
-          () => record.initialValue,
-          storedValue => storedValue,
-          stored,
-        )
+    const start = trusted ? trusted.value : readStart(record, stored)
     const ahead = record.pending.slice(0, record.pending.indexOf(entry))
 
     // Outside the replay, so an updater that throws here rejects its setter.
@@ -438,7 +433,7 @@ export function createAsyncDefinition(name: string, storage: AsyncStorage): Asyn
     show: (value: T, source: ValueSource) => void,
   ): Promise<void> => {
     if (!isFunction(newState)) {
-      show(newState, target.valueSource.current)
+      show(newState, target.valueSource)
     } else if (canStartUpdater(target)) {
       showUpdater(newState, target, show)
     }
@@ -480,7 +475,7 @@ export function createAsyncDefinition(name: string, storage: AsyncStorage): Asyn
       // A failure before the write landed reaches here, and so does a landed item that will not decode. Once the item
       // is decoded, the delivery of a set never throws, by the invariant at `createStorageHandler`.
       leaveLog()
-      show(replayPending(target), target.valueSource.current)
+      show(replayPending(target), target.valueSource)
 
       throw writeError
     }

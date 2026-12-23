@@ -1,4 +1,4 @@
-import type { AsyncStorage, StorageChange, StorageChangeEvent } from '../@types/storage'
+import type { AsyncStorage, StorageChange } from '../@types/storage'
 import { type ChangeNotifier, createChangeNotifier } from './change-notifier'
 
 const TRACKED_AREAS = ['local', 'sync', 'managed'] as const
@@ -51,40 +51,19 @@ export function toStoredItems(items: { [key: string]: unknown }): { [key: string
   )
 }
 
-export interface ListenerRegistry {
-  fire(changes: { [key: string]: StorageChange }, area: string): void
-  createOnChanged(area: Area): StorageChangeEvent
-}
-
-/** Demultiplexes an extension's single `onChanged` event to one notifier per area, one registry per adapter. */
-export function createListenerRegistry(): ListenerRegistry {
+/**
+ * Builds the `local`, `sync` and `managed` adapters of one extension's storage. It registers the extension's one
+ * `onChanged` listener and looks up each area once, without reading storage.
+ */
+export function createExtensionStorages(storage: ExtensionStorageNamespace): { [area in Area]: AsyncStorage } {
   const notifiers: { [area in Area]: ChangeNotifier } = {
     local: createChangeNotifier(),
     sync: createChangeNotifier(),
     managed: createChangeNotifier(),
   }
 
-  return {
-    fire(changes, area) {
-      if (!isTrackedArea(area)) return
-
-      notifiers[area].fire(changes)
-    },
-    createOnChanged(area) {
-      return notifiers[area].onChanged
-    },
-  }
-}
-
-/**
- * Builds the `local`, `sync` and `managed` adapters of one extension's storage. It registers the extension's one
- * `onChanged` listener and looks up each area once, without reading storage.
- */
-export function createExtensionStorages(storage: ExtensionStorageNamespace): { [area in Area]: AsyncStorage } {
-  const registry = createListenerRegistry()
-
   storage.onChanged.addListener((changes, area) => {
-    registry.fire(toStorageChanges(changes), area)
+    if (isTrackedArea(area)) notifiers[area].fire(toStorageChanges(changes))
   })
 
   // Each method is called through its area, because a torn-off `StorageArea` method throws `Illegal invocation` in
@@ -97,7 +76,7 @@ export function createExtensionStorages(storage: ExtensionStorageNamespace): { [
       get: async keys => toStoredItems(await storageArea.get(keys)),
       set: items => storageArea.set(items),
       remove: keys => storageArea.remove(keys),
-      onChanged: registry.createOnChanged(area),
+      onChanged: notifiers[area].onChanged,
     }
   }
 

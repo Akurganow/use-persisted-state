@@ -6,7 +6,7 @@ import getNewValue from './get-new-value'
 import { CALLER_SOURCE, type PersistedValue, type ValueSource } from './get-persisted-value'
 
 /**
- * One run of a visit's effects, which `useVisitRun` opens and ends. It is not a render's run, which
+ * One run of the effect in `useStorageHandler` that subscribes the hook. It is not a render's run, which
  * `renderingThisRun` tracks.
  */
 export interface VisitRun {
@@ -14,8 +14,8 @@ export interface VisitRun {
 }
 
 /**
- * What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields, and only `useVisitRun`
- * changes `run`. A visit differs by `key` or by the visit scope.
+ * What a hook knows about one visit to a key. Only `useKeyRecordState` changes its value fields, and only
+ * `useStorageHandler` changes `run`. A visit differs by `key` or by the visit scope.
  */
 export interface KeyRecord<T> extends VisitScope {
   readonly key: string
@@ -27,11 +27,10 @@ export interface KeyRecord<T> extends VisitScope {
   readonly latestValue: T
   /** Bumped by every value the record takes, so work in flight can tell that a newer value overtook it. */
   readonly takenCount: number
-  /** Boxed because `useStorageHandler` reads it as a ref. */
-  readonly valueSource: { readonly current: ValueSource }
+  readonly valueSource: ValueSource
   /**
-   * The latest run of the visit's effects, or `undefined` before the first. The hook listens to its entry while that
-   * run is active. A record whose hook does not listen misses changes, so its value may be older than storage.
+   * The latest run of the subscribing effect, or `undefined` before the first. The hook listens to its entry while
+   * that run is active. A record whose hook does not listen misses changes, so its value may be older than storage.
    * `setValue` below and `valueAtTurn` in `async-definition.ts` read the run to decide where an updater starts. The
    * `run` bullet of `AsyncKeyRecord` names the other readers, which are in the asynchronous hook.
    */
@@ -98,7 +97,7 @@ type HeldAction<R extends KeyRecord<unknown>> = { kind: 'visit' | 'value'; recor
 /** The value fields `takeValue` writes, which the record's readers see as read-only. */
 interface ValueFields<V> {
   latestValue: V
-  valueSource: { current: ValueSource }
+  valueSource: ValueSource
   takenCount: number
 }
 
@@ -123,7 +122,7 @@ function takeValue<R extends KeyRecord<unknown>>(target: R, newValue: ValueOf<R>
   const changed: ValueFields<ValueOf<R>> = target
 
   changed.latestValue = newValue
-  changed.valueSource.current = source
+  changed.valueSource = source
   changed.takenCount += 1
 }
 
@@ -205,7 +204,7 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>>(
   // biome-ignore lint/correctness/useExhaustiveDependencies: the initial value is taken with the visit only; consumers pass inline objects that are new on every render.
   const keyRecord = useMemo(() => {
     // The one place that writes the key and the visit scope, so no definition can leave a record out of step with
-    // its hook's arguments. The record starts without a run, which only `useVisitRun` opens.
+    // its hook's arguments. The record starts without a run, which only `useStorageHandler` opens.
     const record = Object.assign(createRecord(), {
       key,
       visitStorage: visitScope.visitStorage,
@@ -290,7 +289,7 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>>(
       const newValue = shouldStartFromRecord
         ? getNewValue<ValueOf<R>>(newState, target.latestValue)
         : persistence.resolveFromStorage(target, newState)
-      const previous: PersistedValue<ValueOf<R>> = { value: target.latestValue, source: target.valueSource.current }
+      const previous: PersistedValue<ValueOf<R>> = { value: target.latestValue, source: target.valueSource }
 
       applyValue(target, newValue, CALLER_SOURCE)
 

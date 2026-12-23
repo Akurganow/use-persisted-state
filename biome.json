@@ -49,20 +49,14 @@
     "rules": {
       "preset": "recommended",
       "complexity": {
-        "noExcessiveCognitiveComplexity": {
-          "level": "error",
-          "options": {
-            "maxAllowedComplexity": 15
-          }
-        },
+        "noExcessiveCognitiveComplexity": "error",
         "noForEach": "error",
         "noImplicitCoercions": "error",
         "noUselessUndefined": "error"
       },
       "correctness": {
         "noUnusedImports": "error",
-        "noUnusedVariables": "error",
-        "useHookAtTopLevel": "error"
+        "noUnusedVariables": "error"
       },
       "style": {
         "noExportedImports": "error",

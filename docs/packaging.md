@@ -104,8 +104,8 @@ handed back `module.exports` — an object, not the function — and
 tested. Routing `import` to the wrapper for all runtimes fixes it, and cannot reintroduce the
 dual-package hazard because the wrapper is not a second copy.
 
-`smoke-consumer.mjs` locks this down: it asserts that a listener registered through `import` fires on a
-write made through `require`.
+`smoke-consumer.mjs` locks this down: it asserts that every export of a documented entry point is the same object
+through `import` and through `require`.
 
 ### The wrappers do not rely on a default import of CommonJS
 
@@ -170,10 +170,10 @@ without need, not an argument against the map. The map is also what makes a deli
 closure possible at a future major; without it there is no mechanism at all.
 
 **Version 3.0.0 keeps the pattern, but not the old call shapes of the internal utilities.** The
-`./lib/*` pattern stays in the map. `lib/utils/get-persisted-value` and `lib/utils/use-storage-handler`
-changed their exports and parameters. Version 3.0.0 also deleted
-`lib/utils/use-isomorphic-layout-effect`. That path no longer resolves although the map is unchanged,
-which is an exception to the rule above. The
+`./lib/*` pattern stays in the map. `lib/utils/get-persisted-value`, `lib/utils/extension-storage`,
+`lib/utils/storage-event-router` and `lib/utils/use-storage-handler` changed their exports or parameters.
+Version 3.0.0 also deleted `lib/utils/use-isomorphic-layout-effect`. That path no longer resolves
+although the map is unchanged, which is an exception to the rule above. The
 [migration section of the README](../README.md#migrating-from-2x) names these changes.
 
 **One reason for keeping it open has since gone.** `Storage` and `AsyncStorage` used to live only

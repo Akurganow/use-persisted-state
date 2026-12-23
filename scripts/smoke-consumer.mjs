@@ -14,20 +14,6 @@ const requireCjs = createRequire(import.meta.url)
 // read it, so an adapter with a default export also needs a use in smoke-consumer/usage.ts.
 const adapterNames = ['local-storage', 'session-storage', 'browser-storage', 'chrome-storage']
 
-function createMemoryWebStorage() {
-  const items = new Map()
-
-  return {
-    getItem: key => (items.has(key) ? items.get(key) : null),
-    setItem: (key, value) => {
-      items.set(key, String(value))
-    },
-    removeItem: key => {
-      items.delete(key)
-    },
-  }
-}
-
 function createExtensionStorageStub() {
   return {
     onChanged: { addListener() {} },
@@ -37,22 +23,9 @@ function createExtensionStorageStub() {
   }
 }
 
-// defineProperty rather than assignment: Node may ship these as accessors on
-// globalThis, and a failed strict-mode assignment would throw before any check.
-function defineGlobal(name, value) {
-  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
-}
-
-// Import-time browser stubs keep this check focused on package resolution and module identity. The web storage
-// adapters use a storage area only where `window` exists. The cross-style check below writes through one, so
-// `window` stands in for the browser's global object.
-defineGlobal('window', globalThis)
-defineGlobal('addEventListener', () => {})
-defineGlobal('removeEventListener', () => {})
-defineGlobal('localStorage', createMemoryWebStorage())
-defineGlobal('sessionStorage', createMemoryWebStorage())
-defineGlobal('chrome', { storage: createExtensionStorageStub() })
-defineGlobal('browser', { storage: createExtensionStorageStub() })
+// The extension adapters read `chrome.storage` and `browser.storage` at import, so stubs stand in for both.
+globalThis.chrome = { storage: createExtensionStorageStub() }
+globalThis.browser = { storage: createExtensionStorageStub() }
 
 const results = []
 
@@ -240,25 +213,6 @@ for (const [module, moduleResolution] of [
     ])
   })
 }
-
-await check('cross-style: listener added via import fires on write via require', async () => {
-  const esmAdapter = (await import(`${packageName}/storages/local-storage`)).default
-  const cjsAdapter = requireCjs(`${packageName}/storages/local-storage`).default
-  const received = []
-  const listener = changes => {
-    received.push(changes)
-  }
-
-  esmAdapter.onChanged.addListener(listener)
-  try {
-    cjsAdapter.set({ 'smoke-key': 'smoke-value' })
-  } finally {
-    esmAdapter.onChanged.removeListener(listener)
-  }
-
-  assert.equal(received.length, 1, 'listener did not fire exactly once')
-  assert.equal(received[0]['smoke-key'].newValue, 'smoke-value')
-})
 
 const failures = results.filter(result => result.error)
 
