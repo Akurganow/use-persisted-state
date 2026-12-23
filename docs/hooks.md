@@ -229,7 +229,7 @@ another hook has stored since that render.
 This concerns you only if you pass an updater from a listener that you added to the storage or to `window`.
 
 - On a bundled adapter, the hooks receive a change before your listeners do. The updater starts from that
-  change.
+  change or a newer one.
 - A listener on a custom adapter, or a `storage` handler on `window`, can run before the hook receives the
   change. The updater then starts from the value before the change, so pass the new value itself.
 

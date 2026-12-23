@@ -152,22 +152,22 @@ interface StorageChange {
 }
 ```
 
-`changes` maps each changed storage key to its old and new values. `newValue` is the string that the change
-stored.
+`changes` maps each changed storage key to its old and new values. `newValue` is the string that the key now
+holds.
 
 An absent or `null` `newValue` reports a removal. The library then resets every affected hook to its latest
 initial value, and never looks at `oldValue`. So report a removal only when the hooks should reset.
 
-A report may arrive late, when the storage already holds another value. The hooks then take the value that the
-storage holds. After a late report of a removal they reset first.
+A synchronous storage whose reports can arrive late has to report the value it holds now. `usePersistedState`
+takes each reported value as it is, so a late report can take a hook back to an older value.
 
 #### Report every change that others make
 
 A definition passes its own writes and removals to its hooks, so you need not report them. No order is required
 between a write and its report, if you do report it.
 
-Report every other change that remains in storage, at any time once `get` reflects it. A write by another
-definition is such a change, even when it goes through your `set`.
+Report every other change that remains in storage, sooner or later. A write by another definition is such a
+change, even when it goes through your `set`.
 
 #### Call every listener
 
@@ -183,7 +183,7 @@ Deliver changes to listeners in the order the writes happened. A write that a li
 other listeners after the change being delivered.
 
 An adapter that delivers that write at once makes it reach the later listeners first. The older change reaches
-them last, so a listener that uses `newValue` ends on a value that storage no longer holds.
+them last, so a hook among them shows a value that storage no longer holds.
 
 A listener that writes must stop once the entry holds what it wants. The [example](#example) queues such a write
 and caps a delivery, as the bundled web storage adapters do.
@@ -473,13 +473,11 @@ The definition does not drop that report in two cases, because another writer ma
 - another report arrived during an asynchronous write or removal;
 - the first hook began to listen during it.
 
-Two own writes can succeed before the backend reports the first. That report does not match the second value, so the
-definition reads the entry. It finds the second value, and the hooks keep it. This happens in three cases:
+Two own writes can succeed before the backend reports the first. The hooks then show the first value again, then the
+second. It happens when a synchronous backend reports after `set` returns.
 
-- A synchronous backend reports after `set` returns.
-- A listener on a bundled web storage adapter calls a setter twice during one delivery. The adapter holds both
-  reports until the delivery ends.
-- An `AsyncStorage` reports the first write late.
+When both reports arrive in one task, React renders the hooks once, with the second value. On an `AsyncStorage`,
+the check of that late report finds the second value.
 
 ### How is a report checked on an `AsyncStorage`?
 
@@ -524,10 +522,7 @@ too, and that hook keeps its value.
 
 ### When does the library read again?
 
-The entry is read for each report of it, except a report of a write still under way and one that the definition
-drops as its own.
-
-A synchronous storage is also read just before a hook starts to listen. The first read happens during render,
+A synchronous storage is read once more just before a hook starts to listen. The first read happens during render,
 so a change made between the two reached no listener.
 
 - A `get` that throws there fails the mount, without leaving a listener registered.
@@ -575,9 +570,8 @@ The order also decides where an updater passed from your listener starts: see th
 updaters](hooks.md#from-a-change-listener) and [asynchronous
 updaters](hooks.md#when-another-writer-changes-the-entry).
 
-The bundled web storage adapters queue a change written during a delivery of the same storage. A write or clear
-through a definition still reaches that definition's listening hooks at once. The other listeners get it in
-queue order.
+The bundled web storage adapters queue a change written during a delivery of the same storage, but only for your
+listeners. The library's own hook listeners take it at once.
 
 The extension adapters call their listeners only from the browser's own `onChanged` event, never inside their own
 `set` or `remove`. So a write inside their listeners does not nest a delivery.
@@ -592,11 +586,11 @@ On the bundled web storage adapters, the call that started a delivery throws the
 delivered. For another document's change, that call is the browser's `storage` event, so the global error handler
 gets them.
 
-A write made inside a listener there throws none of those listener errors. It still throws an error from the
+A write made inside a listener there throws none of your listeners' errors. It still throws an error from the
 write itself, such as a quota error.
 
-A clear through a definition inside such a listener throws what that definition's hooks threw while they reset. A
-write does not make them throw, because the library's hook listeners never throw on a stored value.
+A clear or a removal inside such a listener throws what the hooks threw while they reset. A write does not make
+them throw, because the library's hook listeners never throw on a stored value.
 
 [When a write fails](hooks.md#when-a-write-fails) covers what the hooks show.
 
@@ -605,5 +599,5 @@ write does not make them throw, because the library's hook listeners never throw
 The bundled web storage adapters report every `set`, even one that leaves the value as it was. So such a listener
 would never let a delivery end.
 
-Once listeners have written more than 100 changes during one delivery, these adapters drop the rest. They then
-throw an error that names the cause.
+Once listeners have written more than 100 changes during one delivery, these adapters drop the rest for your
+listeners, and throw an error that names the cause. The library's own hooks have received every change.

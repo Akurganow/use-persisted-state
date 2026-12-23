@@ -10,7 +10,7 @@ import type { KeyRecord, UnscopedKeyRecord } from './use-key-record-state'
 import getNewItem from './get-new-item'
 import { readPersistedValue, readUpdaterStart } from './get-persisted-value'
 import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
-import { createEntryFeed, type ReportChecks } from './entry-feed'
+import { createEntryFeed } from './entry-feed'
 
 interface SyncPersistence {
   persist: <T>(target: KeyRecord<T>, value: T, onReported?: () => void) => void
@@ -51,6 +51,7 @@ function throwAsynchronousStorage(method: 'get' | 'remove', promise: PromiseLike
 function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
   const entryKey = toEntryKey(name)
   const visitScope: VisitScope = { visitStorage: storage, visitEntry: entryKey }
+  const feed = createEntryFeed(storage, entryKey)
 
   // One parser per definition, so the hooks that share the entry parse it once.
   const parseEntry = createEntryParser()
@@ -69,19 +70,6 @@ function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
 
     return items[entryKey]
   }
-
-  const checkReport: ReportChecks['checkReport'] = (reported, pass) => {
-    // A removal goes first, because an entry written since can lack a hook's key.
-    if (reported === undefined) pass(undefined)
-
-    // Read after the reset, because an `initialValue` function can write. Without an entry there is nothing to pass: the
-    // removal that the read found reaches the hooks on its own.
-    const stored = readEntry()
-
-    if (stored !== undefined) pass(stored)
-  }
-
-  const feed = createEntryFeed(storage, entryKey, { checkReport })
 
   const removeEntry = (): void => {
     const removal: unknown = storage.remove(entryKey)

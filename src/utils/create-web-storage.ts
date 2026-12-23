@@ -78,9 +78,9 @@ export default (storage: globalThis.Storage | undefined): Storage => {
         return
       }
 
-      // The event is a queued task, so a newer write may have landed since. The event's own value would then take a
-      // listener back to an older one, so listeners get the value the area holds now. Dropping the event would lose
-      // data: until the newer write's event arrives, an updater would start from the value before both writes.
+      // The event is a queued task, so a newer write may have landed since. The event's own value would then take the
+      // hooks back to an older one, so they get the value the area holds now. Dropping the event would lose data: until
+      // the newer write's event arrives, an updater would start from the value before both writes.
       const newValue = storage.getItem(key)
 
       if (newValue !== null) recordAndFire({ [key]: { oldValue: change.oldValue, newValue } })

@@ -8,7 +8,7 @@ import type { Storage as StorageAdapter, StorageChange } from '../../../src/@typ
 import { createChangeListeners } from '../../helpers/create-change-listeners'
 import { catchThrown } from '../../helpers/outcomes'
 import { renderUnderActivity } from '../../helpers/render-harness'
-import { createFakeSyncStorage, setupSync } from './fixtures'
+import { setupSync } from './fixtures'
 
 const LateReportHolder = ({ definition, itemKey }: { definition: PersistedStateDefinition; itemKey: string }) => {
   const [count] = usePersistedState(definition, itemKey, 0)
@@ -702,68 +702,6 @@ describe("a clear's late report after a set that failed without writing", () => 
   })
 })
 
-test('a storage that reports a set before it stores it leaves the hook on the set', () => {
-  const { listeners, onChanged } = createChangeListeners()
-  const { fakeStorage, set, stored } = createFakeSyncStorage({ 'persisted_state_hook:early-report': '{"a":5}' })
-  const definition = definePersistedState('early-report', { ...fakeStorage, onChanged })
-  const { result } = renderHook(() => usePersistedState(definition, 'a', 0))
-
-  set.mockImplementationOnce(items => {
-    for (const [key, newValue] of Object.entries(items))
-      for (const listener of listeners) listener({ [key]: { newValue } })
-
-    Object.assign(stored, items)
-  })
-  act(() => result.current[1](6))
-
-  expect(result.current[0]).toBe(6)
-})
-
-describe('a report that is older than what the storage holds', () => {
-  test.each([
-    ['a value', { reported: '{"a":5,"b":5}', shown: { a: 6, b: 5 } }],
-    ['a removal', { reported: undefined, shown: { a: 6, b: 0 } }],
-  ])('leaves the hook on its newer set, when it is of %s', (_name, { reported, shown }) => {
-    const entryKey = 'persisted_state_hook:late-report'
-    const { listeners, onChanged } = createChangeListeners()
-    // This storage reports nothing itself. The case hands out the report.
-    const { fakeStorage, stored } = createFakeSyncStorage({ [entryKey]: '{"a":5,"b":5}' })
-    const definition = definePersistedState('late-report', { ...fakeStorage, onChanged })
-    const hookA = renderHook(() => usePersistedState(definition, 'a', 0))
-    const hookB = renderHook(() => usePersistedState(definition, 'b', 0))
-
-    // Another writer removed the entry, or stored it again, just before the set.
-    if (reported === undefined) delete stored[entryKey]
-
-    act(() => hookA.result.current[1](6))
-    act(() => {
-      for (const listener of listeners) listener({ [entryKey]: { newValue: reported } })
-    })
-
-    expect({ a: hookA.result.current[0], b: hookB.result.current[0] }).toEqual(shown)
-  })
-
-  test.each([
-    ['a value and then undefined', [5, undefined]],
-    ['undefined, a value and undefined again', [undefined, 6, undefined]],
-  ])('keeps undefined, when a storage listener sets %s', (_name, values) => {
-    const definition = definePersistedState('late-undefined', storage)
-    const { result } = renderHook(() => usePersistedState<number | undefined>(definition, 'a', 0))
-    const setAll = (): void => {
-      storage.onChanged.removeListener(setAll)
-      for (const value of values) result.current[1](value)
-    }
-
-    storage.onChanged.addListener(setAll)
-    onTestFinished(() => storage.onChanged.removeListener(setAll))
-
-    act(() => result.current[1](7))
-
-    expect(localStorage.getItem('persisted_state_hook:late-undefined')).toBe('{}')
-    expect(result.current[0]).toBeUndefined()
-  })
-})
-
 // Each definition's feed listens to the whole storage, so it must pass over another entry's change.
 describe('a change to another entry of the same storage', () => {
   test("leaves the hook alone and does not fail the other definition's write", () => {
@@ -1043,8 +981,8 @@ describe('a listener that writes while a change is delivered', () => {
     storage.onChanged.addListener(writer)
 
     try {
-      // The hook mounts after the writer, yet the notifier reaches the hook first. The writer's change waits in the
-      // queue and reaches the hook after the hook has taken the delivered change.
+      // The hook mounts after the writer, yet the notifier reaches the hook first. The writer's change then reaches the
+      // hook at once.
       const { result } = renderHook(() => usePersistedState(definition, 'a', 'initial'))
 
       act(trigger)
@@ -1055,7 +993,7 @@ describe('a listener that writes while a change is delivered', () => {
     }
   }
 
-  test("delivers the writer's queued replacement to a hook, when the change is a removal", () => {
+  test("delivers the writer's replacement to a hook, when the change is a removal", () => {
     localStorage.setItem(entryKey, JSON.stringify({ a: 'stored' }))
 
     const { shown, stored } = renderAfterWriter(
@@ -1067,7 +1005,7 @@ describe('a listener that writes while a change is delivered', () => {
     expect(shown).toBe('replacement')
   })
 
-  test("delivers the writer's queued replacement to a hook, when the change is an update", () => {
+  test("delivers the writer's replacement to a hook, when the change is an update", () => {
     const updated = JSON.stringify({ a: 'updated' })
 
     localStorage.setItem(entryKey, JSON.stringify({ a: 'stored' }))
@@ -1111,6 +1049,56 @@ describe('a listener that writes while a change is delivered', () => {
     } finally {
       storage.onChanged.removeListener(incrementOnFive)
     }
+  })
+
+  test.each([
+    ['a value and then undefined', [5, undefined]],
+    ['undefined, the value of the write under way and undefined again', [undefined, 7, undefined]],
+  ])('keeps undefined, when a storage listener sets %s', (_name, values) => {
+    const { result } = renderHook(() => usePersistedState<number | undefined>(definition, 'a', 0))
+    const setAll = (): void => {
+      storage.onChanged.removeListener(setAll)
+      for (const value of values) result.current[1](value)
+    }
+
+    storage.onChanged.addListener(setAll)
+    onTestFinished(() => storage.onChanged.removeListener(setAll))
+
+    act(() => result.current[1](7))
+
+    expect(localStorage.getItem(entryKey)).toBe('{}')
+    expect(result.current[0]).toBeUndefined()
+  })
+
+  test('takes the hooks of every definition to what an initialValue function stores while a removal resets them', () => {
+    const otherDefinition = definePersistedState('writer', storage)
+    const stored = JSON.stringify({ a: 9 })
+    const received: unknown[] = []
+    const listener = (changes: { [key: string]: StorageChange }): void => {
+      received.push(changes[entryKey]?.newValue)
+    }
+    let isRemoved = false
+
+    localStorage.setItem(entryKey, JSON.stringify({ a: 1 }))
+
+    const first = renderHook(() =>
+      usePersistedState(definition, 'a', () => {
+        if (isRemoved) storage.set({ [entryKey]: stored })
+
+        return 0
+      }),
+    )
+    const second = renderHook(() => usePersistedState(otherDefinition, 'a', 0))
+
+    storage.onChanged.addListener(listener)
+    onTestFinished(() => storage.onChanged.removeListener(listener))
+    act(() => {
+      isRemoved = true
+      storage.remove(entryKey)
+    })
+
+    expect([first.result.current[0], second.result.current[0]]).toEqual([9, 9])
+    expect(received).toEqual([null, stored])
   })
 
   test("makes a clear inside the listener throw what the definition's hooks throw while they reset", () => {

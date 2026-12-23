@@ -19,8 +19,8 @@ import { buildSyncDefinitionOnce } from './utils/sync-definition'
  * the definition delivers the removal itself. A storage that reports the removal passes it on only if it rethrows its
  * listeners' errors, as the bundled web storage adapters do, together with what their other listeners throw. One
  * error arrives as it is, several as an `AggregateError`, nested as `docs/storage-api.md` describes.
- * @throws Inside a change listener of a bundled web storage adapter, only what the definition's hooks throw while
- * they reset. The call that started that delivery throws the other listeners' errors.
+ * @throws Inside a change listener of a bundled web storage adapter, only what hooks throw while they reset. The call
+ * that started that delivery throws the other listeners' errors.
  */
 export default function clearPersistedState(definition: PersistedStateDefinition): void
 /**
