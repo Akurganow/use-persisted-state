@@ -6,7 +6,7 @@ import type { Storage as StorageAdapter } from '../../../src/@types/storage'
 import type { PersistedStateDefinition } from '../../../src/@types/hook'
 import { createChangeListeners } from '../../helpers/create-change-listeners'
 import { catchThrown } from '../../helpers/outcomes'
-import { setupSync } from './fixtures'
+import { createFakeSyncStorage, setupSync } from './fixtures'
 
 // `getDerivedStateFromError` is static and has no props, so the boundary reports into this array.
 const caughtErrors: unknown[] = []
@@ -172,6 +172,26 @@ describe('write failures', () => {
     expect(result.current[0]).toBe('initial')
   })
 
+  test.each([
+    ['the value held before the set, when that change lacks the key', '{"alpha":"theirs"}', 'initial'],
+    ['the value of that change, when it has the key', '{"gamma":"theirs"}', 'theirs'],
+  ])("after a set reports another writer's change and fails, shows %s", (_name, theirEntry, shown) => {
+    const failure = new Error('write conflict')
+    const { fakeStorage, set } = createFakeSyncStorage()
+    const { listeners, onChanged } = createChangeListeners()
+    const definition = definePersistedState('conflict', { ...fakeStorage, onChanged })
+    const { result, writeRequested } = mountOnGamma(definition, 'initial')
+
+    set.mockImplementationOnce(() => {
+      for (const listener of listeners) listener({ 'persisted_state_hook:conflict': { newValue: theirEntry } })
+
+      throw failure
+    })
+
+    expect(writeRequested()).toBe(failure)
+    expect(result.current[0]).toBe(shown)
+  })
+
   test('rolls back to the value held before the set, and keeps that object when another hook writes', () => {
     const definition = definePersistedState('rollback', localStorageAdapter)
 
@@ -227,18 +247,19 @@ describe('write failures', () => {
     expect(readEntry()).toEqual({ a: 11 })
   })
 
-  test('keeps a value a landed write left, when a change listener throws', () => {
+  test.each([
+    ['a number', 7, '{"a":7}'],
+    ['undefined', undefined, '{}'],
+  ])('keeps %s after a landed write, when a change listener throws', (_name, newValue, landedEntry) => {
     const definition = definePersistedState('rollback', localStorageAdapter)
 
     localStorage.setItem(rollbackEntryKey, JSON.stringify({ a: 5 }))
 
-    const { result } = renderHook(() => usePersistedState<number>(definition, 'a', 0))
+    const { result } = renderHook(() => usePersistedState<number | undefined>(definition, 'a', 0))
     const listenerError = new Error('listener failed')
     let thrownBySetter: unknown
 
-    // A listener on the adapter, as another component's hook would be, that fails once the write has landed.
-    // The adapter reports the hook's own write, and the hook takes that report.
-    // The rollback then sees a newer value than the set took, so it does nothing.
+    // The adapter calls this listener after the write has landed, then rethrows its error from `set`.
     const failingListener = (): void => {
       throw listenerError
     }
@@ -247,12 +268,12 @@ describe('write failures', () => {
     onTestFinished(() => localStorageAdapter.onChanged.removeListener(failingListener))
 
     act(() => {
-      thrownBySetter = catchThrown(() => result.current[1](7))
+      thrownBySetter = catchThrown(() => result.current[1](newValue))
     })
 
     expect(thrownBySetter).toBe(listenerError)
-    expect(result.current[0]).toBe(7)
-    expect(localStorage.getItem(rollbackEntryKey)).toBe('{"a":7}')
+    expect(result.current[0]).toBe(newValue)
+    expect(localStorage.getItem(rollbackEntryKey)).toBe(landedEntry)
   })
 
   test('propagates a backend remove failure unchanged', () => {

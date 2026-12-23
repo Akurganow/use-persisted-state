@@ -117,7 +117,7 @@ hold. If the asynchronous hook still has no value for its key, the updater waits
 
 This part concerns you only if you add your own listeners to a bundled web storage adapter. A setter then also
 throws what a listener throws, after every listener has run. The write itself has succeeded. A hook that
-listens keeps the new value, except one that JSON omits, such as `undefined`.
+listens keeps the new value.
 
 - Several listener errors arrive as one `AggregateError`.
 - A setter called inside a listener of the same storage throws none of the listener errors. The call that

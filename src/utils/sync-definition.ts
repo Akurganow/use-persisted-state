@@ -13,7 +13,7 @@ import { createEntryParser, type ParseEntry } from './parse-persisted-entry'
 import { createEntryFeed } from './entry-feed'
 
 interface SyncPersistence {
-  persist: <T>(target: KeyRecord<T>, value: T) => void
+  persist: <T>(target: KeyRecord<T>, value: T, onReported?: () => void) => void
   persistUncommitted: <T>(record: KeyRecord<T>, newState: React.SetStateAction<T>) => void
   resolveFromStorage: <T>(target: KeyRecord<T>, newState: React.SetStateAction<T>) => T
 }
@@ -94,10 +94,10 @@ function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
   }
 
   // Read after any updater ran, so a write the updater made to another key survives.
-  const persist = <T>(target: KeyRecord<T>, value: T): void => {
+  const persist = <T>(target: KeyRecord<T>, value: T, onReported?: () => void): void => {
     const item = getNewItem<T>(target.key, readEntry(), value)
 
-    feed.writeSync(item, () => storage.set({ [entryKey]: item }))
+    feed.writeSync(item, () => storage.set({ [entryKey]: item }), onReported)
   }
 
   // Only an updater needs what storage holds.

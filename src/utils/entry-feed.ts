@@ -19,8 +19,11 @@ export interface EntryFeed {
    * or the feed cannot match the backend's report of it. The feed throws what the hooks threw while it delivered,
    * after `write` has landed. By the invariant `createStorageHandler` keeps, only a removal makes the library's hooks
    * throw, so a set's caller never takes such an error for a failed write.
+   *
+   * `write` can throw after it stored `written`: a bundled web adapter rethrows what its listeners threw. When a report
+   * of `written` reached the hooks during the call, the feed calls `onReported`, even if `write` throws.
    */
-  writeSync: (written: string | undefined, write: () => void) => void
+  writeSync: (written: string | undefined, write: () => void, onReported?: () => void) => void
   /**
    * As `writeSync`, for a backend call that settles later: the feed delivers after the call resolves. A backend report
    * that carries `written` and arrives during the call is held on the write, because it may be a late report of an
@@ -168,7 +171,7 @@ export function createEntryFeed(
       // the call settles: the delivery stands for it if the write lands, and it is checked if the write fails.
       if (pending.isAsync) return
 
-      // During a synchronous call only its own write can be reported. It stands in for the delivery.
+      // During a synchronous call this report is its own write's. It stands in for the delivery.
       break
     }
 
@@ -201,14 +204,21 @@ export function createEntryFeed(
 
   // Both helpers run `deliver` as soon as the write is no longer pending. In `runAsync` that is the same continuation,
   // so a report that reaches the feed after the write settles either marks the write as reported or finds it
-  // delivered. `runSync` takes `deliver` too, so the two helpers keep one shape.
-  const runSync = (written: string | undefined, write: () => void, deliver: (pending: PendingWrite) => void): void => {
+  // delivered.
+  const runSync = (
+    written: string | undefined,
+    write: () => void,
+    deliver: (pending: PendingWrite) => void,
+    onReported?: () => void,
+  ): void => {
     const pending = begin(written, false)
 
     try {
       write()
     } finally {
       pendingWrites.delete(pending)
+
+      if (pending.isReported) onReported?.()
     }
 
     deliver(pending)
@@ -221,8 +231,8 @@ export function createEntryFeed(
   ): Promise<void> => {
     // The write changes the entry, and its landing reaches the hooks without a check. So another writer's store of the
     // value the hooks show must be checked during the write, not dropped as the earlier write's echo. The cost: a late
-    // echo that arrives during the write is checked too, with one read. A synchronous write keeps the slot: during its
-    // call only its own report can arrive, and a write that throws must leave the earlier echo awaited.
+    // echo that arrives during the write is checked too, with one read. A synchronous write keeps the slot, because a
+    // write that throws must leave the earlier echo awaited.
     awaitingEcho = undefined
 
     const pending = begin(written, true)
@@ -276,8 +286,8 @@ export function createEntryFeed(
       },
       hasListener: listener => hooks.onChanged.hasListener(listener),
     },
-    writeSync(written, write) {
-      runSync(written, write, deliverOwnWrite)
+    writeSync(written, write, onReported) {
+      runSync(written, write, deliverOwnWrite, onReported)
     },
     writeAsync(written, write) {
       return runAsync(written, write, deliverOwnWrite)
