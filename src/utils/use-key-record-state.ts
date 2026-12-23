@@ -57,7 +57,7 @@ export type SetterPersistence<R extends KeyRecord<unknown>> = DirectPersistence<
  * record held. That needs no read, because the record holds what storage held at the hook's last read or storage report.
  */
 export interface DirectPersistence<R extends KeyRecord<unknown>> {
-  /** Calls `onReported` when the backend reported this write, which has then landed even if `persist` throws. */
+  /** Calls `onReported` when the backend reported the entry this write stores: storage holds it even if this throws. */
   persist: (target: R, value: ValueOf<R>, onReported: () => void) => void
   /** Writes for a visit the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => void
