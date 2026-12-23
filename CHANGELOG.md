@@ -1,5 +1,156 @@
 # Changelog
 
+## [3.0.0](https://github.com/Akurganow/use-persisted-state/compare/v2.0.1...v3.0.0) (2026-12-23)
+
+### ⚠ BREAKING CHANGES
+
+* `UsePersistedState<T>` now types the synchronous hook,
+  whose setter returns `void`. Type an asynchronous hook with the new
+  `UseAsyncPersistedState<T>`. The default export and the factories
+  return these narrower types. When the storage of the named
+  `createPersistedState` returns a promise from `get` or `remove`, its
+  hook or `clear` throws a `TypeError`. The default export,
+  `createPersistedState` and `createAsyncPersistedState` are deprecated.
+  Use `definePersistedState` with `usePersistedState` or
+  `useAsyncPersistedState`.
+* a bundled adapter now calls every change listener even after
+  one throws. When several throw, it rethrows an `AggregateError` of their errors
+  in listener order, where it rethrew the first listener's error before. A direct
+  multi-key write to a web storage adapter that fails partway notifies the keys
+  that landed. When that notification throws too, it throws an `AggregateError`
+  with the write error first.
+* a component can call a deprecated factory during
+  render with a new name or another storage. Its hook now shows, follows
+  and writes the entry of that name in that storage. In 2.x the hook went
+  on writing the entry it started with, and the asynchronous hook went on
+  showing the value of that entry. A factory called during render with a
+  storage object created on every render now makes its hook throw "Maximum
+  update depth exceeded". Create the storage once.
+  `lib/utils/use-storage-handler` takes no `storageKey` argument.
+* a component that calls a deprecated factory of a synchronous
+  storage during render no longer reads its entry again on every render. The hook
+  misses a value that the storage did not report, for example one that code in the
+  same tab wrote with `localStorage.setItem`, and its next updater replaces that
+  value. A hook created at module scope always did so.
+* a custom storage's `onChanged.removeListener` must do
+  nothing for a listener that is not registered. The hooks no longer ask
+  `hasListener` before removing their listener on cleanup.
+* a failed async write no longer reads the entry again.
+  The hook drops the set and shows its confirmed value with its other
+  pending sets replayed, and the setter rejects with the write error. It
+  never rejects with an AggregateError. An async updater can run more
+  than once per set: to show it, on each value confirmed while it is
+  pending, and at its write's turn. An updater given before the hook has
+  a value is shown once the hook has one. A write queued after a report
+  check waits for that check's read. A landed write shows the stored
+  item, also while <Activity> hides the hook.
+* a failed write rolls back. A synchronous hook shows the
+  value it held before the set. An asynchronous hook reads the entry again
+  and shows what storage holds before its setter rejects. If that read
+  fails too, the hook shows the value it held before the set, and the
+  setter rejects with an AggregateError, write error first. Version 2 left
+  the failed value on screen. To keep the user's input, catch the setter's
+  error and keep that input in your own state.
+* a write made inside a storage change listener now
+  reaches the later listeners after the change being delivered. The outer
+  write throws the errors that listeners throw on the nested change, and
+  the nested write throws none. A listener that writes more than 100
+  changes during one delivery now gets an Error from the outer write,
+  where the old recursion overflowed the stack with a RangeError. Catch
+  listener errors around the outer write, and stop writing from a listener
+  once the entry holds what it wants.
+* clearPersistedState reads the entry before it removes
+  it. A read that fails removes nothing, and a synchronous storage whose
+  get returns a promise makes it throw before any removal is issued.
+  Inside a change listener of a bundled web storage adapter, a clear
+  through a definition throws what that definition's hooks threw while
+  they reset. Several hook errors arrive as one AggregateError nested
+  inside the outer one.
+* On an asynchronous backend, an updater given before
+  the hook has a value for its key, at mount or after a key change, waits
+  for storage and starts from what it holds, or from initialValue when it
+  holds nothing. It is shown when its queued write runs, not at once.
+  Sets made while it waits apply in call order. If reading storage fails,
+  the waiting set is not shown and its promise rejects.
+* On an asynchronous backend, setting the value a hook
+  already holds can run the component once more; its children and
+  effects still do not run. A key change can cost one more commit. An
+  updater given to a setter for a key the hook does not show runs after
+  the factory's earlier writes have landed, and starts from storage or
+  from that key's initialValue, not from the hook's memory.
+* requires React 19 or later and Node 24 or later. The
+  `react-dom` peer dependency is removed. On React 16.8 to 18, use
+  version 2. In a renderer with no `window`, such as Ink, two of the
+  hooks' internal effects now run as layout effects instead of passive
+  ones. The package expects a modern browser and uses current built-ins
+  such as `Object.hasOwn` without polyfills.
+* the bundled web storage adapters drop a keyed
+  `storage` event whose `newValue` the area does not hold when the event
+  arrives. A synthesized event reaches the adapter's listeners only when
+  the area holds what it reports: write its `newValue` first, or remove
+  the key for a removal.
+* the local-storage and session-storage adapters are inert
+  without a `window`. They read back nothing and discard every write, even where
+  the runtime defines `localStorage` or `sessionStorage`. Node 26.10.0 defines
+  `sessionStorage`, and `localStorage` with `--localstorage-file`. Tests that
+  stub only those globals need a DOM environment such as jsdom.
+* the root entry point now needs a bundler that reads
+  `exports`. Webpack 4 and Browserify can no longer bundle it.
+* three modules under `lib/utils/` change in 3.0.0.
+  `lib/utils/get-persisted-value` has no default export, and its
+  `readPersistedValue` requires a parser. `lib/utils/use-storage-handler`
+  takes no `storage` argument. It requires `valueSource` and an options
+  object with `parseEntry` and `changes`, and it takes `readEntry` in that
+  object.
+  `lib/utils/use-isomorphic-layout-effect` is gone, so its path no longer
+  resolves.
+
+### Features
+
+* add a module-level hook API and deprecate the factories ([#1041](https://github.com/Akurganow/use-persisted-state/issues/1041)), closes [#1001](https://github.com/Akurganow/use-persisted-state/issues/1001) [#1002](https://github.com/Akurganow/use-persisted-state/issues/1002) [#1004](https://github.com/Akurganow/use-persisted-state/issues/1004), references [#1020](https://github.com/Akurganow/use-persisted-state/issues/1020)
+* require React 19 and Node 24 ([#1037](https://github.com/Akurganow/use-persisted-state/issues/1037)), closes [#994](https://github.com/Akurganow/use-persisted-state/issues/994), references [#996](https://github.com/Akurganow/use-persisted-state/issues/996) [#1003](https://github.com/Akurganow/use-persisted-state/issues/1003) [#1007](https://github.com/Akurganow/use-persisted-state/issues/1007) [#1022](https://github.com/Akurganow/use-persisted-state/issues/1022) [#994](https://github.com/Akurganow/use-persisted-state/issues/994) [#996](https://github.com/Akurganow/use-persisted-state/issues/996) [#1003](https://github.com/Akurganow/use-persisted-state/issues/1003) [#1007](https://github.com/Akurganow/use-persisted-state/issues/1007)
+
+### Bug Fixes
+
+* check another writer's change once per definition ([#1110](https://github.com/Akurganow/use-persisted-state/issues/1110)) ([637276a](https://github.com/Akurganow/use-persisted-state/commit/637276ad9432099608993814728eca3500ff9265)), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* decide a clear by the hooks' last change ([#1076](https://github.com/Akurganow/use-persisted-state/issues/1076)) ([63b2979](https://github.com/Akurganow/use-persisted-state/commit/63b297947349f86cfdf86b56f4249ee9b2f95e51)), closes [#1074](https://github.com/Akurganow/use-persisted-state/issues/1074), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* deliver a storage change to hooks before other listeners ([#1070](https://github.com/Akurganow/use-persisted-state/issues/1070)) ([592101a](https://github.com/Akurganow/use-persisted-state/commit/592101aaab793f4867b065dd27f24ae732fadd60)), closes [#1060](https://github.com/Akurganow/use-persisted-state/issues/1060), references [#1056](https://github.com/Akurganow/use-persisted-state/issues/1056) [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* deliver changes to storage listeners in write order ([#1059](https://github.com/Akurganow/use-persisted-state/issues/1059)), closes [#1056](https://github.com/Akurganow/use-persisted-state/issues/1056), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* deliver own writes and removals to hooks ([#1073](https://github.com/Akurganow/use-persisted-state/issues/1073)), closes [#1063](https://github.com/Akurganow/use-persisted-state/issues/1063), references [#1063](https://github.com/Akurganow/use-persisted-state/issues/1063) [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* drop a report check that a later skipped report overtook ([#1066](https://github.com/Akurganow/use-persisted-state/issues/1066)) ([d018438](https://github.com/Akurganow/use-persisted-state/commit/d0184383a922d63f2c2ad65230e444f324fabf18)), closes [#1042](https://github.com/Akurganow/use-persisted-state/issues/1042), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* drop a storage event whose value the area no longer holds ([#1075](https://github.com/Akurganow/use-persisted-state/issues/1075)) ([355fb6d](https://github.com/Akurganow/use-persisted-state/commit/355fb6d49cc4d3ecb4d44ff7534df605ccd9808d)), closes [#1072](https://github.com/Akurganow/use-persisted-state/issues/1072), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* follow the new name or storage of a deprecated factory ([#1094](https://github.com/Akurganow/use-persisted-state/issues/1094)), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* give default exports their real type under nodenext ([#1106](https://github.com/Akurganow/use-persisted-state/issues/1106)) ([e5ea0fd](https://github.com/Akurganow/use-persisted-state/commit/e5ea0fd5da3031106a224ddf612cd8a9b14b5f2c)), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* keep another tab's value between two late storage events ([#1111](https://github.com/Akurganow/use-persisted-state/issues/1111)) ([9d7962b](https://github.com/Akurganow/use-persisted-state/commit/9d7962b321ea44b9ccce17790feeaf911bf14e38)), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* keep async hook state as a log of sets ([#1077](https://github.com/Akurganow/use-persisted-state/issues/1077)) ([996dfc9](https://github.com/Akurganow/use-persisted-state/commit/996dfc9a25b853949aa1122ed3ea09a9b3e3c367)), closes [#1071](https://github.com/Akurganow/use-persisted-state/issues/1071) [#1068](https://github.com/Akurganow/use-persisted-state/issues/1068), references [#1071](https://github.com/Akurganow/use-persisted-state/issues/1071) [#1068](https://github.com/Akurganow/use-persisted-state/issues/1068) [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* keep one subscription when a definition is made during render ([#1101](https://github.com/Akurganow/use-persisted-state/issues/1101)) ([0c77805](https://github.com/Akurganow/use-persisted-state/commit/0c778051cd689912f78b2304bfefb019ff31821d)), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* keep other writers' changes that cross a slow async write ([#1108](https://github.com/Akurganow/use-persisted-state/issues/1108)) ([ba30dba](https://github.com/Akurganow/use-persisted-state/commit/ba30dbad19d178dbacb87179c3659f18e029db32)), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* keep the async hook on its committed key, and start early updaters from storage ([#1013](https://github.com/Akurganow/use-persisted-state/issues/1013)) ([0010fec](https://github.com/Akurganow/use-persisted-state/commit/0010fecc27c1b2616ee02056240e072361c6c000)), references [#991](https://github.com/Akurganow/use-persisted-state/issues/991) [#991](https://github.com/Akurganow/use-persisted-state/issues/991)
+* keep web storage adapters inert without a window or storage access ([#1054](https://github.com/Akurganow/use-persisted-state/issues/1054)), closes [#999](https://github.com/Akurganow/use-persisted-state/issues/999), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* keep web storage listeners in step when a write or listener throws ([#1055](https://github.com/Akurganow/use-persisted-state/issues/1055)), closes [#1006](https://github.com/Akurganow/use-persisted-state/issues/1006), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* leave a toJSON function out of the entry ([#1079](https://github.com/Akurganow/use-persisted-state/issues/1079)) ([3e787ea](https://github.com/Akurganow/use-persisted-state/commit/3e787eaa6983ea8816239b4924bf478bb7054871)), closes [#1078](https://github.com/Akurganow/use-persisted-state/issues/1078), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* read the entry again when a skipped report overtakes the async load ([#1067](https://github.com/Akurganow/use-persisted-state/issues/1067)) ([1441722](https://github.com/Akurganow/use-persisted-state/commit/14417227a39d788c7cedb0daa0967dc0963b8151)), closes [#1065](https://github.com/Akurganow/use-persisted-state/issues/1065), references [#1065](https://github.com/Akurganow/use-persisted-state/issues/1065) [#1065](https://github.com/Akurganow/use-persisted-state/issues/1065) [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* recognise an async storage built from Vitest mocks ([#1057](https://github.com/Akurganow/use-persisted-state/issues/1057)) ([1854ea0](https://github.com/Akurganow/use-persisted-state/commit/1854ea0fdb2d6c19580728944295c2b330387cca)), closes [#1044](https://github.com/Akurganow/use-persisted-state/issues/1044), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* reset sync hooks after a clear they learned of late ([#1107](https://github.com/Akurganow/use-persisted-state/issues/1107)) ([160d0cd](https://github.com/Akurganow/use-persisted-state/commit/160d0cd542923cc97f25cd6c3fef3c7e1ff62dd3)), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* roll back a failed write on both hooks ([#1062](https://github.com/Akurganow/use-persisted-state/issues/1062)), closes [#1011](https://github.com/Akurganow/use-persisted-state/issues/1011) [#1014](https://github.com/Akurganow/use-persisted-state/issues/1014) [#993](https://github.com/Akurganow/use-persisted-state/issues/993), references [#1011](https://github.com/Akurganow/use-persisted-state/issues/1011) [#1014](https://github.com/Akurganow/use-persisted-state/issues/1014) [#993](https://github.com/Akurganow/use-persisted-state/issues/993) [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* route a setter kept from a discarded render by when it is called ([#1069](https://github.com/Akurganow/use-persisted-state/issues/1069)) ([25466b1](https://github.com/Akurganow/use-persisted-state/commit/25466b1d7bea813908962501a1ccf92a6745e1a4)), closes [#992](https://github.com/Akurganow/use-persisted-state/issues/992) [#1012](https://github.com/Akurganow/use-persisted-state/issues/1012), references [#992](https://github.com/Akurganow/use-persisted-state/issues/992) [#1012](https://github.com/Akurganow/use-persisted-state/issues/1012) [#992](https://github.com/Akurganow/use-persisted-state/issues/992) [#995](https://github.com/Akurganow/use-persisted-state/issues/995) [#997](https://github.com/Akurganow/use-persisted-state/issues/997) [#1011](https://github.com/Akurganow/use-persisted-state/issues/1011) [#1014](https://github.com/Akurganow/use-persisted-state/issues/1014) [#995](https://github.com/Akurganow/use-persisted-state/issues/995) [#1068](https://github.com/Akurganow/use-persisted-state/issues/1068) [#995](https://github.com/Akurganow/use-persisted-state/issues/995) [#997](https://github.com/Akurganow/use-persisted-state/issues/997) [#1068](https://github.com/Akurganow/use-persisted-state/issues/1068) [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* start an updater from storage when its hook does not listen ([#1095](https://github.com/Akurganow/use-persisted-state/issues/1095)) ([ce7dd74](https://github.com/Akurganow/use-persisted-state/commit/ce7dd74b105b50452ffa2bb5159e85ddf10c409b)), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+
+### Performance Improvements
+
+* import each @plq/is check from its own subpath ([#1053](https://github.com/Akurganow/use-persisted-state/issues/1053)), closes [#1029](https://github.com/Akurganow/use-persisted-state/issues/1029), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* let bundlers drop the root exports a consumer does not use ([#1087](https://github.com/Akurganow/use-persisted-state/issues/1087)) ([0813ab7](https://github.com/Akurganow/use-persisted-state/commit/0813ab78495a09e72c71ed74b54815438fa9bb0a)), closes [#1038](https://github.com/Akurganow/use-persisted-state/issues/1038), references [#1038](https://github.com/Akurganow/use-persisted-state/issues/1038) [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* parse a shared entry once per definition, not once per hook ([#1061](https://github.com/Akurganow/use-persisted-state/issues/1061)) ([07e7e56](https://github.com/Akurganow/use-persisted-state/commit/07e7e56a219ea36af36ccd6e76c84079b93c3c95)), closes [#1005](https://github.com/Akurganow/use-persisted-state/issues/1005), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+* serialize a stored item once per entry, not once per hook ([#1064](https://github.com/Akurganow/use-persisted-state/issues/1064)) ([a9400e3](https://github.com/Akurganow/use-persisted-state/commit/a9400e30a323a07d5ec70ac0b204d972c03c0b00)), closes [#1058](https://github.com/Akurganow/use-persisted-state/issues/1058), references [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+
+### Code Refactoring
+
+* drop the old call shapes of internal helpers ([#1093](https://github.com/Akurganow/use-persisted-state/issues/1093)), references [#1037](https://github.com/Akurganow/use-persisted-state/issues/1037) [#1027](https://github.com/Akurganow/use-persisted-state/issues/1027)
+
+### Tests
+
+* close the coverage gaps from [#1015](https://github.com/Akurganow/use-persisted-state/issues/1015), [#1000](https://github.com/Akurganow/use-persisted-state/issues/1000) and [#1007](https://github.com/Akurganow/use-persisted-state/issues/1007) ([#1035](https://github.com/Akurganow/use-persisted-state/issues/1035)), references [#1034](https://github.com/Akurganow/use-persisted-state/issues/1034)
+
 ## [2.0.1](https://github.com/Akurganow/use-persisted-state/compare/v2.0.0...v2.0.1) (2026-12-22)
 
 ### Bug Fixes
