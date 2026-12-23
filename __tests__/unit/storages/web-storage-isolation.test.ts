@@ -11,7 +11,7 @@ function dispatchStorageEvent(key: string | null, area?: globalThis.Storage): vo
     return
   }
 
-  // The router drops an event whose value an adapter's area no longer holds. Both areas hold this one, so only the
+  // An event without an area reaches only the adapters whose area holds its value. Both areas hold this one, so only the
   // event's area decides which adapters it reaches.
   localStorage.setItem(key, 'value')
   sessionStorage.setItem(key, 'value')
@@ -52,6 +52,25 @@ describe('web storage adapter isolation', () => {
 
       expect(localListener).toHaveBeenCalledTimes(1)
       expect(sessionListener).not.toHaveBeenCalled()
+    })
+
+    test('an event that names no area does not reach an adapter whose area holds another value', () => {
+      // Fails if that adapter reports what its area holds, because nothing changed there.
+      const localListener = vi.fn()
+      const sessionListener = vi.fn()
+
+      localStorage.setItem('cross_tab_probe', 'local value')
+      sessionStorage.setItem('cross_tab_probe', 'value')
+      localStorageAdapter.onChanged.addListener(localListener)
+      sessionStorageAdapter.onChanged.addListener(sessionListener)
+
+      globalThis.dispatchEvent(new StorageEvent('storage', { key: 'cross_tab_probe', newValue: 'value' }))
+
+      localStorageAdapter.onChanged.removeListener(localListener)
+      sessionStorageAdapter.onChanged.removeListener(sessionListener)
+
+      expect(localListener).not.toHaveBeenCalled()
+      expect(sessionListener).toHaveBeenCalledTimes(1)
     })
 
     // Another document can clear one area and then remove a key from the other, and

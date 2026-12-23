@@ -216,7 +216,7 @@ Version 3 requires React 19 or later and Node 24 or later. [Requirements](#requi
 - The package expects a modern browser. It uses built-ins such as `Object.hasOwn` without polyfills.
 - The package root needs a bundler or test runner that reads `exports` in `package.json`. Webpack 4 and Browserify do not, so they cannot bundle it.
 - A [custom storage](#use-custom-storage)'s `onChanged.removeListener` must do nothing for a listener that is not registered. The hooks no longer call `hasListener` first.
-- The bundled web storage adapters check a `storage` event for a key against what the storage holds. They ignore an event that carries a value the storage does not hold. They always report a removal whose event names its `storageArea`, and then the value the storage holds, if it holds one. In a test, write the event's `newValue` to the storage, or remove the key for a removal, before you dispatch the event.
+- The bundled web storage adapters check a `storage` event for a key against what the storage holds. When an event names its `storageArea`, they report a removal if the event carries no value, and then the value the storage holds now, if it holds one. They ignore an event that names no `storageArea` and does not match what the storage holds. In a test, write the event's `newValue` to the storage, or remove the key for a removal, before you dispatch the event.
 
 A factory becomes a definition at module scope plus a hook that takes it.
 
