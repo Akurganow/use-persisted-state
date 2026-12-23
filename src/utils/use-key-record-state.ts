@@ -53,11 +53,12 @@ function isSameVisit(a: VisitIdentity, b: VisitIdentity): boolean {
 export type SetterPersistence<R extends KeyRecord<unknown>> = DirectPersistence<R> | LoggedPersistence<R>
 
 /**
- * For a synchronous backend: the setter shows its value at once, and a write that throws puts back what the record
- * held. That needs no read, because the record holds what storage held at the hook's last read or storage report.
+ * For a synchronous backend: the setter shows its value at once, and an unreported write that throws puts back what the
+ * record held. That needs no read, because the record holds what storage held at the hook's last read or storage report.
  */
 export interface DirectPersistence<R extends KeyRecord<unknown>> {
-  persist: (target: R, value: ValueOf<R>) => void
+  /** Calls `onReported` when the backend reported the entry this write stores: storage holds it even if this throws. */
+  persist: (target: R, value: ValueOf<R>, onReported: () => void) => void
   /** Writes for a visit the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => void
   /**
@@ -294,12 +295,17 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>>(
       applyValue(target, newValue, CALLER_SOURCE)
 
       const takenCountAfterSet = target.takenCount
+      let hasLanded = false
 
       try {
-        persistence.persist(target, newValue)
+        persistence.persist(target, newValue, () => {
+          hasLanded = true
+        })
       } catch (writeError) {
-        // A newer value that reached the record during the write, such as a set from a storage listener, is kept.
-        if (target.takenCount === takenCountAfterSet) {
+        // A reported value stays. `takenCount` alone misses one that JSON omits, such as `undefined`, because the record
+        // takes nothing from the report of its write. A newer value that reached the record during the write, such as a
+        // set from a storage listener, stays too.
+        if (!hasLanded && target.takenCount === takenCountAfterSet) {
           takeValue(target, previous.value, previous.source)
           showWhereActing(target, previous.value, dispatch, actingRecord)
         }
