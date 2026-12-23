@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.1](https://github.com/Akurganow/use-persisted-state/compare/v3.0.0...v3.0.1) (2026-12-23)
+
+### Bug Fixes
+
+* replace README examples that lose stored data ([#1119](https://github.com/Akurganow/use-persisted-state/issues/1119)) ([5d652ef](https://github.com/Akurganow/use-persisted-state/commit/5d652ef41c9ab6642eb2a2d217ac9fd8287ea1c9))
+
 ## [3.0.0](https://github.com/Akurganow/use-persisted-state/compare/v2.0.1...v3.0.0) (2026-12-23)
 
 ### ⚠ BREAKING CHANGES

@@ -1,6 +1,6 @@
 {
   "name": "@plq/use-persisted-state",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "React useState hook that persists state to localStorage, sessionStorage, chrome.storage or any custom storage",
   "type": "commonjs",
   "main": "lib/index.js",
