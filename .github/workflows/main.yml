@@ -2,9 +2,9 @@ name: Tests
 
 on:
   push:
-    branches: [ main, next ]
+    branches: [ main, dev, next ]
   pull_request:
-    branches: [ main, next ]
+    branches: [ main, dev, next ]
 
 # Every job only reads the repository. The `setup-node` npm cache uses the job's runtime token, which this
 # block does not govern.

@@ -30,7 +30,8 @@ changed; it cannot show what you rejected and why.
 
 ### Branches
 
-Work on a branch, never directly on `main` or `previous`. Names are lowercase and descriptive of the change —
+Work on a branch, never directly on `main`, `dev`, `next` or `previous`. [Branches](../../CONTRIBUTING.md#branches)
+says what each of them holds. Names are lowercase and descriptive of the change —
 `fix-null-round-trip`, not `fix-1` or `patch-2`.
 
 ### Permission is per action

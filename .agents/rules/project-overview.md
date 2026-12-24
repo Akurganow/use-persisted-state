@@ -53,7 +53,7 @@ when it re-renders, what lands in storage — is breaking even when the type sig
 Restoring an established contract is the exception: that is a patch fix even though the correction is
 observable. Newly incompatible behaviour remains breaking.
 
-Releases are cut automatically from every push to `main`, so merging a pull request is what publishes.
+Releases are cut automatically from every push to `main`, so merging a pull request into `main` is what publishes.
 The version comes from the commit messages alone: only `feat`, `feature`, `fix`, `perf`, `revert` and
 a declared breaking change earn one, and a push carrying nothing else ends in "No new version to
 release" and a green run, so dependency updates cost a no-op rather than a version.
@@ -63,7 +63,7 @@ A release that does happen runs `release-it`, which bumps the version in `packag
 publishes to npm over OIDC, and creates the GitHub release. Nobody touches the version or the
 changelog by hand; the only human action is merging.
 
-The branch `previous` holds version 2, which gets security fixes. It carries its own copies of the
+The branch `previous` holds version 2, which gets fixes. It carries its own copies of the
 release files, and its versions go to npm under the dist-tag `previous`.
 
 The release loop relies on these invariants:
