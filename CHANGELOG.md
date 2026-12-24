@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.4](https://github.com/Akurganow/use-persisted-state/compare/v3.0.3...v3.0.4) (2026-12-24)
+
+### Bug Fixes
+
+* give the hooks a nested change at once ([#1124](https://github.com/Akurganow/use-persisted-state/issues/1124)) ([120e853](https://github.com/Akurganow/use-persisted-state/commit/120e8538540bd96e2d5aa068bb58a82efc525285)), references [#1123](https://github.com/Akurganow/use-persisted-state/issues/1123)
+* start an updater from another hook's write at mount ([#1127](https://github.com/Akurganow/use-persisted-state/issues/1127)) ([c1c91d9](https://github.com/Akurganow/use-persisted-state/commit/c1c91d9400e15e162382413177997d7af27f91c8)), references [#1100](https://github.com/Akurganow/use-persisted-state/issues/1100)
+
 ## [3.0.3](https://github.com/Akurganow/use-persisted-state/compare/v3.0.2...v3.0.3) (2026-12-23)
 
 ### Bug Fixes
