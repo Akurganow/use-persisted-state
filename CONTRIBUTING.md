@@ -142,8 +142,9 @@ published. It is noise in the log, not a symptom.
 The workflow can also be started by hand from the Actions tab. With `dry-run` it prints what a release
 would do and runs none of the checks. With `retry-current` it finishes a release whose tag was pushed but
 whose npm version or GitHub release is missing. A retry builds the current head of the branch, so run it
-before other changes land. Start either on `previous`. The `npm` environment refuses any ref but `previous`
-and `main`.
+before other changes land. When a newer version is out already, leave the failed one unpublished, because
+publishing it would move the dist-tag `previous` back to it. Start either on `previous`. The `npm`
+environment refuses any ref but `previous` and `main`.
 
 ## Reporting bugs and security issues
 
