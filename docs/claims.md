@@ -16,8 +16,8 @@ defect. A change to an owner that changes a claim updates this list in the same 
   browser versions: it expects a modern browser and uses current built-ins such as `Object.hasOwn`
   without polyfills. CI runs the unit and integration suites in jsdom, the functional suite in Node, and
   the end-to-end suite in Chromium, Firefox and WebKit.
-- **Server-side rendering** needs precautions — see
-  [server-side rendering](../README.md#server-side-rendering). The library targets browsers.
+- **Server-side rendering.** A server renders the initial value, and the page hydrates without a mismatch when
+  the initial value is the same on both sides — see [rendering on a server](hooks.md#rendering-on-a-server).
 
 ## Supported entry points
 
@@ -27,29 +27,28 @@ Owner: [packaging](packaging.md).
 - The four storage adapters under `@plq/use-persisted-state/storages/`: `local-storage`,
   `session-storage`, `browser-storage` and `chrome-storage`.
 
-Each resolves under CommonJS and ES module resolution, with types for both; `npm run check:package`
-checks this in CI. The legacy `./lib/*` paths stay resolvable as a compatibility obligation, except
-`./lib/utils/use-isomorphic-layout-effect`, which 3.0.0 deleted. The `./src/*` paths resolve too, with
-the same exception, for compatibility only, and that is not a promise.
+Each resolves under CommonJS and ES module resolution, with types for both. `npm run check:package`
+checks this in CI. The old adapter paths under `./lib/storages/` stay resolvable as a compatibility
+obligation.
 
 ## Storage behaviour
 
-Owners: [How values are stored](storage-format.md) for consumers, and the
-[storage API](storage-api.md) for adapter authors.
+Owners: [How values are stored](storage-format.md) for consumers, and the [storage API](storage-api.md) for
+adapter authors.
 
 - **One entry per definition.** A definition keeps all of its keys in one storage entry,
   `persisted_state_hook:<name>`.
 - **Strings, unencrypted** — see [SECURITY.md](../SECURITY.md).
 - **Nothing is sent** — see [PRIVACY.md](../PRIVACY.md).
-- **Components stay in sync.** Hooks on the same definition and key follow each other; the
+- **Components stay in sync.** Hooks with the same storage, name and key show one value. The
   `local-storage` adapter also follows other browser tabs.
-- **Synchronous and asynchronous backends.** On an asynchronous one a hook renders its initial value
-  first and takes the stored value once it has loaded.
-- **An entry the library cannot read is not rebuilt.** One case is excepted: in extension storage
-  the bundled adapters report a non-string value as absent, and the next write replaces it — see
+- **Synchronous and asynchronous backends.** On an asynchronous one, the hooks show the initial value
+  and say that they load, until the first read of the entry has ended.
+- **An entry the library cannot read is not replaced.** The one exception is a non-string value in extension
+  storage: the bundled adapters treat it as absent, and the next set replaces it. See
   [An entry the library cannot read](storage-format.md#an-entry-the-library-cannot-read).
-- **Values follow `JSON.stringify`**, so a few do not survive it — see
-  [Values JSON cannot carry](storage-format.md#values-json-cannot-carry).
+- **Values follow `JSON.stringify`**, so a few do not survive it — see [Values JSON cannot
+  carry](storage-format.md#values-json-cannot-carry).
 
 ## Versioning
 
