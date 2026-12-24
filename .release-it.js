@@ -57,7 +57,7 @@ module.exports = {
     // Deploy-key pushes start workflows, so the release commit on `main` skips CI. On `next` it must not: it can be the
     // head of the pull request into `main`, which would then get no checks. The run it starts finds nothing to release.
     commitMessage: `chore(release): \${version}${isNext ? '' : ' [skip ci]'}`,
-    // The branch `previous` has its own copy of this file.
+    // The branch `prev` has its own copy of this file.
     requireBranch: isNext ? 'next' : 'main',
     // A tag that is not a version would hide the commits before it from whatBump.
     tagMatch: 'v[0-9]*',

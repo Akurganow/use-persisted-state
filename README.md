@@ -13,7 +13,7 @@ A React hook that works like `useState` and keeps its value in `localStorage`, `
 - 🔒 **Typed.** Written in TypeScript, with type definitions in the package.
 - 📦 **Small.** Under 4 kB gzipped with one adapter, without React. It has one tiny runtime dependency. It ships ESM and CommonJS builds, and bundlers drop the exports you don't use.
 
-[Try the demo in StackBlitz](https://stackblitz.com/github/Akurganow/use-persisted-state?startScript=demo&file=demo%2Fsrc%2Fexamples%2FLocalStorageExample.jsx), or run it from a checkout with `npm ci && npm run demo`.
+[Try the demo of each version](#versions) in StackBlitz, or run it from a checkout with `npm ci && npm run demo`.
 
 ## Install
 
@@ -23,7 +23,19 @@ npm install @plq/use-persisted-state
 
 ### Requirements
 
-React 19 or later, and Node 24 or later for your build and your server. The package expects a modern browser and uses built-ins such as `Object.hasOwn` without polyfills. With React 16.8 to 18, install version 2, which gets no more fixes: `npm install @plq/use-persisted-state@2`.
+React 19 or later, and Node 24 or later for your build and your server. The package expects a modern browser and uses built-ins such as `Object.hasOwn` without polyfills. With React 16.8 to 18, use [version 2](#versions).
+
+### Versions
+
+| Version | Status | React | Install | Try and read |
+| --- | --- | --- | --- | --- |
+| 4 | Prerelease. Its API can still change. | 19 or later | `npm install --save-exact @plq/use-persisted-state@next` | [demo](https://stackblitz.com/github/Akurganow/use-persisted-state/tree/next?startScript=demo&file=demo%2Fsrc%2Fexamples%2FLocalStorageExample.jsx), [docs](https://github.com/Akurganow/use-persisted-state/tree/next/docs) |
+| 3 | Current. It gets fixes. | 19 or later | `npm install @plq/use-persisted-state` | [demo](https://stackblitz.com/github/Akurganow/use-persisted-state/tree/main?startScript=demo&file=demo%2Fsrc%2Fexamples%2FLocalStorageExample.jsx), [docs](https://github.com/Akurganow/use-persisted-state/tree/main/docs) |
+| 2 | Previous. It gets fixes until version 4 is released. | 16.8 or later | `npm install @plq/use-persisted-state@2` | [demo](https://stackblitz.com/github/Akurganow/use-persisted-state/tree/prev?startScript=demo&file=demo%2Fsrc%2Fexamples%2FLocalStorageExample.jsx), [docs](https://github.com/Akurganow/use-persisted-state/tree/prev#readme) |
+
+Each demo opens in StackBlitz, where you can edit the code.
+
+Stored values carry over to a newer version. The numbers follow [semantic versioning](https://semver.org), so only a new first number brings breaking changes. Prereleases such as `4.0.0-next.0` are the exception. Each one can bring breaking changes, so the command above pins the exact version.
 
 ## Quick start
 
