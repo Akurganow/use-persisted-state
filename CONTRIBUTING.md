@@ -195,8 +195,9 @@ Use the body to explain **why** the change was made. The diff already shows what
 
 1. **Open an issue first** for new features or behaviour changes, so the approach can be discussed
    before you invest time in an implementation. Small fixes can go straight to a pull request.
-2. **Fork and branch.** Branch off `main`, or off `previous` for a fix of version 2. Use a lowercase,
-   descriptive name — for example, `fix-null-round-trip`, not `patch-2`.
+2. **Fork and branch.** Branch off `main`. For a fix of version 2, branch off `previous` and follow the
+   `CONTRIBUTING.md` of that branch, because its checks differ. Use a lowercase, descriptive name — for
+   example, `fix-null-round-trip`, not `patch-2`.
 3. **Make the change.** Keep pull requests focused on a single concern. Do not add runtime
    dependencies — the package deliberately has exactly one (`@plq/is`) and is chosen for being
    small. Do not edit `lib/` (build output) or `CHANGELOG.md` (generated on release), and do not
@@ -207,7 +208,7 @@ Use the body to explain **why** the change was made. The diff already shows what
    `npm run build` followed by `npm run check:package` in clean checkouts of both the base and changed
    revisions; `tsc` does not remove stale ignored `lib/` files. Add an explicit
    `scripts/smoke-consumer.mjs` case for every compatibility or deep-import specifier affected.
-5. **Open the pull request** against the branch you started from and fill in the template. Keep the title in the
+5. **Open the pull request** against `main` and fill in the template. Keep the title in the
    Conventional Commits format, since it determines the released version once merged.
 6. **Update documentation** (README, `docs/`) when the public API or observable behaviour changes.
 
