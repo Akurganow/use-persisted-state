@@ -474,11 +474,7 @@ The definition does not drop that report in two cases, because another writer ma
 - the first hook began to listen during it.
 
 Two own writes can succeed before the backend reports the first. The hooks then show the first value again, then the
-second. It happens in two cases:
-
-- A synchronous backend reports after `set` returns.
-- A listener on a bundled web storage adapter calls a setter twice during one delivery. The adapter holds both
-  reports until the delivery ends.
+second. It happens when a synchronous backend reports after `set` returns.
 
 When both reports arrive in one task, React renders the hooks once, with the second value. On an `AsyncStorage`,
 the check of that late report finds the second value.
@@ -574,9 +570,8 @@ The order also decides where an updater passed from your listener starts: see th
 updaters](hooks.md#from-a-change-listener) and [asynchronous
 updaters](hooks.md#when-another-writer-changes-the-entry).
 
-The bundled web storage adapters queue a change written during a delivery of the same storage. A write or clear
-through a definition still reaches that definition's listening hooks at once. The other listeners take it in
-queue order.
+The bundled web storage adapters queue a change written during a delivery of the same storage, but only for your
+listeners. The library's own hook listeners take it at once.
 
 The extension adapters call their listeners only from the browser's own `onChanged` event, never inside their own
 `set` or `remove`. So a write inside their listeners does not nest a delivery.
@@ -591,11 +586,11 @@ On the bundled web storage adapters, the call that started a delivery throws the
 delivered. For another document's change, that call is the browser's `storage` event, so the global error handler
 gets them.
 
-A write made inside a listener there throws none of those listener errors. It still throws an error from the
+A write made inside a listener there throws none of your listeners' errors. It still throws an error from the
 write itself, such as a quota error.
 
-A clear through a definition inside such a listener throws what that definition's hooks threw while they reset. A
-write does not make them throw, because the library's hook listeners never throw on a stored value.
+A clear or a removal inside such a listener throws what the hooks threw while they reset. A write does not make
+them throw, because the library's hook listeners never throw on a stored value.
 
 [When a write fails](hooks.md#when-a-write-fails) covers what the hooks show.
 
@@ -604,5 +599,5 @@ write does not make them throw, because the library's hook listeners never throw
 The bundled web storage adapters report every `set`, even one that leaves the value as it was. So such a listener
 would never let a delivery end.
 
-Once listeners have written more than 100 changes during one delivery, these adapters drop the rest. They then
-throw an error that names the cause.
+Once listeners have written more than 100 changes during one delivery, these adapters drop the rest for your
+listeners, and throw an error that names the cause.

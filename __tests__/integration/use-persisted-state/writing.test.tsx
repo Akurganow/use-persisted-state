@@ -1,9 +1,10 @@
 import { clearPersistedState, definePersistedState, usePersistedState } from '../../../src'
 import storage from '../../../src/storages/local-storage'
 import createStorage from '../../../src/utils/create-web-storage'
-import React, { memo, useEffect } from 'react'
+import React, { memo, useEffect, useLayoutEffect } from 'react'
 import { renderHook, render, act } from '@testing-library/react'
 import type { PersistedStateDefinition, UsePersistedState } from '../../../src/@types/hook'
+import type { Mock } from 'vitest'
 import { setupSync } from './fixtures'
 import { countItemSerializations } from '../../helpers/count-item-serializations'
 import { renderUnderActivity } from '../../helpers/render-harness'
@@ -266,6 +267,154 @@ describe('an updater given to an unmounted hook', () => {
     result.current[1](previous => `from ${previous}`)
 
     expect(readEntry()).toEqual({ name: stored })
+  })
+})
+
+interface CounterProps {
+  definition: PersistedStateDefinition
+}
+
+interface LayoutEffectCounterProps extends CounterProps {
+  before?: (setCount: UsePersistedState<number>[1]) => void
+}
+
+const LayoutEffectCounter = ({ definition, before }: LayoutEffectCounterProps) => {
+  const [, setCount] = usePersistedState(definition, 'count', 0)
+
+  useLayoutEffect(() => {
+    before?.(setCount)
+    setCount(count => count + 1)
+  }, [before, setCount])
+
+  return null
+}
+
+const SetterCounter = ({ setCount }: { setCount: UsePersistedState<number>[1] }) => {
+  useEffect(() => {
+    setCount(count => count + 1)
+  }, [setCount])
+
+  return null
+}
+
+// Effects of children run before the provider's own, so its hook does not listen yet when the second child uses it.
+const CounterProvider = ({ definition }: CounterProps) => {
+  const [, setCount] = usePersistedState(definition, 'count', 0)
+
+  return (
+    <>
+      <LayoutEffectCounter definition={definition} />
+      <SetterCounter setCount={setCount} />
+    </>
+  )
+}
+
+const DateKeeper = ({ definition, onUpdate }: CounterProps & { onUpdate: (held: Date | null) => void }) => {
+  const [, setDate] = usePersistedState<Date | null>(definition, 'date', null)
+  const [, setCount] = usePersistedState(definition, 'count', 0)
+
+  useLayoutEffect(() => {
+    setDate(new Date(0))
+    setCount(1)
+    setDate(held => {
+      onUpdate(held)
+
+      return held
+    })
+  }, [onUpdate, setCount, setDate])
+
+  return null
+}
+
+const TwoHooksSetWhileRendering = ({ definition }: CounterProps) => {
+  const [first, setFirst] = usePersistedState(definition, 'count', 0)
+  const [second, setSecond] = usePersistedState(definition, 'count', 0)
+
+  if (first < 2) setFirst(count => count + 1)
+  if (second < 2) setSecond(count => count + 1)
+
+  return (
+    <span>
+      {first} {second}
+    </span>
+  )
+}
+
+describe('an updater given before the hook listens', () => {
+  // Each row fails if the updater starts from the value its hook read while it rendered, which is 1.
+  test.each<{
+    start: string
+    tree: (definition: PersistedStateDefinition, storageSet: Mock) => React.ReactNode
+    stored: number
+  }>([
+    {
+      start: "another hook's write in the same commit",
+      tree: definition => (
+        <>
+          <LayoutEffectCounter definition={definition} />
+          <LayoutEffectCounter definition={definition} />
+        </>
+      ),
+      stored: 3,
+    },
+    {
+      start: "a child's write, when a sibling uses the setter of a provider that does not listen yet",
+      tree: definition => <CounterProvider definition={definition} />,
+      stored: 3,
+    },
+    {
+      start: 'its initial value after a clear',
+      tree: definition => (
+        <LayoutEffectCounter definition={definition} before={() => clearPersistedState(definition)} />
+      ),
+      stored: 1,
+    },
+    {
+      start: "another hook's write, after a failed set through the same setter",
+      tree: (definition, storageSet) => (
+        <>
+          <LayoutEffectCounter definition={definition} />
+          <LayoutEffectCounter
+            definition={definition}
+            before={setCount => {
+              storageSet.mockImplementationOnce(() => {
+                throw new Error('quota')
+              })
+              expect(() => setCount(100)).toThrow('quota')
+            }}
+          />
+        </>
+      ),
+      stored: 3,
+    },
+  ])('starts from $start', ({ tree, stored }) => {
+    const { definition, readEntry, set } = setupSync({ count: 1 })
+
+    render(tree(definition, set))
+
+    expect(readEntry()).toEqual({ count: stored })
+  })
+
+  // Fails if the write of another key sends the updater to storage, which holds the date as a string.
+  test('keeps a date that the hook set, after a write of another key', () => {
+    const { definition } = setupSync()
+    const onUpdate = vi.fn()
+
+    render(<DateKeeper definition={definition} onUpdate={onUpdate} />)
+
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith(new Date(0))
+  })
+
+  // Fails if an updater given while rendering starts from storage: each hook then starts from 0 on every render, and
+  // React throws "Too many re-renders".
+  test('lets two hooks of one key set while rendering, on a storage that discards writes', () => {
+    const { definition, set } = setupSync()
+
+    set.mockImplementation(() => undefined)
+
+    const { container } = render(<TwoHooksSetWhileRendering definition={definition} />)
+
+    expect(container.textContent).toBe('2 2')
   })
 })
 

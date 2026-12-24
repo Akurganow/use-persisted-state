@@ -109,7 +109,7 @@ export function createEntryFeed(
   entryKey: string,
   reportChecks?: ReportChecks,
 ): EntryFeed {
-  // A notifier keeps write order: a change delivered while another one is being delivered waits for it.
+  // No listener here is marked, so a change delivered while another one is being delivered waits for it.
   const hooks = createChangeNotifier()
   const pendingWrites = new Set<PendingWrite>()
   // The delivered own write whose echo the feed awaits. Four things clear it: the next report of the entry, the last
