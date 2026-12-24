@@ -63,6 +63,9 @@ A release that does happen runs `release-it`, which bumps the version in `packag
 publishes to npm over OIDC, and creates the GitHub release. Nobody touches the version or the
 changelog by hand; the only human action is merging.
 
+The branch `previous` holds version 2, which gets security fixes. It carries its own copies of the
+release files, and its versions go to npm under the dist-tag `previous`.
+
 The release loop relies on these invariants:
 
 - `npm.publish` stays off because release-it's npm phase precedes git push. The
@@ -81,16 +84,21 @@ The release loop relies on these invariants:
 - The deploy key can bypass the branch ruleset and its pushes start workflows, so the release commit
   carries `[skip ci]` to prevent a release loop.
 - The workflow stays at `.github/workflows/release.yml`, the filename bound to npm trusted publishing.
-- `git.requireBranch` refuses a release from any ref but `main`, a dry run included. It stops
-  accidents only, because a branch carries its own copy of `.release-it.js`.
+- `git.requireBranch` makes release-it refuse any ref but `main`, a dry run included. It stops
+  accidents only, because a branch carries its own copy of `.release-it.js`. The `npm` environment is the
+  real limit: it admits the `release` job, a dry run and a retry included, only from `main` and `previous`.
+- `git.tagMatch` makes release-it ignore a tag that does not start with `v` and a digit. Such a tag
+  would hide the commits before it from `whatBump`.
 - `whatBump` maps breaking notes to major, `feat` and `feature` to minor, and `fix`, `perf`, and
   `revert` to patch; other commit types do not release. Re-measure this ladder before changing it or
   upgrading its release-it plugin or preset.
 - The configuration stays in `.release-it.js` because `whatBump` is a function and release-it merges
   this file with `package.json`.
 
-After a partial release failure, run **Release** with **retry-current** in GitHub Actions. It targets
-the existing tagged version, retains OIDC, and safely repeats the idempotent steps.
+When a release pushed its tag but its npm version or GitHub release is missing, run **Release** with
+**retry-current** in GitHub Actions. The retry builds the current head of `main`, so run it before other
+changes land. If npm lacks the tagged version, the retry publishes the build as that version. It then
+creates the GitHub release, if that is missing.
 
 ### TypeScript has no stable compiler API
 

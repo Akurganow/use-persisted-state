@@ -52,8 +52,10 @@ module.exports = {
     // Deploy-key pushes start workflows, so the release commit must skip CI.
     // biome-ignore lint/suspicious/noTemplateCurlyInString: resolved by release-it, not by JS
     commitMessage: 'chore(release): ${version} [skip ci]',
-    // A manual run of the Release workflow accepts any ref; only main may be released.
+    // This copy releases only `main`. The branch `previous` has its own copy.
     requireBranch: 'main',
+    // A tag that is not a version would hide the commits before it from whatBump.
+    tagMatch: 'v[0-9]*',
   },
   npm: {
     // release-it's npm phase precedes git push; the hook above preserves the required ordering.

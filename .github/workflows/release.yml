@@ -14,7 +14,7 @@ on:
     inputs:
       # Retry the tagged version because OIDC publishing is available only in this workflow.
       retry-current:
-        description: 'Finish the release for the version already tagged, instead of deriving a new one.'
+        description: 'Finish the release for the version already tagged, from the current head of the branch. A dry run ignores this.'
         required: false
         type: boolean
         default: false
@@ -127,15 +127,21 @@ jobs:
           RETRY_CURRENT: ${{ inputs.retry-current }}
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
-          args=()
-
-          # Retrying targets the version already tagged rather than deriving a new one.
-          if [ "$RETRY_CURRENT" = 'true' ]; then
-            args+=('--no-increment')
-          fi
-
           if [ "$DRY_RUN" = 'true' ]; then
-            args+=('--dry-run')
-          fi
+            npx release-it --dry-run --ci
+          elif [ "$RETRY_CURRENT" = 'true' ]; then
+            # A retry does only what comes after the tag.
+            # `release-it --no-increment` would write the changelog section and the release commit again.
+            version=$(node -p "require('./package.json').version")
+            # Without the tag the retry stops, because `gh release create` would create it from the default branch.
+            git show-ref --verify "refs/tags/v$version"
+            node scripts/publish-release.mjs
 
-          npx release-it "${args[@]}" --ci
+            # The title and notes match those release-it gives the GitHub release. The notes are the newest
+            # changelog section.
+            notes=$(awk '/^##+ \[/ { section++ } section == 1' CHANGELOG.md)
+            gh release view "v$version" ||
+              gh release create "v$version" --title "Release $version" --notes "$notes"
+          else
+            npx release-it --ci
+          fi

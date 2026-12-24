@@ -34,7 +34,7 @@ contract_version: 4
 - The fence does not run an extension page in Firefox, and it does not run any browser on macOS or Windows. The `browser.storage` adapter has no end-to-end test.
 - The fence exercises only the React version in package-lock.json. A regression on any other React in the peer range passes it.
 - The fence does not compare the package check of the base revision with the changed one. A compatibility break of a path that scripts/smoke-consumer.mjs does not name passes it.
-- The fence does not run the release. A break in .release-it.js or scripts/publish-release.mjs shows only on the push to main: .github/workflows/release.yml
+- The fence does not run the release. A break in .release-it.js, scripts/publish-release.mjs or the retry shows only when the Release workflow runs: .github/workflows/release.yml
 
 ## Regression proof
 
