@@ -600,4 +600,4 @@ The bundled web storage adapters report every `set`, even one that leaves the va
 would never let a delivery end.
 
 Once listeners have written more than 100 changes during one delivery, these adapters drop the rest for your
-listeners, and throw an error that names the cause. The library's own hooks have received every change.
+listeners, and throw an error that names the cause.

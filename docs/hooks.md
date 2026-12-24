@@ -230,7 +230,7 @@ storage holds, unless this hook has made a successful set since the event:
 
 - Another hook of the same definition set the key.
 - `clearPersistedState` was called for the definition.
-- The storage threw on an earlier set of the key.
+- The storage threw while it stored an earlier set of the key.
 
 ### From a change listener
 
