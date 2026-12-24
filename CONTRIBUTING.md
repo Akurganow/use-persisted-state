@@ -225,8 +225,8 @@ version 4, `next` to version 5 and `previous` to version 3. Version 2 then gets 
    revisions; `tsc` does not remove stale ignored `lib/` files. Add an explicit
    `scripts/smoke-consumer.mjs` case for every compatibility or deep-import specifier affected.
 5. **Open the pull request** against the branch you started from and fill in the template. Keep
-   the title in the Conventional Commits format, since it determines the released version once
-   it reaches `main` or `previous`.
+   the title in the Conventional Commits format, because a release takes its version from the
+   highest type among the commits since the last one.
 6. **Update documentation** (README, `docs/`) when the public API or observable behaviour changes.
 
 ## Releases
