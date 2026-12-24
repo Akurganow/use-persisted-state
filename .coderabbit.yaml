@@ -3,6 +3,7 @@
 inheritance: true
 reviews:
   auto_review:
-    # The next major collects its pull requests on `next` before one pull request takes them to main.
+    # Pull requests collect on `dev` or `next` before one pull request takes that branch to main.
     base_branches:
+      - "^dev$"
       - "^next$"

@@ -26,7 +26,7 @@ contract_version: 4
 
 ## Fence
 
-- Lint (`npm run lint`, Biome) and the duplicate check (`npm run lint:duplicates`, jscpd) run on every push and pull request to main, on Linux, macOS and Windows: .github/workflows/main.yml
+- Lint (`npm run lint`, Biome) and the duplicate check (`npm run lint:duplicates`, jscpd) run on every push and pull request to main, dev and next, on Linux, macOS and Windows: .github/workflows/main.yml
 - The type check of the tests (`npm run typecheck`), the Vitest tests (`npm run test`) and the same tests in random order (`npm run test:random`) run after lint on the same three systems: .github/workflows/main.yml
 - The build (`npm run build`, `tsc`) and the package check (`npm run check:package`: packed-tarball smoke matrix, wrapper declarations, publint, attw) run after the tests on the same three systems: .github/workflows/main.yml
 - The tests, the build and the package check also run on Node 26, on Linux only: .github/workflows/main.yml

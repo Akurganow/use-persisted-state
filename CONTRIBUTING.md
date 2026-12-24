@@ -191,13 +191,29 @@ Use `feat:` for feature commits. The current release configuration also accepts 
 
 Use the body to explain **why** the change was made. The diff already shows what changed.
 
+## Branches
+
+| Branch | What it holds | npm dist-tag |
+| --- | --- | --- |
+| `main` | The released version. Every push to it can release. | `latest` |
+| `dev` | Fixes and features for the next release of the current major version | none |
+| `next` | The next major version, with its alpha and beta versions | none |
+| `previous` | Fixes for the previous major version | `previous` |
+
+One pull request takes the work on `dev` to `main` for a release, and the work on `next` for a new major
+version. Merge it with a merge commit, so the release sees each commit. No workflow releases alpha and beta
+versions from `next` yet.
+
+A new major version changes what the branches hold, not their names. When 4.0.0 is released, `dev` moves to
+version 4, `next` to version 5 and `previous` to version 3. Version 2 then gets no more fixes.
+
 ## Proposing a change
 
 1. **Open an issue first** for new features or behaviour changes, so the approach can be discussed
    before you invest time in an implementation. Small fixes can go straight to a pull request.
-2. **Fork and branch.** Branch off `main`. For a fix of version 2, branch off `previous` and follow the
-   `CONTRIBUTING.md` of that branch, because its checks differ. Use a lowercase, descriptive name — for
-   example, `fix-null-round-trip`, not `patch-2`.
+2. **Fork and branch.** Branch off `dev`, or off `next` for a breaking change. For a fix of the previous major
+   version, branch off `previous` and follow the `CONTRIBUTING.md` of that branch, because its checks differ.
+   Use a lowercase, descriptive name — for example, `fix-null-round-trip`, not `patch-2`.
 3. **Make the change.** Keep pull requests focused on a single concern. Do not add runtime
    dependencies — the package deliberately has exactly one (`@plq/is`) and is chosen for being
    small. Do not edit `lib/` (build output) or `CHANGELOG.md` (generated on release), and do not
@@ -208,8 +224,9 @@ Use the body to explain **why** the change was made. The diff already shows what
    `npm run build` followed by `npm run check:package` in clean checkouts of both the base and changed
    revisions; `tsc` does not remove stale ignored `lib/` files. Add an explicit
    `scripts/smoke-consumer.mjs` case for every compatibility or deep-import specifier affected.
-5. **Open the pull request** against `main` and fill in the template. Keep the title in the
-   Conventional Commits format, since it determines the released version once merged.
+5. **Open the pull request** against the branch you started from and fill in the template. Keep
+   the title in the Conventional Commits format, since it determines the released version once
+   it reaches `main` or `previous`.
 6. **Update documentation** (README, `docs/`) when the public API or observable behaviour changes.
 
 ## Releases
@@ -217,13 +234,12 @@ Use the body to explain **why** the change was made. The diff already shows what
 Releases are cut automatically. Every push to `main` runs the GitHub Actions **Release** workflow,
 which runs `release-it`: the version and changelog are derived from the conventional commit history.
 It bumps the version in `package.json`, writes `CHANGELOG.md`, commits both back to `main`, tags
-them, publishes to npm and opens a GitHub release. Merging a pull request is therefore what
-publishes it, which is why the table above matters. Contributors never need to publish anything —
-and should never edit the version or the changelog by hand, since the release owns both.
+them, publishes to npm and opens a GitHub release. Merging a pull request into `main` is therefore
+what publishes it, which is why the [commit types](#commit-convention) matter. Contributors never need to
+publish anything — and should never edit the version or the changelog by hand, since the release owns both.
 
-The branch `previous` holds version 2, which gets security fixes. A push to it releases in the same way,
-under the npm dist-tag `previous`, so `latest` stays on the version from `main`. No breaking change can
-ship there, because 3.0.0 exists.
+A push to `previous` releases version 2 in the same way, under the npm dist-tag `previous`, so `latest` stays
+on the version from `main`. No breaking change can ship there, because 3.0.0 exists.
 
 A push whose commits earn no version — dependency bumps, documentation, CI — finishes green having
 done nothing, and its log reads `No new version to release`. The line above it renders a changelog

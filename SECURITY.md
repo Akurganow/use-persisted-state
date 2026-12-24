@@ -3,7 +3,7 @@
 ## Supported versions
 
 The latest 3.x and 2.x releases of `@plq/use-persisted-state` receive security fixes. Version 2 is
-the line for React 16.8 to 18.
+the line for React 16.8 to 18. Its support ends when 4.0.0 is released.
 
 | Version | Supported |
 | --- | --- |
