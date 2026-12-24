@@ -54,8 +54,16 @@ if (!existsSync(join(packageRoot, 'lib', 'index.js'))) {
 
 console.log(`${spec} is not on the registry — publishing.`)
 
+// A prerelease comes from the branch `next`. A stable version gets no explicit tag, because npm then refuses to move
+// `latest` to a lower version.
+const tagOption = version.includes('-') ? ' --tag next' : ''
+
 // Lifecycle scripts stay off: prepublishOnly would rebuild with the publish rights.
-const publish = spawnSync('npm publish --ignore-scripts', { cwd: packageRoot, stdio: 'inherit', shell: true })
+const publish = spawnSync(`npm publish --ignore-scripts${tagOption}`, {
+  cwd: packageRoot,
+  stdio: 'inherit',
+  shell: true,
+})
 
 if (publish.error) {
   console.error(`Could not run npm publish for ${spec}: ${publish.error.message}`)

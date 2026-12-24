@@ -53,12 +53,13 @@ Restoring an established contract is the exception: that is a patch fix even tho
 observable. Newly incompatible behaviour remains breaking.
 
 Releases are cut automatically from every push to `main`, so merging a pull request into `main` is what publishes.
+A push to `next` publishes too: a prerelease such as `4.0.0-next.0`, under the npm dist-tag `next`.
 The version comes from the commit messages alone: only `feat`, `feature`, `fix`, `perf`, `revert` and
 a declared breaking change earn one, and a push carrying nothing else ends in "No new version to
 release" and a green run, so dependency updates cost a no-op rather than a version.
 
 A release that does happen runs `release-it`, which bumps the version in `package.json`, writes
-`CHANGELOG.md`, commits both, tags the commit, pushes the branch and the tag back to `main`,
+`CHANGELOG.md`, commits both, tags the commit, pushes the branch and the tag back,
 publishes to npm over OIDC, and creates the GitHub release. Nobody touches the version or the
 changelog by hand; the only human action is merging.
 
@@ -68,7 +69,7 @@ release files, and its versions go to npm under the dist-tag `previous`.
 The release loop relies on these invariants:
 
 - `npm.publish` stays off because release-it's npm phase precedes git push. The
-  `before:github:release` hook publishes only after the release commit and tag reach `origin/main`.
+  `before:github:release` hook publishes only after the release commit and tag reach origin.
 - `scripts/publish-release.mjs` is idempotent. It skips an existing exact version, treats only a 404
   as absent, and fails on every other registry lookup error.
 - The `checks` job of `release.yml` runs the checks and holds only `contents: read`. No
@@ -80,12 +81,19 @@ The release loop relies on these invariants:
 - release-it bumps the version with `npm version`, which runs the `preversion`, `version` and
   `postversion` scripts with the publish rights. `package.json` defines none of them. Do not add
   them.
-- The deploy key can bypass the branch ruleset and its pushes start workflows, so the release commit
-  carries `[skip ci]` to prevent a release loop.
+- The deploy key can bypass the branch ruleset and its pushes start workflows, so the release commit on
+  `main` carries `[skip ci]` to prevent a release loop. On `next` it does not, for the reason given in
+  `.release-it.js`.
 - The workflow stays at `.github/workflows/release.yml`, the filename bound to npm trusted publishing.
-- `git.requireBranch` makes release-it refuse any ref but `main`, a dry run included. It stops
-  accidents only, because a branch carries its own copy of `.release-it.js`. The `npm` environment is the
-  real limit: it admits the `release` job, a dry run and a retry included, only from `main` and `previous`.
+- One `.release-it.js` serves `main` and `next`, because `next` is merged into `main`. The file reads
+  the branch from `GITHUB_REF_NAME`, which GitHub Actions sets, and without it expects `main`.
+- A version counts from a tag, not from `package.json`: from the last stable tag on `main`, and from the
+  highest tag of all branches on `next`. Whether a prerelease earns a higher version depends on the last
+  stable tag in the history of `next`, so `main` is merged into `next` after each release.
+- `git.requireBranch` makes release-it refuse any ref but `main` and `next`, a dry run included. It
+  stops accidents only, because a branch carries its own copy of `.release-it.js`. The `npm` environment
+  is the real limit: it admits the `release` job, a dry run and a retry included, only from `main`,
+  `next` and `previous`.
 - `git.tagMatch` makes release-it ignore a tag that does not start with `v` and a digit. Such a tag
   would hide the commits before it from `whatBump`.
 - `whatBump` maps breaking notes to major, `feat` and `feature` to minor, and `fix`, `perf`, and
@@ -95,9 +103,9 @@ The release loop relies on these invariants:
   this file with `package.json`.
 
 When a release pushed its tag but its npm version or GitHub release is missing, run **Release** with
-**retry-current** in GitHub Actions. The retry builds the current head of `main`, so run it before other
-changes land. If npm lacks the tagged version, the retry publishes the build as that version. It then
-creates the GitHub release, if that is missing.
+**retry-current** in GitHub Actions, on the branch of that release. The retry builds the current head of
+that branch, so run it before other changes land. If npm lacks the tagged version, the retry publishes
+the build as that version. It then creates the GitHub release, if that is missing.
 
 ### TypeScript has no stable compiler API
 
