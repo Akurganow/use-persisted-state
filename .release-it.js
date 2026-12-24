@@ -52,7 +52,7 @@ module.exports = {
     // Deploy-key pushes start workflows, so the release commit must skip CI.
     // biome-ignore lint/suspicious/noTemplateCurlyInString: resolved by release-it, not by JS
     commitMessage: 'chore(release): ${version} [skip ci]',
-    // A manual run of the Release workflow accepts any ref; release-it accepts only `previous`.
+    // This copy releases only `previous`. `main` has its own copy.
     requireBranch: 'previous',
     // A tag that is not a version would hide the commits before it from whatBump.
     tagMatch: 'v[0-9]*',

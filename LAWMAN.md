@@ -31,7 +31,7 @@ contract_version: 4
 - The build (`npm run build`, `tsc`) and the package check (`npm run check:package`: packed-tarball smoke matrix, wrapper declarations, publint, attw) run after the tests on the same three systems: .github/workflows/main.yml
 - The fence exercises React 19 only. A regression on an older React in the peer range passes it.
 - The fence does not compare the package check of the base revision with the changed one. A compatibility break of a path that scripts/smoke-consumer.mjs does not name passes it.
-- The fence does not run the release. A break in .release-it.js or scripts/publish-release.mjs shows only on the push to previous: .github/workflows/release.yml
+- The fence does not run the release. A break in .release-it.js, scripts/publish-release.mjs or the retry shows only when the Release workflow runs: .github/workflows/release.yml
 
 ## Regression proof
 

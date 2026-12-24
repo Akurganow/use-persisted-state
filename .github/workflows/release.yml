@@ -15,7 +15,7 @@ on:
     inputs:
       # Retry the tagged version because OIDC publishing is available only in this workflow.
       retry-current:
-        description: 'Finish the release for the version already tagged, instead of deriving a new one. A dry run ignores this.'
+        description: 'Finish the release for the version already tagged, from the current head of the branch. A dry run ignores this.'
         required: false
         type: boolean
         default: false
@@ -131,20 +131,19 @@ jobs:
         run: |
           if [ "$DRY_RUN" = 'true' ]; then
             npx release-it --dry-run --ci
-            exit
-          fi
-
-          # The release commit and tag of this version exist, so a retry does only what comes after them.
-          # release-it could take the notes' start tag from another branch.
-          if [ "$RETRY_CURRENT" = 'true' ]; then
+          elif [ "$RETRY_CURRENT" = 'true' ]; then
+            # A retry does only what comes after the tag.
+            # `release-it --no-increment` would write the changelog section and the release commit again.
             version=$(node -p "require('./package.json').version")
-            notes=$(awk '/^##+ \[/ { section++ } section == 1' CHANGELOG.md)
-
-            git rev-parse --verify "refs/tags/v$version"
+            # Without the tag the retry stops, because `gh release create` would create it from the default branch.
+            git show-ref --verify "refs/tags/v$version"
             node scripts/publish-release.mjs
-            gh release view "v$version" ||
-              gh release create "v$version" --verify-tag --latest=false --title "Release $version" --notes "$notes"
-            exit
-          fi
 
-          npx release-it --ci
+            # The title, notes and latest flag match those release-it gives the GitHub release. The notes are the
+            # newest changelog section.
+            notes=$(awk '/^##+ \[/ { section++ } section == 1' CHANGELOG.md)
+            gh release view "v$version" ||
+              gh release create "v$version" --latest=false --title "Release $version" --notes "$notes"
+          else
+            npx release-it --ci
+          fi

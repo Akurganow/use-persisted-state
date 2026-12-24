@@ -139,12 +139,11 @@ heading containing `null`, as in `## [null](compare/v1.0.0...vnull)`. That is th
 formatting a heading before the run decides there is no version; nothing is written and nothing is
 published. It is noise in the log, not a symptom.
 
-The workflow can also be started by hand from the Actions tab to rehearse the release with
-`--dry-run`, or with `retry-current` to finish a release whose tag was pushed but whose npm version or
-GitHub release is missing. A dry run prints what a release would do and runs none of the checks. A retry
-builds the current head of `previous`, so run it before other changes land. Start either on `previous`.
-The guard in `.release-it.js` makes a dry run refuse any other ref, unless that ref's copy lacks it. The
-`npm` environment refuses a retry on any other ref but `main`.
+The workflow can also be started by hand from the Actions tab. With `dry-run` it prints what a release
+would do and runs none of the checks. With `retry-current` it finishes a release whose tag was pushed but
+whose npm version or GitHub release is missing. A retry builds the current head of the branch, so run it
+before other changes land. Start either on `previous`. The `npm` environment refuses any ref but `previous`
+and `main`.
 
 ## Reporting bugs and security issues
 

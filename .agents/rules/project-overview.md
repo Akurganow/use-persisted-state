@@ -77,17 +77,21 @@ The release loop relies on these invariants:
 - The deploy key can bypass the branch ruleset and its pushes start workflows, so the release commit
   carries `[skip ci]` to prevent a release loop.
 - The workflow stays at `.github/workflows/release.yml`, the filename bound to npm trusted publishing.
-- `git.requireBranch` refuses a release from any ref but `previous`, a dry run included. It stops
-  accidents only, because a branch carries its own copy of `.release-it.js`. A retry does not run
-  release-it, and the `npm` environment limits its ref.
+- `git.requireBranch` makes release-it refuse any ref but `previous`, a dry run included. It stops
+  accidents only, because a branch carries its own copy of `.release-it.js`. The `npm` environment is the
+  real limit: it admits the `release` job, a dry run and a retry included, only from `main` and `previous`.
+- `git.tagMatch` makes release-it ignore a tag that does not start with `v` and a digit. Such a tag
+  would hide the commits before it from `whatBump`.
 - `whatBump` maps breaking notes to major, which fails here because 3.0.0 exists, `feat` and `feature` to minor, and `fix`, `perf`, and
   `revert` to patch; other commit types do not release. Re-measure this ladder before changing it or
   upgrading its release-it plugin or preset.
 - The configuration stays in `.release-it.js` because `whatBump` is a function and release-it merges
   this file with `package.json`.
 
-After a partial release failure, run **Release** with **retry-current** in GitHub Actions. It
-publishes the version already tagged, if npm lacks it, and creates its GitHub release, if that is missing.
+When a release pushed its tag but its npm version or GitHub release is missing, run **Release** with
+**retry-current** in GitHub Actions. The retry builds the current head of `previous`, so run it before other
+changes land. If npm lacks the tagged version, the retry publishes the build as that version. It then
+creates the GitHub release, if that is missing.
 
 ### Known upgrade constraint
 
