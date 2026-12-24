@@ -197,22 +197,24 @@ Use the body to explain **why** the change was made. The diff already shows what
 | --- | --- | --- |
 | `main` | The released version. Every push to it can release. | `latest` |
 | `dev` | Fixes and features for the next release of the current major version | none |
-| `next` | The next major version, with its alpha and beta versions | none |
-| `previous` | Fixes for the previous major version | `previous` |
+| `next` | The next major version. Every push to it can release a prerelease such as `4.0.0-next.0`. | `next` |
+| `prev` | Fixes for the previous major version | `prev` |
 
 One pull request takes the work on `dev` to `main` for a release, and the work on `next` for a new major
-version. Merge it with a merge commit, so the release sees each commit. No workflow releases alpha and beta
-versions from `next` yet.
+version. Merge it with a merge commit, so the release sees each commit. After each release from `main`, merge
+`main` into `next` with a merge commit too. Until then, the prereleases from `next` can get a version that is
+too low.
 
 A new major version changes what the branches hold, not their names. When 4.0.0 is released, `dev` moves to
-version 4, `next` to version 5 and `previous` to version 3. Version 2 then gets no more fixes.
+version 4, `next` to version 5 and `prev` to version 3. Version 2 then gets no more fixes. Update
+the [Versions](README.md#versions) table in the same release.
 
 ## Proposing a change
 
 1. **Open an issue first** for new features or behaviour changes, so the approach can be discussed
    before you invest time in an implementation. Small fixes can go straight to a pull request.
 2. **Fork and branch.** Branch off `dev`, or off `next` for a breaking change. For a fix of the previous major
-   version, branch off `previous` and follow the `CONTRIBUTING.md` of that branch, because its checks differ.
+   version, branch off `prev` and follow the `CONTRIBUTING.md` of that branch, because its checks differ.
    Use a lowercase, descriptive name — for example, `fix-null-round-trip`, not `patch-2`.
 3. **Make the change.** Keep pull requests focused on a single concern. Do not add runtime
    dependencies — the package deliberately has exactly one (`@plq/is`) and is chosen for being
@@ -238,7 +240,7 @@ them, publishes to npm and opens a GitHub release. Merging a pull request into `
 what publishes it, which is why the [commit types](#commit-convention) matter. Contributors never need to
 publish anything — and should never edit the version or the changelog by hand, since the release owns both.
 
-A push to `previous` releases version 2 in the same way, under the npm dist-tag `previous`, so `latest` stays
+A push to `prev` releases version 2 in the same way, under the npm dist-tag `prev`, so `latest` stays
 on the version from `main`. No breaking change can ship there, because 3.0.0 exists.
 
 A push whose commits earn no version — dependency bumps, documentation, CI — finishes green having
@@ -250,8 +252,8 @@ published. It is noise in the log, not a symptom.
 The workflow can also be started by hand from the Actions tab. With `dry-run` it prints what a release
 would do and runs none of the checks. With `retry-current` it finishes a release whose tag was pushed but
 whose npm version or GitHub release is missing. A retry builds the current head of the branch, so run it
-before other changes land. Start either on `main`, or on `previous` for version 2. The `npm` environment
-refuses any other ref.
+before other changes land. Start either on `main`, or on `prev` for version 2. The `npm` environment
+also admits `next`, and refuses any other ref.
 
 ## Reporting bugs and security issues
 
