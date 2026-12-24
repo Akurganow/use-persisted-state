@@ -1,5 +1,21 @@
 # Changelog
 
+## [4.0.0-next.0](https://github.com/Akurganow/use-persisted-state/compare/v3.0.4...v4.0.0-next.0) (2026-12-24)
+
+### ⚠ BREAKING CHANGES
+
+* `useAsyncPersistedState` returns three elements, `[value, setValue, { isLoading }]`.
+* A set inside `startTransition` shows at once, so it no longer keeps the previous screen while the next one loads.
+* A storage has to hold a change before it reports it, because the hooks read the entry again on every report.
+* After a clear or a removal, a hook shows the first initial value it got for its key. It ignores a later one, as `useState` does.
+* Only the package root, `storages/*`, `lib/storages/*` and `package.json` can be imported. Every other path under `lib` and every path under `src` is closed.
+* The bundled web storage adapters report each storage event once, with the value that storage holds now. When a key was written again before the event of its removal arrives, the adapters no longer report the removal first.
+* The default export, `createPersistedState`, `createAsyncPersistedState` and the type `PersistedState` are removed. Use `definePersistedState` with `usePersistedState` or `useAsyncPersistedState`.
+
+### Features
+
+* share one store between hooks of an entry ([#1130](https://github.com/Akurganow/use-persisted-state/issues/1130)), closes [#1018](https://github.com/Akurganow/use-persisted-state/issues/1018) [#1120](https://github.com/Akurganow/use-persisted-state/issues/1120)
+
 ## [3.0.4](https://github.com/Akurganow/use-persisted-state/compare/v3.0.3...v3.0.4) (2026-12-24)
 
 ### Bug Fixes
