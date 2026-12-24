@@ -1,7 +1,7 @@
 import isPromise from '@plq/is/is-promise'
 
 import type { Storage } from '../@types/storage'
-import { EMPTY_MEMORY, withItem, withText } from './entry-memory'
+import { EMPTY_MEMORY, type EntryMemory, withItem, withText } from './entry-memory'
 import { createStoreLookup, createSubscribers, nextItem, type Store } from './store'
 
 function createSyncStore(storage: Storage, entryKey: string): Store<void> {
@@ -12,6 +12,9 @@ function createSyncStore(storage: Storage, entryKey: string): Store<void> {
 
     // Read as synchronous, the entry of an asynchronous storage looks empty, and a write would drop its other keys.
     if (isPromise(items)) {
+      // Its rejection would otherwise be unhandled, which ends a process on Node.
+      items.then(undefined, () => undefined)
+
       throw new TypeError(
         "use-persisted-state: the storage's get returned a promise. Declare its get async, so definePersistedState detects an asynchronous storage.",
       )
@@ -26,6 +29,24 @@ function createSyncStore(storage: Storage, entryKey: string): Store<void> {
 
     memory = next
     notify()
+  }
+  /**
+   * Sets `memory` to what storage holds after a set or a removal that threw, because a listener can throw after the
+   * change has landed. It reuses the value objects of the failed set when storage holds that set, and those of `before`
+   * otherwise. When this read fails too, `before` stays. The caller notifies the hooks.
+   */
+  const recover = (before: EntryMemory): void => {
+    const memoryAfterWrite = memory
+
+    memory = before
+
+    try {
+      const text = readText()
+
+      memory = text === memoryAfterWrite.text ? memoryAfterWrite : withText(before, text)
+    } catch {
+      // The caller throws the error of the set or the removal, which says more than this one.
+    }
   }
   const { subscribe, notify, hasListeners } = createSubscribers(storage, entryKey, readAgain)
 
@@ -51,19 +72,7 @@ function createSyncStore(storage: Storage, entryKey: string): Store<void> {
       try {
         storage.set({ [entryKey]: next.text })
       } catch (error) {
-        // A listener can throw after the write has landed, so storage says what it holds. `before` keeps the value
-        // objects that the hooks showed, and `memoryAfterWrite` the ones that were set.
-        const memoryAfterWrite = memory
-
-        memory = before
-
-        try {
-          const text = readText()
-
-          memory = text === memoryAfterWrite.text ? memoryAfterWrite : withText(before, text)
-        } catch {
-          // The hooks keep the value from before the set, and the caller gets the first error.
-        }
+        recover(before)
 
         throw error
       } finally {
@@ -73,10 +82,15 @@ function createSyncStore(storage: Storage, entryKey: string): Store<void> {
     clear() {
       try {
         storage.remove(entryKey)
-      } finally {
-        // Read instead of assumed empty, because a listener of the storage can set a key during the removal.
-        readAgain()
+      } catch (error) {
+        recover(memory)
+        notify()
+
+        throw error
       }
+
+      // Read instead of assumed empty, because a listener of the storage can set a key during the removal.
+      readAgain()
     },
   }
 }

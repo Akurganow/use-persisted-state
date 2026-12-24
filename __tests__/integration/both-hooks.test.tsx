@@ -215,6 +215,16 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
       expect(inherited.value()).toBe(2)
     })
 
+    test('keeps its other keys when a function is set under the key toJSON', async () => {
+      const { subject, entry } = setup('{"kept":1}')
+      const hook = await mount(subject, 'toJSON')
+
+      // JSON.stringify calls a `toJSON` function, and would store its result in place of the entry.
+      await hook.set(() => () => 'replaced')
+
+      expect(entry()).toEqual({ kept: 1 })
+    })
+
     test('gets no change that the page made to a value in place', async () => {
       const { subject, entry } = setup('{"a":{"n":1}}')
       const a = await mount(subject, 'a')
@@ -475,11 +485,14 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
     container.innerHTML = renderToString(<Counter subject={subject} />)
     expect(container.textContent).toBe('0')
 
-    await act(async () => {
-      hydrateRoot(container, <Counter subject={subject} />, { onRecoverableError: error => errors.push(error) })
-    })
+    const root = await act(async () =>
+      hydrateRoot(container, <Counter subject={subject} />, { onRecoverableError: error => errors.push(error) }),
+    )
     await settle()
 
-    expect([container.textContent, errors]).toEqual(['7', []])
+    const hydrated = container.textContent
+
+    act(() => root.unmount())
+    expect([hydrated, errors]).toEqual(['7', []])
   })
 })

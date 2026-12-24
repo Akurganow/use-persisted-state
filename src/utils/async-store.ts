@@ -37,6 +37,8 @@ function apply(pendingSet: PendingSet, from: Item | undefined): Item {
   }
 }
 
+const MAX_READS_PER_SET = 5
+
 function createAsyncStore(storage: AsyncStorage, entryKey: string): AsyncStore {
   /** `undefined` until a read has succeeded. Until then only a pending plain value gives an updater a start. */
   let memory: EntryMemory | undefined
@@ -44,7 +46,7 @@ function createAsyncStore(storage: AsyncStorage, entryKey: string): AsyncStore {
   let hasFirstReadEnded = false
   // A hook subscribes to its value and to `isLoading`, and hooks mount together. This joins the reads they ask for.
   let isReadQueued = false
-  /** Whether the entry can have changed since a set last started its read. */
+  /** Whether the entry can have changed since a set last started a read. */
   let isReadStale = false
   let lastTask: Promise<unknown> = Promise.resolve()
   /** By hook key, so a hook looks only at the sets of its own key. */
@@ -120,12 +122,15 @@ function createAsyncStore(storage: AsyncStorage, entryKey: string): AsyncStore {
       return enqueue(async () => {
         try {
           let held: EntryMemory
+          let readCount = 0
 
-          // A change reported during the read can be newer than its answer. The write would overwrite that change.
+          // A change reported during the read can be newer than its answer, and the write would overwrite it. After the
+          // last allowed read the write goes ahead all the same, so a writer that never stops cannot block the queue.
           do {
             isReadStale = false
+            readCount += 1
             held = await refresh()
-          } while (isReadStale)
+          } while (isReadStale && readCount < MAX_READS_PER_SET)
 
           const next = withItem(held, request.key, apply(pendingSet, held.items.get(request.key)))
 

@@ -155,6 +155,22 @@ describe('useAsyncPersistedState', () => {
     expect([result.current[0], entry()]).toEqual([201, { a: 201, b: 2 }])
   })
 
+  test('lands a set, and the clear behind it, while another tab never stops writing', async () => {
+    const { definition, storage, changeDuringReads } = setupAsync('{"a":1}')
+    const { result } = mount(definition)
+    const landed: string[] = []
+
+    await settle()
+    changeDuringReads(storage, Array(1000).fill('{"a":0}'))
+    act(() => {
+      void result.current[1](2).then(() => landed.push('set'))
+      void clearPersistedState(definition).then(() => landed.push('clear'))
+    })
+    await settle()
+
+    expect(landed).toEqual(['set', 'clear'])
+  })
+
   test('starts an updater from storage when a clear ran before the first read', async () => {
     const { definition, changeSilently, entry } = setupAsync('{"a":1}')
 

@@ -27,6 +27,12 @@ const mount = (definition: PersistedStateDefinition) => {
 
 const increment = (value: number): number => value + 1
 
+const failNextGet = (storage: Storage): void => {
+  vi.spyOn(storage, 'get').mockImplementationOnce(() => {
+    throw new Error('read failed')
+  })
+}
+
 describe('usePersistedState', () => {
   test('shows the stored value in every render, from the first', () => {
     expect(mount(setupSync('{"a":1}').definition).values).toEqual([1])
@@ -92,9 +98,7 @@ describe('usePersistedState', () => {
     const failedWrite = new Error('write failed')
 
     vi.spyOn(storage, 'set').mockImplementationOnce(() => {
-      vi.spyOn(storage, 'get').mockImplementationOnce(() => {
-        throw new Error('read failed')
-      })
+      failNextGet(storage)
       throw failedWrite
     })
 
@@ -102,12 +106,15 @@ describe('usePersistedState', () => {
     expect(result.current[0]).toBe(1)
   })
 
-  test('throws what a clear that fails throws, and keeps the value', async () => {
-    const { definition, failNextWrite } = setupSync('{"a":1}')
+  test('throws the error of a clear and keeps the value when the read after it fails too', async () => {
+    const { definition, storage } = setupSync('{"a":1}')
     const { result } = mount(definition)
     const denied = new Error('denied')
 
-    failNextWrite(denied)
+    vi.spyOn(storage, 'remove').mockImplementationOnce(() => {
+      failNextGet(storage)
+      throw denied
+    })
     expect(await errorOf(() => clearPersistedState(definition))).toBe(denied)
     expect(result.current[0]).toBe(1)
   })
@@ -166,16 +173,23 @@ describe('usePersistedState', () => {
     expect(() => clearPersistedState({} as never)).toThrow(/definePersistedState\(name, storage\)/)
   })
 
-  test('refuses a get that returns a promise, instead of reading the entry as empty', () => {
-    const get = vi
-      .fn(() => Promise.resolve({}))
-      .mockImplementationOnce(() => {
-        // The first call is the probe of definePersistedState. It throws, so the storage counts as synchronous.
-        throw new Error('not ready')
-      })
+  test('refuses a get that returns a promise, instead of reading the entry as empty', async () => {
+    let calls = 0
+    // Not a `vi.fn`, which would handle the rejection itself. Vitest fails the run on one that nobody handles.
+    const get = () => {
+      calls += 1
+
+      // The first call is the probe of definePersistedState. It throws, so the storage counts as synchronous.
+      if (calls === 1) throw new Error('not ready')
+
+      return Promise.reject(new Error('offline'))
+    }
     const definition = definePersistedState('app', { ...setupSync().storage, get } as unknown as Storage)
 
     vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(() => mount(definition)).toThrow(/Declare its get async/)
+
+    // An unhandled rejection is reported only after a turn of the event loop, so the test waits for one.
+    await new Promise(resolve => setTimeout(resolve, 0))
   })
 })

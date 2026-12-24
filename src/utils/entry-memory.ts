@@ -60,7 +60,10 @@ export function withText(memory: EntryMemory, text: string | undefined): EntryMe
 /** The memory after a set of `key`. It throws on an entry it cannot parse, so such an entry is never replaced. */
 export function withItem(memory: EntryMemory, key: string, item: Item): EntryMemory & { readonly text: string } {
   // Spread and a computed key define own properties, so a key such as `__proto__` stays a key.
-  const entry = { ...parseEntry(memory.text), [key]: item.value }
+  const entry: Record<string, unknown> = { ...parseEntry(memory.text), [key]: item.value }
+
+  // `JSON.stringify` would call a `toJSON` function and store its result in place of the whole entry.
+  if (typeof entry.toJSON === 'function') delete entry.toJSON
 
   return { text: JSON.stringify(entry), items: new Map(memory.items).set(key, item) }
 }
