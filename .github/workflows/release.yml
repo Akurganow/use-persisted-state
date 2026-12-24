@@ -1,15 +1,15 @@
 name: Release
 
 # npm trusted publishing is bound to this filename.
-# Pushes to `previous` release only histories accepted by whatBump in .release-it.js.
-# Publishing waits for the release commit and tag to reach origin/previous.
-# scripts/publish-release.mjs sets the dist-tag previous, so latest stays on the version from main.
+# Pushes to `prev` release only histories accepted by whatBump in .release-it.js.
+# Publishing waits for the release commit and tag to reach origin/prev.
+# scripts/publish-release.mjs sets the dist-tag prev, so latest stays on the version from main.
 # The checks run in a job without publish rights. The release job holds the
 # rights and runs no project check or build.
 on:
   push:
     branches:
-      - previous
+      - prev
   # Allows dry runs and retrying a release after an npm or GitHub outage.
   workflow_dispatch:
     inputs:
@@ -26,9 +26,9 @@ on:
         default: false
 
 # Queue releases so concurrent runs cannot derive and publish the same version.
-# The group is this branch's own: in a shared one, a run of main could cancel a waiting run of previous.
+# The group is this branch's own: in a shared one, a run of main could cancel a waiting run of prev.
 concurrency:
-  group: release-previous
+  group: release-prev
   cancel-in-progress: false
 
 # No job inherits rights, so each job lists the rights it needs.
