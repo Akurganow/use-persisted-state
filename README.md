@@ -8,10 +8,10 @@ A React hook that works like `useState` and keeps its value in `localStorage`, `
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/akurganow)
 
 - 💾 **Any storage.** Use a bundled adapter, or pass an object that implements the small [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md), synchronous or asynchronous.
-- ⚡ **State in sync.** Components that use the same definition and key show the same value. With `localStorage`, other browser tabs follow too.
+- ⚡ **State in sync.** Components that use the same definition and key show one value. With `localStorage`, other browser tabs follow too.
 - 🧩 **Made for browser extensions.** Adapters cover the `local`, `sync` and `managed` areas of `chrome.storage` and `browser.storage`.
 - 🔒 **Typed.** Written in TypeScript, with type definitions in the package.
-- 📦 **Small.** About 6 kB gzipped with one adapter, without React. It has one tiny runtime dependency and ESM and CommonJS builds, and bundlers drop the exports you don't use.
+- 📦 **Small.** Under 4 kB gzipped with one adapter, without React. It has one tiny runtime dependency. It ships ESM and CommonJS builds, and bundlers drop the exports you don't use.
 
 [Try the demo in StackBlitz](https://stackblitz.com/github/Akurganow/use-persisted-state?startScript=demo&file=demo%2Fsrc%2Fexamples%2FLocalStorageExample.jsx), or run it from a checkout with `npm ci && npm run demo`.
 
@@ -23,7 +23,7 @@ npm install @plq/use-persisted-state
 
 ### Requirements
 
-React 19 or later, and Node 24 or later for your build and your server. With React 16.8 to 18, install version 2: `npm install @plq/use-persisted-state@2`.
+React 19 or later, and Node 24 or later for your build and your server. The package expects a modern browser and uses built-ins such as `Object.hasOwn` without polyfills. With React 16.8 to 18, install version 2, which gets no more fixes: `npm install @plq/use-persisted-state@2`.
 
 ## Quick start
 
@@ -93,17 +93,23 @@ import { local } from '@plq/use-persisted-state/storages/chrome-storage'
 const settings = definePersistedState('settings', local)
 
 function Counter() {
-  const [count, setCount] = useAsyncPersistedState(settings, 'count', 0)
+  const [count, setCount, { isLoading }] = useAsyncPersistedState(
+    settings,
+    'count',
+    0,
+  )
   const increment = () => {
     setCount(count => count + 1).catch(console.error)
   }
+
+  if (isLoading) return <p>Loading…</p>
 
   return <button onClick={increment}>{count}</button>
 }
 ```
 
 - Declare the `"storage"` permission in `manifest.json`. `chrome-storage` needs Manifest V3 and Chrome 95 or later.
-- The hook shows the initial value until the stored value has loaded. It has no loading flag, so a component cannot tell "still loading" from "nothing stored".
+- The hook shows the initial value until the stored value has loaded. `isLoading` tells "still loading" from "nothing stored".
 - To change a value based on the previous one, pass a function, as above. The function waits for the stored value. `setCount(count + 1)` before the load has finished would overwrite it.
 - The setter returns a promise. Await it, or give it a `catch`.
 - Import these adapters only in extension code. Anywhere else, the import itself throws an error.
@@ -136,7 +142,7 @@ const [user, setUser] = usePersistedState<User | null>(
 
 ### Handle a failed write
 
-A write can fail, for example when `localStorage` is full. The hook then returns to the value it had, and the setter throws. An asynchronous setter rejects.
+A write can fail, for example when `localStorage` is full. The setter then throws, and an asynchronous setter rejects. The hook shows what storage holds.
 
 ```js
 try {
@@ -148,40 +154,9 @@ try {
 
 ### Server-side rendering
 
-The server has no `localStorage`, so it renders the initial value. The browser reads the stored value in its first render. When the two differ, React reports a hydration error. `'use client'` alone does not prevent it, because Next.js renders client components on the server too.
+You need no wrapper that waits for hydration. The server renders the initial value, the page hydrates with it, and the hook then shows the stored value. React reports no mismatch, as long as the initial value is the same on both sides.
 
-Render the component only in the browser. In Next.js, wrap it in a client file:
-
-```jsx
-'use client'
-import dynamic from 'next/dynamic'
-
-export default dynamic(() => import('./Counter'), { ssr: false })
-```
-
-Without `next/dynamic`, show the component after the page has hydrated:
-
-```jsx
-'use client'
-import { useSyncExternalStore } from 'react'
-import Counter from './Counter'
-
-const subscribe = () => () => {}
-
-export default function CounterInBrowser() {
-  const isBrowser = useSyncExternalStore(
-    subscribe,
-    () => true,
-    () => false,
-  )
-
-  return isBrowser ? <Counter /> : null
-}
-```
-
-Either way, the first HTML holds nothing in the component's place.
-
-`useAsyncPersistedState` causes no such mismatch, because it renders the initial value first in the browser too.
+In Next.js, a component that uses the hook needs `'use client'`, as any component with state does.
 
 ### Use your own storage
 
@@ -213,7 +188,7 @@ const memoryStorage = {
 const settings = definePersistedState('settings', memoryStorage)
 ```
 
-Create one definition per name. If the methods return promises, use `useAsyncPersistedState`. A storage that others can change, such as a server or another tab, must also report those changes through `onChanged`. The [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md) shows how.
+If the methods return promises, use `useAsyncPersistedState`. A storage that others can change, such as a server or another tab, must also report those changes through `onChanged`. The [storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md) shows how.
 
 ## API
 
@@ -221,14 +196,14 @@ Create one definition per name. If the methods return promises, use `useAsyncPer
 | --- | --- |
 | `definePersistedState(name, storage)` | Creates a definition. Call it once, outside your components. |
 | `usePersistedState(definition, key, initialValue)` | Returns `[value, setValue]` for a synchronous storage. |
-| `useAsyncPersistedState(definition, key, initialValue)` | The same for an asynchronous storage. `setValue` returns a promise. |
+| `useAsyncPersistedState(definition, key, initialValue)` | Returns `[value, setValue, { isLoading }]` for an asynchronous storage. `setValue` returns a promise. |
 | `clearPersistedState(definition)` | Removes the stored entry and resets the hooks. |
 
 - `initialValue` is a value or a function that returns one, as in `useState`.
 - `setValue` takes a value or an updater, a function `previous => next`. Keep the updater pure, because `useAsyncPersistedState` can run it more than once.
 - Given a definition of the other kind of storage, a hook throws a `TypeError` that names the right hook.
 
-[How the hooks behave](https://github.com/Akurganow/use-persisted-state/blob/main/docs/hooks.md) describes every rule: key changes, failed writes, updates that wait for a load, and `<Activity>`.
+[How the hooks behave](https://github.com/Akurganow/use-persisted-state/blob/main/docs/hooks.md) describes the rules in detail: key changes, failed writes, loading, server rendering and transitions.
 
 ### Storage adapters
 
@@ -246,15 +221,16 @@ Import an adapter from `@plq/use-persisted-state/storages/<adapter>`.
 
 ## Good to know
 
-- **Values are stored as JSON.** A `Date` comes back as a string, `undefined` and functions are not stored, and `NaN` becomes `null`. See [values JSON cannot carry](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-format.md#values-json-cannot-carry).
+- **Values are stored as JSON.** After a reload, a `Date` is a string and `NaN` is `null`. `undefined` and functions are not stored. See [values JSON cannot carry](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-format.md#values-json-cannot-carry).
 - **Nothing is encrypted.** Do not store secrets. The library itself sends nothing anywhere. See [SECURITY.md](https://github.com/Akurganow/use-persisted-state/blob/main/SECURITY.md) and [PRIVACY.md](https://github.com/Akurganow/use-persisted-state/blob/main/PRIVACY.md).
 - **One definition is one storage entry.** It is named `persisted_state_hook:<name>` and holds all keys. The hook does not read other `localStorage` keys that your app wrote before. See [how to take over an existing key](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-format.md#existing-keys-and-changed-shapes).
-- **Write through the hooks.** The hooks do not see a direct `localStorage.setItem` in the same tab, and the next update can overwrite it.
+- **Write through the hooks.** The browser does not report a direct `localStorage.setItem` in the same page, so mounted hooks can keep the old value until the next set.
+- **Transitions do not delay a setter.** A value set inside `startTransition` shows at once. See [transitions](https://github.com/Akurganow/use-persisted-state/blob/main/docs/hooks.md#transitions-renders-and-activity).
 - **Do not mutate a stored object in place.** Components with the same key share it. Set a new object instead.
 
-## Migrating from 2.x
+## Migrating to version 4
 
-Stored values carry over, and the old `createPersistedState` factories still work until version 4. [Migrating from 2.x to 3](https://github.com/Akurganow/use-persisted-state/blob/main/docs/migrating-to-v3.md) lists what you must change and what can wait.
+Stored values carry over. [Migrating to version 4](https://github.com/Akurganow/use-persisted-state/blob/main/docs/migrating-to-v4.md) lists what to change when you come from version 3 or version 2.
 
 ## Documentation
 
@@ -262,7 +238,7 @@ Stored values carry over, and the old `createPersistedState` factories still wor
 - [Storage adapters](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-adapters.md): what each bundled adapter needs and reports
 - [How values are stored](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-format.md): the entry, values JSON cannot carry, and entries the library cannot read
 - [Storage API](https://github.com/Akurganow/use-persisted-state/blob/main/docs/storage-api.md): how to write an adapter
-- [Migrating from 2.x to 3](https://github.com/Akurganow/use-persisted-state/blob/main/docs/migrating-to-v3.md)
+- [Migrating to version 4](https://github.com/Akurganow/use-persisted-state/blob/main/docs/migrating-to-v4.md)
 - [Published claims](https://github.com/Akurganow/use-persisted-state/blob/main/docs/claims.md): the environments and entry points the package supports
 - [Changelog](https://github.com/Akurganow/use-persisted-state/blob/main/CHANGELOG.md)
 

@@ -134,31 +134,20 @@ export function StorageLog({ storageName }) {
           synchronous storage from an asynchronous one.
         </li>
         <li>
-          <code>get</code> with a key, in the Local Storage and Session Storage examples: a hook reads its entry in its
-          first render with a key, at mount or when its key changes. It reads the entry again when it subscribes.
-        </li>
-        <li>
-          <code>get</code> with a key, in the Async Storage example: a hook reads its entry when it loads, at mount or
-          when its key changes. It reads the entry again before it applies a change from another tab.
-        </li>
-        <li>
-          <code>get</code> just before <code>set</code>: a write reads the entry first, because it replaces the whole
-          entry.
+          <code>get</code> with a key: the library reads the entry when a hook mounts, before each write and after each
+          reported change of the entry. A synchronous hook reads it more than once while it mounts.
         </li>
         <li>
           <code>set</code>: a write stores the example's whole entry. The entry is one object with a value for each key
           that was written since the last clear, such as <code>count</code>.
         </li>
         <li>
-          <code>remove</code>: <code>clearPersistedState</code> removes the example's entry. It reads the entry first,
-          so a <code>get</code> comes just before the <code>remove</code>. It skips the read when the last change that
-          the example received was a stored value, as after a click on <code>+</code>. Opening the example again resets
-          this.
+          <code>remove</code>: <code>clearPersistedState</code> removes the example's entry.
         </li>
         <li>
-          <code>change</code>: the storage reported a write or a removal. In the Local Storage and Async Storage
-          examples the storage also reports the changes that another tab makes. It reports them for every key of its
-          storage area, so a change to the other example's entry shows here too.
+          <code>change</code>: the storage reported a write or a removal. The Local Storage and Session Storage examples
+          report their own writes too. The Local Storage and Async Storage examples also report the changes of another
+          tab, including those to the other example's entry.
         </li>
         <li>
           <code>removed (old value not reported)</code>: another tab cleared the storage area. The browser does not

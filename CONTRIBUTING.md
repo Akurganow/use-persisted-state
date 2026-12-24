@@ -51,7 +51,7 @@ On Linux, add `--with-deps` to install their system libraries too.
 | `src/@types/` | Public type definitions |
 | `__tests__/` | Test suite: Vitest in `unit/`, `integration/` and `functional/`, Playwright in `e2e/` |
 | `demo/` | Vite example app (not published) |
-| `docs/` | Documentation. For users: [hooks](docs/hooks.md), [storage adapters](docs/storage-adapters.md), [storage format](docs/storage-format.md), [storage API](docs/storage-api.md) and [migration](docs/migrating-to-v3.md). For maintainers: [packaging](docs/packaging.md) and the [published claims](docs/claims.md) |
+| `docs/` | Documentation. For users: [hooks](docs/hooks.md), [storage adapters](docs/storage-adapters.md), [storage format](docs/storage-format.md), [storage API](docs/storage-api.md) and [migration](docs/migrating-to-v4.md). For maintainers: [packaging](docs/packaging.md) and the [published claims](docs/claims.md) |
 | `.agents/rules/` | Agent rules — see [agent configuration](.agents/rules/agent-configuration.md) |
 | `lib/` | Build output produced by `tsc` — never edit it by hand |
 | `esm/`, `storages/` | Hand-written wrappers over `lib/` — see [packaging](docs/packaging.md) |

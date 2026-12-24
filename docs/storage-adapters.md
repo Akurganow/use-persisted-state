@@ -1,14 +1,8 @@
 # Storage adapters
 
-This page shows which bundled adapter to use, where its changes arrive, and when it can store nothing. To
-install the package and start, see the [README](../README.md).
-
-A storage is the object that a definition reads and writes. A definition is what
-`definePersistedState(name, storage)` returns. An adapter is a storage that connects the library to a backend
-such as `localStorage`. This page covers the bundled ones.
-
-A definition keeps [all its keys](storage-format.md#one-entry-per-definition) in one string in storage, called
-the entry.
+This page shows which bundled adapter to use, what it needs, and which changes it follows. An adapter is a
+storage that connects the library to a backend such as `localStorage`. To install the package and start, see
+the [README](../README.md).
 
 ## Which adapter to use
 
@@ -51,11 +45,7 @@ function Counter() {
 ```
 
 Changes made in other tabs of the same origin arrive through the [`storage`
-event](https://developer.mozilla.org/docs/Web/API/Window/storage_event). The browser does not fire it in the
-page that made the change. The definition passes its own writes to its hooks itself.
-
-`localStorage.clear()` in another tab also arrives. It removes the entries, and every mounted hook on them
-resets to its initial value.
+event](https://developer.mozilla.org/docs/Web/API/Window/storage_event), `localStorage.clear()` included.
 
 ## sessionStorage
 
@@ -83,9 +73,9 @@ asynchronous, and its import [needs an extension](#the-extension-adapters-need-a
 import { local, sync, managed } from '@plq/use-persisted-state/storages/browser-storage'
 ```
 
-- Each name is one storage area. The
-  [managed area](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/storage/managed) is
-  read-only for the extension.
+- Each name is one storage area. The [managed
+  area](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/storage/managed) is read-only for
+  the extension.
 - Declare the `"storage"`
   [permission](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/manifest.json/permissions) in
   your `manifest.json` file.
@@ -141,11 +131,19 @@ function Counter() {
 - The named exports are `local`, `sync` and `managed`, one per storage area. The managed area is read-only for
   the extension.
 - If your extension runs only in Chromium-based browsers, you can use this adapter without the polyfill.
-- It needs Manifest V3 and Chrome 95 or later, where `chrome.storage`
-  [returns promises](https://developer.chrome.com/docs/extensions/whats-new). For anything older, use
+- It needs Manifest V3 and Chrome 95 or later, where `chrome.storage` [returns
+  promises](https://developer.chrome.com/docs/extensions/whats-new). For anything older, use
   [`browser-storage`](#browserstorage) with the polyfill.
-- You must declare the `"storage"` permission in the
-  [extension manifest](https://developer.chrome.com/docs/extensions/reference/manifest).
+- You must declare the `"storage"` permission in the [extension
+  manifest](https://developer.chrome.com/docs/extensions/reference/manifest).
+
+In the `sync` area, [Chrome
+limits](https://developer.chrome.com/docs/extensions/reference/api/storage#property-sync) one item to 8 KB,
+and an extension to 120 writes a minute. A definition is one item, so all its keys share the 8 KB, and each
+set is one write.
+
+In the `managed` area, a setter rejects. A hook shows a value only when the administrator's policy holds an
+entry in the library's format under `persisted_state_hook:<name>`.
 
 Changes reach the extension's other contexts through
 [`storage.onChanged`](https://developer.chrome.com/docs/extensions/reference/api/storage#respond_to_storage_updates).
@@ -153,35 +151,19 @@ For example, a service worker learns what an options page saved.
 
 ## When web storage is not available
 
-The `local-storage` and `session-storage` adapters do not throw on import where the page cannot use the storage.
-They become inert: they read back nothing and discard every write. This happens:
+Importing `local-storage` or `session-storage` never throws.
 
-- without a `window`, as on a server;
-- where the browser denies access to the storage, or has none.
+- **In a browser that denies the storage or has none**, the adapter keeps values in memory. The hooks work,
+  and the values are gone after a reload. The browser can deny it in a sandboxed iframe or where the user
+  blocks site data.
+- **Without a `window`, as on a server**, the adapter reads nothing and discards every write. The same holds
+  for a `window` that has neither the storage nor a `document`. Node's own `localStorage` and
+  `sessionStorage` stay unused. An app that renders there, such as a terminal app, needs [its own
+  storage](storage-api.md).
+- **Where a package adds the storage to `window`**, as some do for React Native, the adapter uses it.
 
-The HTML Standard makes the [storage
-getter](https://html.spec.whatwg.org/multipage/webstorage.html#dom-localstorage) throw a `SecurityError` for
-an opaque origin, such as that of a sandboxed iframe. It also lets the browser throw one where its policy
-forbids storage.
-
-### What hooks do on an inert adapter
-
-- A setter call still reaches the other hooks of its definition, because the definition passes its own writes to them.
-- A hook that sets before it listens, such as in a layout effect at mount, loses that value. It resets to its
-  initial value when it [begins to listen](hooks.md#when-a-hook-listens-for-changes).
-- A later `clearPersistedState` call resets the hooks that a set reached. A hook whose reset threw is the
-  exception: see [Clearing](hooks.md#clearing).
-
-### On a server
-
-This library targets browsers. Where `window` is undefined, the web adapters are inert, so a hook keeps its
-initial value. Node's own `localStorage` and `sessionStorage` stay unused.
-
-Do not define a `window` on the server. A `window` that points at the global object brings back Node's
-`sessionStorage`. It also brings back `localStorage` when Node runs with `--localstorage-file`.
-
-`usePersistedState` reads storage during render. So the first render in the browser can differ from the HTML of
-the server. The [README on server-side rendering](../README.md#server-side-rendering) shows what to do.
+Do not point `window` at the global object on a server. The adapter would then use Node's `sessionStorage`,
+which all requests share.
 
 ## Calling an adapter directly
 
@@ -196,18 +178,13 @@ storage.get('persisted_state_hook:example') // { 'persisted_state_hook:example':
 storage.remove('persisted_state_hook:example') // mounted hooks reset
 ```
 
-### When one of several keys fails
-
-This concerns a direct `set` or `remove` with several keys on a web storage adapter. Listeners still learn of
-the keys that were changed, even when a later key fails. The call then throws the failure.
-
-If that notification throws too, the call throws an `AggregateError`. It holds the write or removal error
-first, then the notification error. The second is itself an `AggregateError` when several listeners threw.
+The adapters report your write to the hooks. With several keys in one call, the keys that were changed before
+a failure are still reported.
 
 ## Import paths
 
-Prefer `@plq/use-persisted-state/storages/<adapter>`. The longer `@plq/use-persisted-state/lib/storages/…`
-paths that earlier versions documented still work.
+Import from `@plq/use-persisted-state/storages/<adapter>`. The longer
+`@plq/use-persisted-state/lib/storages/<adapter>` paths that earlier versions documented still work.
 
-One difference concerns ES module code that imports a web storage adapter by its `lib` path. It receives the
-CommonJS exports object rather than the adapter, so it needs an extra `.default`.
+ES module code that imports `local-storage` or `session-storage` by its `lib` path gets the CommonJS exports
+object, so it needs an extra `.default`.
