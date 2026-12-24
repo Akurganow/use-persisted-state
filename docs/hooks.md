@@ -109,9 +109,9 @@ applied to it, and the setter rejects with the write error:
   or report.
 - A load that has already started still applies when it ends.
 
-A failed set does not change where a later updater starts: the rules for [synchronous
-updaters](#usepersistedstate-updaters) and [asynchronous updaters](#useasyncpersistedstate-updaters) still
-hold. If the asynchronous hook still has no value for its key, the updater waits for one.
+After a failed set, a later updater starts where the rules for [synchronous
+updaters](#usepersistedstate-updaters) and [asynchronous updaters](#useasyncpersistedstate-updaters) say. If
+the asynchronous hook still has no value for its key, the updater waits for one.
 
 ### Errors from change listeners
 
@@ -213,16 +213,24 @@ starts from the `initialValue` given with that key. The next section gives the o
 
 ### During a render or a layout effect
 
-This concerns you only if you pass an updater to a setter while rendering or in `useLayoutEffect`. The hook
-has rendered the key but does not listen to it yet.
+This concerns you only if you pass an updater to a setter while rendering, in `useLayoutEffect` or in an
+effect of a child component. The hook has rendered the key but does not listen to it yet.
 
 From such a render until the first microtask after it, an updater starts from the value the hook holds. That
 is the value read in that render, or a value set through this hook since. The updater misses a value that
-another hook has stored since that render.
+anything else has stored since that render.
 
-- An updater given while rendering is always in this case.
-- An updater given in a layout effect is in this case when React commits in the same task as the render. When
-  React commits in a later task, as it can in a transition, the updater starts from what storage holds.
+- An updater given while rendering always starts this way.
+- An updater given in one of these effects starts this way when React runs the effect in the same task as the
+  render. When React runs it in a later task, as it can in a transition, the updater starts from what storage
+  holds.
+
+One of these events can come after that render. An updater given in an effect then also starts from what
+storage holds, unless this hook has made a successful set since the event:
+
+- Another hook of the same definition set the key.
+- `clearPersistedState` was called for the definition.
+- The storage threw on an earlier set of the key.
 
 ### From a change listener
 
