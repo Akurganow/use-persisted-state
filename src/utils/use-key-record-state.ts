@@ -31,8 +31,8 @@ export interface KeyRecord<T> extends VisitScope {
   /**
    * The latest run of the subscribing effect, or `undefined` before the first. The hook listens to its entry while
    * that run is active. A record whose hook does not listen misses changes, so its value may be older than storage.
-   * `setValue` below and `valueAtTurn` in `async-definition.ts` read the run to decide where an updater starts. The
-   * `run` bullet of `AsyncKeyRecord` names the other readers, which are in the asynchronous hook.
+   * `canStartFromRecord` below and `valueAtTurn` in `async-definition.ts` read the run to decide where an updater
+   * starts. The `run` bullet of `AsyncKeyRecord` names the other readers, which are in the asynchronous hook.
    */
   readonly run: VisitRun | undefined
 }
@@ -59,11 +59,16 @@ export type SetterPersistence<R extends KeyRecord<unknown>> = DirectPersistence<
 export interface DirectPersistence<R extends KeyRecord<unknown>> {
   /** Calls `onReported` when the backend reported the entry this write stores: storage holds it even if this throws. */
   persist: (target: R, value: ValueOf<R>, onReported: () => void) => void
+  /**
+   * Whether the definition has tried to write or clear the key since `target` read storage or landed its last write. It
+   * answers only for a record whose hook has not listened yet.
+   */
+  hasMissedChange: (target: R) => boolean
   /** Writes for a visit the hook has not committed, without showing it; an updater starts from storage. */
   persistUncommitted: (record: R, newState: React.SetStateAction<ValueOf<R>>) => void
   /**
    * Resolves a set against what storage holds now. The hook calls it for a set on a record whose value may be older
-   * than storage, as `setValue` explains.
+   * than storage, as `canStartFromRecord` explains.
    */
   resolveFromStorage: (target: R, newState: React.SetStateAction<ValueOf<R>>) => ValueOf<R>
 }
@@ -193,6 +198,37 @@ function actingRecordOf<R extends KeyRecord<unknown>>(
 }
 
 /**
+ * Whether an updater can start from the value `target` holds. It can in two states, and in every other state it starts
+ * from storage.
+ *
+ * - The record's effect run is active. The hook listens, so the record has the changes that the definition's hooks made
+ *   and that storage reported. On a storage that does not report its own writes, the record can miss one kind in a
+ *   layout effect of the commit that moves the subscription: another hook's write through the internal definition that
+ *   the hook moves to.
+ * - The record has had no effect run, and the run of a render that came before the record's commit is still open. A
+ *   render's run lasts until the first microtask after the render. The record holds that render's read and what was set
+ *   through it since. Once the record is committed, it must also have missed no change, as `hasMissedChange` tells.
+ *   docs/hooks.md names the changes an updater misses in this state, under "During a render or a layout effect".
+ *
+ * So an updater starts from storage once the record's effect run has ended, and for a committed record that has had no
+ * effect run and missed a change. Once its render's run is over, it also does for the record of a render React
+ * discarded, of a hook that `<Activity>` mounted hidden, and of a commit React makes in a later task than the render.
+ */
+function canStartFromRecord<R extends KeyRecord<unknown>>(
+  target: R,
+  isCommitted: boolean,
+  persistence: DirectPersistence<R>,
+): boolean {
+  if (target.run) return target.run.isActive
+  if (!renderingThisRun.has(target)) return false
+
+  // An updater for an uncommitted record counts as given while rendering. It keeps to the record, because a storage can
+  // discard writes. Two hooks of one key would then start from the same stored value on every render, and React would
+  // throw "Too many re-renders".
+  return !isCommitted || !persistence.hasMissedChange(target)
+}
+
+/**
  * Keeps one record per visit, and commits a new visit as an ordinary update, so a render React discards changes
  * nothing the hook shows. A visit differs from another by `key` or by `visitScope`.
  */
@@ -270,24 +306,8 @@ export default function useKeyRecordState<R extends KeyRecord<unknown>>(
         })
       }
 
-      // An updater starts from the value the record holds in two states.
-      // - The record's effect run is active. The hook listens, so the record has the changes that the definition's
-      //   hooks made and that storage reported. On a storage that does not report its own writes, the record can miss
-      //   one kind in a layout effect of the commit that moves the subscription: another hook's write through the
-      //   internal definition that the hook moves to.
-      // - The record has had no effect run, and the run of a render that came before the record's commit is still
-      //   open. A render's run lasts until the first microtask after the render. The record holds that render's read
-      //   and what was set through it since. docs/hooks.md states this case under "During a render or a layout
-      //   effect": an updater given in such a render, or in a layout effect of a commit in the same task, starts from
-      //   the value the hook holds. The updater misses a write that another hook made since the render.
-      // In every other state an updater starts from storage. Either the record's effect run has ended, or the record
-      // has had none and no such render's run is open. Once its render's run is over, that holds for the record of a
-      // render React discarded, of a hook that `<Activity>` mounted hidden, and of a commit React makes in a later
-      // task than the render.
-      const effectRun = target.run
-      const shouldStartFromRecord = effectRun ? effectRun.isActive : renderingThisRun.has(target)
       // Applied before it is written so that the screen answers the set at once. A failed write rolls it back.
-      const newValue = shouldStartFromRecord
+      const newValue = canStartFromRecord(target, committedRecord.current === target, persistence)
         ? getNewValue<ValueOf<R>>(newState, target.latestValue)
         : persistence.resolveFromStorage(target, newState)
       const previous: PersistedValue<ValueOf<R>> = { value: target.latestValue, source: target.valueSource }
