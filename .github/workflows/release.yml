@@ -1,20 +1,21 @@
 name: Release
 
 # npm trusted publishing is bound to this filename.
-# Pushes to main release only histories accepted by whatBump in .release-it.js.
-# Publishing waits for the release commit and tag to reach origin/main.
+# Pushes to `previous` release only histories accepted by whatBump in .release-it.js.
+# Publishing waits for the release commit and tag to reach origin/previous.
+# scripts/publish-release.mjs sets the dist-tag previous, so latest stays on the version from main.
 # The checks run in a job without publish rights. The release job holds the
 # rights and runs no project check or build.
 on:
   push:
     branches:
-      - main
+      - previous
   # Allows dry runs and retrying a release after an npm or GitHub outage.
   workflow_dispatch:
     inputs:
       # Retry the tagged version because OIDC publishing is available only in this workflow.
       retry-current:
-        description: 'Finish the release for the version already tagged, instead of deriving a new one.'
+        description: 'Finish the release for the version already tagged, from the current head of the branch. A dry run ignores this.'
         required: false
         type: boolean
         default: false
@@ -25,8 +26,9 @@ on:
         default: false
 
 # Queue releases so concurrent runs cannot derive and publish the same version.
+# The group is this branch's own: in a shared one, a run of main could cancel a waiting run of previous.
 concurrency:
-  group: release
+  group: release-previous
   cancel-in-progress: false
 
 # No job inherits rights, so each job lists the rights it needs.
@@ -127,15 +129,21 @@ jobs:
           RETRY_CURRENT: ${{ inputs.retry-current }}
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
-          args=()
-
-          # Retrying targets the version already tagged rather than deriving a new one.
-          if [ "$RETRY_CURRENT" = 'true' ]; then
-            args+=('--no-increment')
-          fi
-
           if [ "$DRY_RUN" = 'true' ]; then
-            args+=('--dry-run')
-          fi
+            npx release-it --dry-run --ci
+          elif [ "$RETRY_CURRENT" = 'true' ]; then
+            # A retry does only what comes after the tag.
+            # `release-it --no-increment` would write the changelog section and the release commit again.
+            version=$(node -p "require('./package.json').version")
+            # Without the tag the retry stops, because `gh release create` would create it from the default branch.
+            git show-ref --verify "refs/tags/v$version"
+            node scripts/publish-release.mjs
 
-          npx release-it "${args[@]}" --ci
+            # The title, notes and latest flag match those release-it gives the GitHub release. The notes are the
+            # newest changelog section.
+            notes=$(awk '/^##+ \[/ { section++ } section == 1' CHANGELOG.md)
+            gh release view "v$version" ||
+              gh release create "v$version" --latest=false --title "Release $version" --notes "$notes"
+          else
+            npx release-it --ci
+          fi
