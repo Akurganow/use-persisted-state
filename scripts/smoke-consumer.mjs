@@ -57,20 +57,10 @@ async function assertNoDrift(specifier) {
   }
 }
 
-async function assertLegacyIdentity(specifier) {
-  const cjsExports = requireCjs(specifier)
-  const namespace = await import(specifier)
-
-  assert(Object.is(namespace.default, cjsExports), `import of ${specifier} does not expose the require instance`)
-}
-
 const specifiers = [
   packageName,
   ...adapterNames.map(name => `${packageName}/storages/${name}`),
-  `${packageName}/lib`,
-  `${packageName}/lib/index.js`,
   ...adapterNames.flatMap(name => [`${packageName}/lib/storages/${name}`, `${packageName}/lib/storages/${name}.js`]),
-  `${packageName}/lib/@types/storage`,
 ]
 
 for (const specifier of specifiers) {
@@ -99,13 +89,6 @@ for (const name of adapterNames) {
   })
 }
 
-// Preserve pre-map source paths as resolution-only compatibility.
-for (const subpath of ['src/index.ts', 'src/@types/storage.ts']) {
-  await check(`compat: ${subpath} still resolves`, () => {
-    requireCjs.resolve(`${packageName}/${subpath}`)
-  })
-}
-
 await check(`require ${packageName}/package.json`, () => {
   assert.equal(requireCjs(`${packageName}/package.json`).name, packageName)
 })
@@ -121,11 +104,6 @@ await check('identity: new alias resolves to the legacy lib instance', async () 
 
   assert(Object.is(viaAlias, viaLegacyPath))
 })
-
-await check('identity: legacy ./lib', () => assertLegacyIdentity(`${packageName}/lib`))
-await check('identity: legacy ./lib/storages/local-storage.js', () =>
-  assertLegacyIdentity(`${packageName}/lib/storages/local-storage.js`),
-)
 
 await check('drift: root', () => assertNoDrift(packageName))
 

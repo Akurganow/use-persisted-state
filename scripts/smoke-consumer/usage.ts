@@ -1,9 +1,5 @@
 // A consumer's code. `check:smoke` type-checks it against the packed package, as an ES module and as CommonJS.
-import createDefaultPersistedState, {
-  definePersistedState,
-  useAsyncPersistedState,
-  usePersistedState,
-} from '@plq/use-persisted-state'
+import { definePersistedState, useAsyncPersistedState, usePersistedState } from '@plq/use-persisted-state'
 import { local } from '@plq/use-persisted-state/storages/chrome-storage'
 import storage from '@plq/use-persisted-state/storages/local-storage'
 import sessionStorage from '@plq/use-persisted-state/storages/session-storage'
@@ -32,6 +28,5 @@ export function useWrongKind(): void {
   usePersistedState(asyncExample, 'count', 0)
 }
 
-// The default export takes a storage of either kind.
-createDefaultPersistedState('example', sessionStorage)
-createDefaultPersistedState('example', local)
+// The declaration of this adapter gives its default export the type of the adapter, not of the module.
+definePersistedState('example', sessionStorage)

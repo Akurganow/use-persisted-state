@@ -1,53 +1,26 @@
 import isAsyncFunction from '@plq/is/is-async-function'
 import isPromise from '@plq/is/is-promise'
-import type { AsyncStorage } from '../@types/storage'
-
-type StorageCandidate = {
-  get?: unknown
-  set?: unknown
-  remove?: unknown
-}
+import type { AsyncStorage, Storage } from '../@types/storage'
 
 /**
- * Narrows a storage to {@link AsyncStorage}. Detection never calls `set` or `remove`. When all three members are
- * callable and `get` is not declared `async`, `get('')` runs once, side effects included, and its result is discarded.
+ * Tells the kind of a storage from its `get`, and never calls `set` or `remove`. When `get` is not declared `async`,
+ * `get('')` runs once, side effects included, and its result is discarded.
  */
-export default function isAsyncStorage(storage: unknown): storage is AsyncStorage {
-  const candidate = storage as StorageCandidate | null | undefined
-
-  if (!candidate) {
-    return false
-  }
-
-  const { get, set, remove } = candidate
-
-  if (typeof set !== 'function' || typeof remove !== 'function') {
-    return false
-  }
-
+export default function isAsyncStorage(storage: Storage | AsyncStorage): storage is AsyncStorage {
   // An `async` declaration is the one form of asyncness visible without a call.
-  if (isAsyncFunction(get)) {
-    return true
-  }
-
-  if (typeof get !== 'function') {
-    return false
-  }
+  if (isAsyncFunction(storage.get)) return true
 
   // A plain function returning a promise is a valid `AsyncStorage`, and only a call tells it from a sync get.
   let probe: unknown
 
   try {
-    // Called as a method: an adapter reading its own state through `this` would throw on a torn-off function.
-    probe = get.call(candidate, '')
+    probe = storage.get('')
   } catch {
-    // Deferred, not swallowed: factories are built at module scope, where a throw takes the import down.
+    // Deferred, not swallowed: definitions are created at module scope, where a throw takes the import down.
     return false
   }
 
-  if (!isPromise(probe)) {
-    return false
-  }
+  if (!isPromise(probe)) return false
 
   // An unclaimed rejection terminates the process on Node, so the discarded probe still has to be claimed.
   probe.then(undefined, () => undefined)

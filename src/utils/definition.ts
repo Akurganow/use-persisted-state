@@ -1,74 +1,50 @@
 import type { AsyncPersistedStateDefinition, PersistedStateDefinition } from '../@types/hook'
 import type { AsyncStorage, Storage } from '../@types/storage'
-
-import type { AsyncDefinition } from './async-definition'
-import type { SyncDefinition } from './sync-definition'
+import isAsyncStorage from './is-async-storage'
 
 /**
- * What tells one visit from another besides the key. A hook starts a new visit when `visitStorage` or `visitEntry`
- * changes. `visitStorage` is the definition's storage and `visitEntry` is its entry key. The names say that both
- * fields only identify. Nothing reads or writes storage through them.
+ * What a public definition is. It names no store, so a bundler can leave out the store of the kind a page does not use.
+ * The public types are opaque, and only this module turns one into the other.
  */
-export interface VisitScope {
-  readonly visitStorage: unknown
-  readonly visitEntry: string
+type Definition =
+  | { readonly kind: 'sync'; readonly storage: Storage; readonly entryKey: string }
+  | { readonly kind: 'async'; readonly storage: AsyncStorage; readonly entryKey: string }
+
+type AnyPublicDefinition = PersistedStateDefinition | AsyncPersistedStateDefinition
+
+export function createDefinition(name: string, storage: Storage | AsyncStorage): AnyPublicDefinition {
+  const entryKey = `persisted_state_hook:${name}`
+  const definition: Definition = isAsyncStorage(storage)
+    ? { kind: 'async', storage, entryKey }
+    : { kind: 'sync', storage, entryKey }
+
+  return definition as unknown as AnyPublicDefinition
 }
 
-export function toEntryKey(name: string): string {
-  return `persisted_state_hook:${name}`
+export function toDefinition(value: AnyPublicDefinition, caller: string): Definition {
+  const definition = value as unknown as Definition | null | undefined
+
+  if (definition?.kind === 'sync' || definition?.kind === 'async') return definition
+
+  throw new TypeError(
+    `use-persisted-state: ${caller} got a value that is not a definition. Pass the result of definePersistedState(name, storage).`,
+  )
 }
 
-/**
- * A declaration is the runtime object behind a public definition of a synchronous storage. `definePersistedState`
- * leaves `built` empty, so it loads the code of neither kind. The first hook or `clearPersistedState` call on the
- * definition fills `built`, and every later one uses what is there. So the hooks and `clearPersistedState` share one
- * listener registry. A hook that already has an internal definition of the same storage and name puts that one into an
- * empty `built`, as `useSyncDefinition` explains. Otherwise a new one is built.
- */
-export interface SyncDeclaration {
-  readonly kind: 'sync'
-  readonly name: string
-  readonly storage: Storage
-  built: SyncDefinition | undefined
-}
+const HOOKS = { sync: 'usePersistedState', async: 'useAsyncPersistedState' } as const
 
-/**
- * As {@link SyncDeclaration}, for an asynchronous storage. An empty `built` always gets a new internal definition,
- * whose write queue the hooks and `clearPersistedState` share too. `createAsyncPersistedState` fills `built` at once.
- */
-export interface AsyncDeclaration {
-  readonly kind: 'async'
-  readonly name: string
-  readonly storage: AsyncStorage
-  built: AsyncDefinition | undefined
-}
+/** Returns the definition a hook got. It throws when the value is no definition, or belongs to the other hook. */
+export function toDefinitionOfKind<Kind extends Definition['kind']>(
+  value: AnyPublicDefinition,
+  kind: Kind,
+): Extract<Definition, { kind: Kind }> {
+  const definition = toDefinition(value, HOOKS[kind])
 
-// The public definition types are opaque brands, and a declaration is the object behind one. These casts and the
-// `require` functions, here and in the two definition modules, are the only places that turn one into the other.
-
-export function toPublicSyncDefinition(declaration: SyncDeclaration): PersistedStateDefinition {
-  return declaration as unknown as PersistedStateDefinition
-}
-
-export function toPublicAsyncDefinition(declaration: AsyncDeclaration): AsyncPersistedStateDefinition {
-  return declaration as unknown as AsyncPersistedStateDefinition
-}
-
-// A kind check reads one field per render. It reads the kind before it calls anything, so a value that is not a
-// definition at all fails with a message of its own.
-export const readKind = (definition: unknown): unknown => (definition as { kind?: unknown } | null | undefined)?.kind
-
-/** For `clearPersistedState`, which takes either kind, so the check cannot name one. */
-export function requireDeclaration(
-  definition: PersistedStateDefinition | AsyncPersistedStateDefinition,
-): SyncDeclaration | AsyncDeclaration {
-  const kind = readKind(definition)
-
-  if (kind !== 'sync' && kind !== 'async') {
+  if (definition.kind !== kind) {
     throw new TypeError(
-      'use-persisted-state: clearPersistedState got a value that is not a definition. Pass the result of definePersistedState(name, storage).',
+      `use-persisted-state: ${HOOKS[kind]} got a definition of the other kind of storage. Use ${HOOKS[definition.kind]} with it.`,
     )
   }
 
-  return definition as unknown as SyncDeclaration | AsyncDeclaration
+  return definition as Extract<Definition, { kind: Kind }>
 }

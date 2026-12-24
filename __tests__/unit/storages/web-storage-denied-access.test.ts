@@ -8,7 +8,7 @@ const deniedAccess: PropertyDescriptor = {
 
 // A browser that denies storage access makes the getter throw, as in a sandboxed iframe. An area can also be `null`, as
 // in https://stackoverflow.com/questions/8701015. Importing the bundled adapter must still succeed, and the adapter
-// must then stay inert.
+// then keeps values in memory.
 describe.each([
   ['localStorage', '../../../src/storages/local-storage'],
   ['sessionStorage', '../../../src/storages/session-storage'],
@@ -27,13 +27,15 @@ describe.each([
   test.each([
     { reason: 'its getter throws', broken: deniedAccess },
     { reason: 'it is null', broken: { value: null } },
-  ])('imports without throwing and stays inert when $reason', async ({ broken }) => {
+  ])('imports without throwing and keeps values in memory when $reason', async ({ broken }) => {
     Object.defineProperty(globalThis, area, { configurable: true, ...broken })
     vi.resetModules()
 
     const { default: storage } = await vi.importActual<{ default: Storage }>(modulePath)
 
-    expect(() => storage.set({ key: 'value' })).not.toThrow()
+    storage.set({ key: 'value' })
+    expect(storage.get('key')).toEqual({ key: 'value' })
+    storage.remove('key')
     expect(storage.get('key')).toEqual({})
   })
 })

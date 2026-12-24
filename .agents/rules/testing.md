@@ -24,14 +24,13 @@ Each kind has its own directory and environment. The first three are Vitest proj
 | `__tests__/functional/` | The package in a runtime without a DOM, such as a server render or an import | Node | `npm run test:functional` |
 | `__tests__/e2e/` | The built package in real browsers, for what jsdom cannot show | Chromium, Firefox and WebKit (Playwright) | `npm run test:e2e` |
 
-A test goes by its kind. A test that renders nothing but belongs in the `describe` of rendering
-tests stays there, in `integration/`, such as a hook's write failures, `clearPersistedState` or the
-deprecated factories.
+A test goes by its kind.
+
+What both hooks promise is tested once, in `integration/both-hooks.test.tsx`, which runs each test on the
+four storages in `STORAGES`. The two other files there each hold what one hook promises alone.
+`use-persisted-state.test.tsx` also holds the hook tests with the bundled `localStorage` adapter.
 
 A fixture shared by tests in more than one file lives in `__tests__/helpers/`, which holds no tests.
-A fixture that only the test files of one hook suite share, such as the files in
-`__tests__/integration/use-persisted-state/`, is the exception: it lives in `fixtures.ts` in that
-directory.
 `__tests__/types/` holds type checks that `npm run typecheck` compiles and no runner executes.
 `npm test` runs the three Vitest kinds. The e2e kind is not a Vitest project: it runs under Playwright, which
 builds the package and the app in `__tests__/e2e/app/`, then serves them. A test file outside the
