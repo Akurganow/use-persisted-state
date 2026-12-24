@@ -225,7 +225,8 @@ anything else has stored since that render.
   render. When React runs it in a later task, as it can in a transition, the updater starts from what storage
   holds.
 
-An updater given in an effect also starts from what storage holds after any of these events since that render:
+One of these events can come after that render. An updater given in an effect then also starts from what
+storage holds, unless this hook has made a successful set since the event:
 
 - Another hook of the same definition set the key.
 - `clearPersistedState` was called for the definition.

@@ -14,10 +14,10 @@ import { createEntryFeed } from './entry-feed'
 
 interface SyncKeyRecord<T> extends KeyRecord<T> {
   /**
-   * How many changes of the key the definition had made when the record read storage, or at its own last write that
-   * landed. A change that reaches the hook while it listens does not update the count.
+   * The sequence number of the definition's last change of the key, taken just before the record read storage, or of
+   * the record's own last write that landed. A change that reaches the hook while it listens does not update it.
    */
-  knownChangeCount: number
+  knownChange: number
 }
 
 interface SyncPersistence {
@@ -80,14 +80,18 @@ function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
     return items[entryKey]
   }
 
-  // What this definition changed, for the records whose hook does not listen yet. Counted per key, so a write of
-  // another key does not send an updater to storage, where a value has lost what JSON cannot store.
-  const writeCounts = new Map<string, number>()
-  let clearCount = 0
-  const changeCountOf = (key: string): number => clearCount + (writeCounts.get(key) ?? 0)
+  // This definition numbers its writes and clears in one sequence, for the records whose hook does not listen yet. It
+  // keeps the number of the last write per key, so a write of another key does not send an updater to storage. A value
+  // there has lost what JSON cannot store. A clear changes every key, so its number replaces those of earlier writes.
+  const lastWrites = new Map<string, number>()
+  let lastClear = 0
+  let lastChange = 0
+  const lastChangeOf = (key: string): number => lastWrites.get(key) ?? lastClear
 
   const removeEntry = (): void => {
-    clearCount += 1
+    lastChange += 1
+    lastClear = lastChange
+    lastWrites.clear()
 
     const removal: unknown = storage.remove(entryKey)
 
@@ -100,6 +104,8 @@ function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
 
   // `initialValue` is kept as given, so a write for an uncommitted key resolves it afresh.
   const createKeyRecord = <T>(key: string, initialValue: T | (() => T)): UnscopedKeyRecord<SyncKeyRecord<T>> => {
+    // Taken before the read, so a write that an `initialValue` function makes counts as newer.
+    const knownChange = lastChangeOf(key)
     const persisted = readPersistedValue<T>(key, initialValue, readEntry(), parseEntry)
 
     return {
@@ -107,7 +113,7 @@ function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
       latestValue: persisted.value,
       valueSource: persisted.source,
       takenCount: 0,
-      knownChangeCount: changeCountOf(key),
+      knownChange,
     }
   }
 
@@ -115,13 +121,14 @@ function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
   const persist = <T>(target: SyncKeyRecord<T>, value: T, onReported?: () => void): void => {
     const item = getNewItem<T>(target.key, readEntry(), value)
 
-    // Counted before the backend call, so a write that a storage listener makes during the call counts as newer.
-    writeCounts.set(target.key, (writeCounts.get(target.key) ?? 0) + 1)
-    const changeCount = changeCountOf(target.key)
+    // Numbered before the backend call, so a write that a storage listener makes during the call counts as newer.
+    lastChange += 1
+    lastWrites.set(target.key, lastChange)
+    const ownChange = lastChange
     // Called when the write returns, and when the backend reported it before it threw. After an unreported throw the
     // hook puts back its old value, which may have missed an earlier change.
     const noteLanding = (): void => {
-      target.knownChangeCount = changeCount
+      target.knownChange = ownChange
     }
 
     feed.writeSync(
@@ -139,8 +146,7 @@ function createSyncDefinition(name: string, storage: Storage): SyncDefinition {
   const resolveFromStorage = <T>(target: KeyRecord<T>, newState: React.SetStateAction<T>): T =>
     isFunction(newState) ? newState(readUpdaterStart<T>(target.key, target.initialValue, readEntry())) : newState
 
-  const hasMissedChange = (target: SyncKeyRecord<unknown>): boolean =>
-    target.knownChangeCount !== changeCountOf(target.key)
+  const hasMissedChange = (target: SyncKeyRecord<unknown>): boolean => target.knownChange !== lastChangeOf(target.key)
 
   const persistUncommitted = <T>(record: SyncKeyRecord<T>, newState: React.SetStateAction<T>): void => {
     persist(record, resolveFromStorage(record, newState))
