@@ -195,8 +195,8 @@ Use the body to explain **why** the change was made. The diff already shows what
 
 1. **Open an issue first** for new features or behaviour changes, so the approach can be discussed
    before you invest time in an implementation. Small fixes can go straight to a pull request.
-2. **Fork and branch.** Branch off `main` with a lowercase, descriptive name — for example,
-   `fix-null-round-trip`, not `patch-2`.
+2. **Fork and branch.** Branch off `main`, or off `previous` for a fix of version 2. Use a lowercase,
+   descriptive name — for example, `fix-null-round-trip`, not `patch-2`.
 3. **Make the change.** Keep pull requests focused on a single concern. Do not add runtime
    dependencies — the package deliberately has exactly one (`@plq/is`) and is chosen for being
    small. Do not edit `lib/` (build output) or `CHANGELOG.md` (generated on release), and do not
@@ -207,7 +207,7 @@ Use the body to explain **why** the change was made. The diff already shows what
    `npm run build` followed by `npm run check:package` in clean checkouts of both the base and changed
    revisions; `tsc` does not remove stale ignored `lib/` files. Add an explicit
    `scripts/smoke-consumer.mjs` case for every compatibility or deep-import specifier affected.
-5. **Open the pull request** against `main` and fill in the template. Keep the title in the
+5. **Open the pull request** against the branch you started from and fill in the template. Keep the title in the
    Conventional Commits format, since it determines the released version once merged.
 6. **Update documentation** (README, `docs/`) when the public API or observable behaviour changes.
 
@@ -220,17 +220,21 @@ them, publishes to npm and opens a GitHub release. Merging a pull request is the
 publishes it, which is why the table above matters. Contributors never need to publish anything —
 and should never edit the version or the changelog by hand, since the release owns both.
 
+The branch `previous` holds version 2, which gets security fixes. A push to it releases in the same way,
+under the npm dist-tag `previous`, so `latest` stays on the version from `main`. No breaking change can
+ship there, because 3.0.0 exists.
+
 A push whose commits earn no version — dependency bumps, documentation, CI — finishes green having
 done nothing, and its log reads `No new version to release`. The line above it renders a changelog
 heading containing `null`, as in `## [null](compare/v1.0.0...vnull)`. That is the changelog plugin
 formatting a heading before the run decides there is no version; nothing is written and nothing is
 published. It is noise in the log, not a symptom.
 
-The workflow can also be started by hand from the Actions tab to rehearse the release with
-`--dry-run` or retry the currently tagged release after an outage. A dry run prints what a release
-would do and runs none of the checks. Start either on `main`. The guard in `.release-it.js` makes
-release-it refuse any other ref, a dry run included. A run reads that file from the ref it starts on,
-so a branch whose copy lacks the guard is not refused.
+The workflow can also be started by hand from the Actions tab. With `dry-run` it prints what a release
+would do and runs none of the checks. With `retry-current` it finishes a release whose tag was pushed but
+whose npm version or GitHub release is missing. A retry builds the current head of the branch, so run it
+before other changes land. Start either on `main`, or on `previous` for version 2. The `npm` environment
+refuses any other ref.
 
 ## Reporting bugs and security issues
 
