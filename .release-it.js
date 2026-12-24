@@ -36,11 +36,16 @@ function whatBump(commits) {
   return { level: 2, releaseType: 'patch', reason }
 }
 
+// This file serves both `main` and `next`, because `next` is merged into `main`. The workflow's branch decides what a
+// run releases.
+const isNext = process.env.GITHUB_REF_NAME === 'next'
+
 module.exports = {
+  preRelease: isNext ? 'next' : false,
   hooks: {
     // Hooks run with the publish rights, so no check runs here. The checks job of release.yml runs them.
 
-    // Publish only after the release commit and tag reach origin/main; the script makes retries safe.
+    // Publish only after the release commit and tag reach origin; the script makes retries safe.
     // This hook runs only while github.release remains enabled.
     'before:github:release': 'node scripts/publish-release.mjs',
 
@@ -49,15 +54,22 @@ module.exports = {
     'after:release': 'echo Successfully released ${name} v${version} to ${repo.repository}.',
   },
   git: {
-    // Deploy-key pushes start workflows, so the release commit must skip CI.
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: resolved by release-it, not by JS
-    commitMessage: 'chore(release): ${version} [skip ci]',
-    // This copy releases only `main`. The branch `previous` has its own copy.
-    requireBranch: 'main',
+    // Deploy-key pushes start workflows, so the release commit on `main` skips CI. On `next` it must not: it can be the
+    // head of the pull request into `main`, which would then get no checks. The run it starts finds nothing to release.
+    commitMessage: `chore(release): \${version}${isNext ? '' : ' [skip ci]'}`,
+    // The branch `previous` has its own copy of this file.
+    requireBranch: isNext ? 'next' : 'main',
     // A tag that is not a version would hide the commits before it from whatBump.
     tagMatch: 'v[0-9]*',
+    // `main` counts from the last stable version, so a prerelease tag would hide commits there too.
+    tagExclude: isNext ? null : 'v*-*',
+    // `next` starts from the highest version of all branches, a release from `main` that it does not contain included.
+    getLatestTagFromAllRefs: isNext,
   },
   npm: {
+    // Count from the tag, because after a merge between `main` and `next` package.json can hold the version of the other
+    // branch.
+    ignoreVersion: true,
     // release-it's npm phase precedes git push; the hook above preserves the required ordering.
     publish: false,
     // OIDC supplies no token for release-it's npm whoami check.
@@ -72,6 +84,8 @@ module.exports = {
       preset: 'conventionalcommits',
       infile: 'CHANGELOG.md',
       whatBump,
+      // Keeps one section for the whole release. By default each version tag among the commits starts its own.
+      writerOpts: { generateOn: () => false },
     },
   },
 }

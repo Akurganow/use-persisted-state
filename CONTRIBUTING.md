@@ -193,12 +193,13 @@ Use the body to explain **why** the change was made. The diff already shows what
 | --- | --- | --- |
 | `main` | The released version. Every push to it can release. | `latest` |
 | `dev` | Fixes and features for the next release of the current major version | none |
-| `next` | The next major version, with its alpha and beta versions | none |
+| `next` | The next major version. Every push to it can release a prerelease such as `4.0.0-next.0`. | `next` |
 | `previous` | Fixes for the previous major version | `previous` |
 
 One pull request takes the work on `dev` to `main` for a release, and the work on `next` for a new major
-version. Merge it with a merge commit, so the release sees each commit. No workflow releases alpha and beta
-versions from `next` yet.
+version. Merge it with a merge commit, so the release sees each commit. After each release from `main`, merge
+`main` into `next` with a merge commit too. Until then, the prereleases from `next` can get a version that is
+too low.
 
 A new major version changes what the branches hold, not their names. When 4.0.0 is released, `dev` moves to
 version 4, `next` to version 5 and `previous` to version 3. Version 2 then gets no more fixes.
@@ -222,7 +223,7 @@ version 4, `next` to version 5 and `previous` to version 3. Version 2 then gets 
    `scripts/smoke-consumer.mjs` case for every compatibility or deep-import specifier affected.
 5. **Open the pull request** against the branch you started from and fill in the template. Keep
    the title in the Conventional Commits format, because a release takes its version from the
-   highest type among the commits since the last one.
+   highest type among the commits since the last stable release.
 6. **Update documentation** (README, `docs/`) when the public API or observable behaviour changes.
 
 ## Releases
@@ -237,17 +238,23 @@ publish anything — and should never edit the version or the changelog by hand,
 A push to `previous` releases version 2 in the same way, under the npm dist-tag `previous`, so `latest` stays
 on the version from `main`. No breaking change can ship there, because 3.0.0 exists.
 
+A push to `next` releases a prerelease under the npm dist-tag `next`. To install it, run
+`npm install @plq/use-persisted-state@next`. The same commit types earn it. The first one takes the version
+that the commits since the last stable release earn, such as `4.0.0-next.0`. Each later one raises the last
+number, unless its commits earn a higher version, which then starts at `next.0`. The release from `main`
+counts from the last stable version and drops the suffix.
+
 A push whose commits earn no version — dependency bumps, documentation, CI — finishes green having
 done nothing, and its log reads `No new version to release`. The line above it renders a changelog
 heading containing `null`, as in `## [null](compare/v1.0.0...vnull)`. That is the changelog plugin
 formatting a heading before the run decides there is no version; nothing is written and nothing is
 published. It is noise in the log, not a symptom.
 
-The workflow can also be started by hand from the Actions tab. With `dry-run` it prints what a release
-would do and runs none of the checks. With `retry-current` it finishes a release whose tag was pushed but
-whose npm version or GitHub release is missing. A retry builds the current head of the branch, so run it
-before other changes land. Start either on `main`, or on `previous` for version 2. The `npm` environment
-refuses any other ref.
+The workflow can also be started by hand from the Actions tab. With `dry-run` it prints what a release would
+do and runs none of the checks. With `retry-current` it finishes a release whose tag was pushed but whose npm
+version or GitHub release is missing. A retry builds the current head of the branch, so run it before other
+changes land. Start it on `main`, on `next` for a prerelease, or on `previous` for version 2. The `npm`
+environment refuses any other ref.
 
 ## Reporting bugs and security issues
 

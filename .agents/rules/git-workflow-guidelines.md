@@ -41,8 +41,8 @@ needs its own explicit instruction, every time. Being told to commit is not perm
 told to push is not permission to open a pull request. Being asked to prepare a release is not
 permission to publish one.
 
-Anything that lands on `main` or `previous` runs the release workflow, so permission to merge is permission to
-publish — there is no separate step left to withhold.
+Anything that lands on `main`, `next` or `previous` runs the release workflow, so permission to merge is
+permission to publish — there is no separate step left to withhold.
 
 When in doubt, stop and ask. An unwanted local commit costs a moment; an unwanted push or publish is
 visible to everyone and cannot be quietly undone.

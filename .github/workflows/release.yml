@@ -1,14 +1,16 @@
 name: Release
 
 # npm trusted publishing is bound to this filename.
-# Pushes to main release only histories accepted by whatBump in .release-it.js.
-# Publishing waits for the release commit and tag to reach origin/main.
+# Pushes to main and next release only histories accepted by whatBump in .release-it.js.
+# A push to the branch next publishes a prerelease such as 4.0.0-next.0, under the npm dist-tag of the same name.
+# Publishing waits for the release commit and tag to reach origin.
 # The checks run in a job without publish rights. The release job holds the
 # rights and runs no project check or build.
 on:
   push:
     branches:
       - main
+      - next
   # Allows dry runs and retrying a release after an npm or GitHub outage.
   workflow_dispatch:
     inputs:
@@ -24,9 +26,10 @@ on:
         type: boolean
         default: false
 
-# Queue releases so concurrent runs cannot derive and publish the same version.
+# Queue the releases of one branch, so concurrent runs cannot derive and publish the same version.
+# Branches share no queue, because in a shared one a run of next could cancel a waiting run of main.
 concurrency:
-  group: release
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 # No job inherits rights, so each job lists the rights it needs.
@@ -137,11 +140,12 @@ jobs:
             git show-ref --verify "refs/tags/v$version"
             node scripts/publish-release.mjs
 
-            # The title and notes match those release-it gives the GitHub release. The notes are the newest
-            # changelog section.
+            # The title, notes and prerelease flag match those release-it gives the GitHub release. The notes are the
+            # newest changelog section.
             notes=$(awk '/^##+ \[/ { section++ } section == 1' CHANGELOG.md)
+            case "$version" in *-*) prerelease=true ;; *) prerelease=false ;; esac
             gh release view "v$version" ||
-              gh release create "v$version" --title "Release $version" --notes "$notes"
+              gh release create "v$version" --prerelease="$prerelease" --title "Release $version" --notes "$notes"
           else
             npx release-it --ci
           fi
