@@ -1,18 +1,18 @@
-import type { StorageChange } from '../@types/storage'
 import callEachThenRethrow from './call-each-then-rethrow'
+
+/** The part of a Web Storage area the adapters call. */
+export type WebStorageArea = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 /** An adapter waiting for DOM storage events about the area it wraps. */
 export interface StorageEventRoute {
-  storage: globalThis.Storage
-  /** Handles an event about `key`. The event can be late, so the adapter checks it against its area. */
-  fireKeyed(key: string, change: StorageChange): void
+  storage: WebStorageArea
+  /** Handles an event about `key`. The event can be late, so the adapter reports the value that its area holds now. */
+  fireKeyed(key: string, oldValue: string | null): void
   /** The area was cleared. The event names none of the removed keys, so only the adapter can tell which they were. */
   fireClear(): void
 }
 
 const routes = new Set<StorageEventRoute>()
-
-let subscription: ((event: StorageEvent) => void) | null = null
 
 const ROUTING_FAILURE = 'Web storage adapters threw while handling a storage event'
 
@@ -46,7 +46,7 @@ function routeStorageEvent(event: StorageEvent): void {
       // reports.
       if (storageArea == null && route.storage.getItem(key) !== (event.newValue ?? null)) return
 
-      route.fireKeyed(key, { newValue: event.newValue, oldValue: event.oldValue })
+      route.fireKeyed(key, event.oldValue ?? null)
     },
     ROUTING_FAILURE,
   )
@@ -59,22 +59,14 @@ function canSubscribe(): boolean {
 
 /** Starts routing DOM storage events to `route`. Every adapter shares one subscription on the global object. */
 export function addRoute(route: StorageEventRoute): void {
+  if (routes.size === 0 && canSubscribe()) globalThis.addEventListener('storage', routeStorageEvent)
+
   routes.add(route)
-
-  if (!subscription && canSubscribe()) {
-    subscription = routeStorageEvent
-
-    globalThis.addEventListener('storage', subscription)
-  }
 }
 
 /** Stops routing to `route`, releasing the shared subscription with the last one. */
 export function removeRoute(route: StorageEventRoute): void {
   routes.delete(route)
 
-  if (routes.size === 0 && subscription) {
-    globalThis.removeEventListener('storage', subscription)
-
-    subscription = null
-  }
+  if (routes.size === 0 && canSubscribe()) globalThis.removeEventListener('storage', routeStorageEvent)
 }

@@ -97,9 +97,7 @@ describe('create-web-storage', function () {
     expect(emptyStringStorage.get('emptyKey')).toEqual({ emptyKey: '' })
   })
 
-  // A reported removal resets every hook on the entry to its initial value, and a
-  // functional initial value is called to do it. Reporting one for a key that held
-  // nothing mints a fresh value from an operation that removed nothing.
+  // Nothing changes when the key held nothing, so there is no change to report.
   test('should report a removal only for a key that held something', function () {
     const removalStorage = createWebStorage(createMemoryArea({ present: 'value', emptyKey: '' }))
     const listener = vi.fn()
@@ -274,8 +272,7 @@ describe('create-web-storage', function () {
       }
     })
 
-    // A reported removal resets every hook on the entry and calls a functional initial
-    // value to do it, so a clear must not report a key that held nothing beforehand.
+    // A clear changes nothing for a key that held nothing beforehand, so the adapter must not report that key.
     test('should not report a clear for a key that held nothing', function () {
       const area = createMemoryArea({ removed: 'value' })
       const clearedStorage = createWebStorage(area)
@@ -297,7 +294,7 @@ describe('create-web-storage', function () {
     })
 
     // Events are queued tasks, so the area can already hold a write made after the clear.
-    test('should report a clear for a key written again since, then what the area holds', function () {
+    test('should report what the area holds when a key was written again since a clear', function () {
       const area = createMemoryArea({ rewritten: 'before', removed: 'value' })
       const clearedStorage = createWebStorage(area)
       const listener = vi.fn()
@@ -311,8 +308,7 @@ describe('create-web-storage', function () {
         dispatchStorageEvent(area, { key: null, oldValue: null, newValue: null })
 
         expect(listener.mock.calls).toEqual([
-          [{ rewritten: { oldValue: null, newValue: null }, removed: { oldValue: null, newValue: null } }],
-          [{ rewritten: { oldValue: null, newValue: 'after' } }],
+          [{ rewritten: { oldValue: null, newValue: 'after' }, removed: { oldValue: null, newValue: null } }],
         ])
 
         // The adapter remembers the key of the reported value, so the next clear reports it again.
@@ -437,7 +433,7 @@ describe('create-web-storage', function () {
 
     // A queued event can arrive after a newer write. The area is not `localStorage`, so the test fails if the adapter
     // reads any area but its own.
-    test('should deliver what the area holds for a late event, and a late removal before it', function () {
+    test('should deliver what the area holds for a late event', function () {
       const area = createMemoryArea({ remote: 'newer' })
       const remoteStorage = createWebStorage(area)
       const listener = vi.fn()
@@ -450,19 +446,18 @@ describe('create-web-storage', function () {
         dispatchStorageEvent(area, { key: 'remote', oldValue: null, newValue: 'newer' })
         area.removeItem('remote')
         dispatchStorageEvent(area, { key: 'remote', oldValue: 'newer', newValue: null })
-        // A plain Event with a key set by hand has no `newValue`, and an absent `newValue` also reports a removal.
+        // A plain Event with a key set by hand has no values.
         globalThis.dispatchEvent(Object.assign(new Event('storage'), { key: 'remote', storageArea: area }))
 
         expect(listener.mock.calls).toEqual([
           // The late event carries 'older', but the area holds 'newer'.
           [{ remote: { oldValue: 'oldest', newValue: 'newer' } }],
-          // The late removal, then what the area holds.
-          [{ remote: { oldValue: 'older', newValue: null } }],
-          [{ remote: { oldValue: null, newValue: 'newer' } }],
+          // The event reports a late removal, but the area holds 'newer'.
+          [{ remote: { oldValue: 'older', newValue: 'newer' } }],
           // The event of the write itself.
           [{ remote: { oldValue: null, newValue: 'newer' } }],
           [{ remote: { oldValue: 'newer', newValue: null } }],
-          [{ remote: { oldValue: undefined, newValue: undefined } }],
+          [{ remote: { oldValue: null, newValue: null } }],
         ])
       } finally {
         remoteStorage.onChanged.removeListener(listener)

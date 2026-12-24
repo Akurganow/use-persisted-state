@@ -12,8 +12,7 @@ tags:
 
 `@plq/use-persisted-state` is a published npm library: a React hook that keeps state in a storage
 backend. Its supported API is the package root and the documented storage adapter entry points.
-Legacy `./lib/*` and compatibility `./src/*` paths remain resolvable, so changes there still need the
-compatibility checks described in [packaging](../../docs/packaging.md).
+The old adapter paths under `./lib/storages/` remain resolvable, as [packaging](../../docs/packaging.md) describes.
 
 - **Runtime dependencies: `@plq/is` only.** Keep it that way — this package is chosen for being small.
 - **Peer:** React >= 19.

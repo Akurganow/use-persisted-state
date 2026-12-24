@@ -3,8 +3,8 @@
  * the adapter would find a storage by construction. This has to run without a DOM (see .agents/rules/testing.md).
  *
  * Node 26 defines a `sessionStorage` global of its own, and a `localStorage` that holds a store when started with
- * `--localstorage-file`. Each case defines both as fakes, to prove an adapter without a `window` stays inert instead
- * of reading these globals: one store would serve every request. A `window = {}` shim must leave it inert as well.
+ * `--localstorage-file`. Each case defines both as fakes. An adapter without a `window` must stay inert instead of
+ * reading these globals, because one store would serve every request. A `window = {}` shim must leave it inert as well.
  */
 import type { Storage } from '../../src/@types/storage'
 
@@ -68,6 +68,20 @@ describe.each([
 
     expect(storage.get('key')).toEqual({})
     for (const area of AREAS) expect(fakes.get(area)?.setItem).not.toHaveBeenCalled()
+  })
+
+  // React Native has a window without a document, and a package can provide the storage.
+  test('uses the storage of a window without a document', async () => {
+    const provided = Object.fromEntries(fakes)
+
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: provided })
+    vi.resetModules()
+
+    const { default: storage } = await vi.importActual<{ default: Storage }>(modulePath)
+
+    storage.set({ key: 'value' })
+
+    expect(AREAS.map(area => provided[area].getItem('key')).filter(Boolean)).toEqual(['value'])
   })
 
   test('stays inert with a window shim that holds no storage', async () => {

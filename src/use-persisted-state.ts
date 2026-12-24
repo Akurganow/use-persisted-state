@@ -1,8 +1,7 @@
 import type { PersistedStateDefinition, UsePersistedState } from './@types/hook'
-
-import useStorageHandler from './utils/use-storage-handler'
-import useKeyRecordState from './utils/use-key-record-state'
-import useSyncDefinition from './utils/use-sync-definition'
+import { toDefinitionOfKind } from './utils/definition'
+import { getSyncStore } from './utils/sync-store'
+import useStoredValue from './utils/use-stored-value'
 
 /**
  * Keeps one key of a synchronous storage in React state. The setter writes before it returns.
@@ -16,17 +15,5 @@ export default function usePersistedState<T>(
   key: string,
   initialValue: T | (() => T),
 ): UsePersistedState<T> {
-  const { visitScope, readEntry, parseEntry, changes, createKeyRecord, persistence } = useSyncDefinition(definition)
-
-  const { visitRecord, value, applyVisitValue, setValue } = useKeyRecordState(
-    key,
-    visitScope,
-    () => createKeyRecord<T>(key, initialValue),
-    persistence,
-  )
-
-  // A removal resets to the `initialValue` passed now, not the record's.
-  useStorageHandler<T>(visitRecord, applyVisitValue, initialValue, { parseEntry, changes, readEntry })
-
-  return [value, setValue]
+  return useStoredValue(getSyncStore(toDefinitionOfKind(definition, 'sync')), key, initialValue)
 }

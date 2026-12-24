@@ -194,29 +194,6 @@ describe('web storage adapter isolation', () => {
         expect(secondListener).toHaveBeenCalledWith({ clear_probe: { oldValue: null, newValue: null } })
         expect(routeErrors).toEqual([listenerError])
       })
-
-      test('still gets what the area holds after a late removal, read after the removal is delivered', () => {
-        const listenerError = new Error('listener failed')
-        const adapter = createWebStorage(localStorage)
-        const listener = vi.fn((changes: { [key: string]: StorageChange }) => {
-          if (changes.late_probe.newValue) return
-
-          localStorage.setItem('late_probe', 'latest')
-
-          throw listenerError
-        })
-
-        localStorage.setItem('late_probe', 'rewritten')
-        adapter.onChanged.addListener(listener)
-
-        globalThis.dispatchEvent(new StorageEvent('storage', { key: 'late_probe', storageArea: localStorage }))
-
-        adapter.onChanged.removeListener(listener)
-
-        expect(listener).toHaveBeenCalledTimes(2)
-        expect(listener).toHaveBeenLastCalledWith({ late_probe: { oldValue: null, newValue: 'latest' } })
-        expect(routeErrors).toEqual([listenerError])
-      })
     })
 
     test('a write that a listener makes on the removal of an absent key is reported once', () => {

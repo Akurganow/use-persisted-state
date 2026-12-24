@@ -79,12 +79,8 @@
       },
       "default": "./lib/storages/chrome-storage.js"
     },
-    "./lib": "./lib/index.js",
-    "./lib/*.js": "./lib/*.js",
-    "./lib/*": "./lib/*.js",
-    "./src": "./src/index.ts",
-    "./src/*.ts": "./src/*.ts",
-    "./src/*": "./src/*.ts",
+    "./lib/storages/*.js": "./lib/storages/*.js",
+    "./lib/storages/*": "./lib/storages/*.js",
     "./package.json": "./package.json"
   },
   "engines": {
@@ -113,7 +109,7 @@
     "lint:duplicates": "jscpd .",
     "check:package": "node scripts/check-package.mjs",
     "check:publint": "publint",
-    "check:attw": "attw --pack . --exclude-entrypoints lib",
+    "check:attw": "attw --pack .",
     "check:side-effects": "node scripts/check-side-effects.mjs",
     "check:smoke": "node scripts/smoke.mjs",
     "check:types": "tsc -p tsconfig.package.json --noEmit",
