@@ -105,7 +105,7 @@ Use the body to explain **why** the change was made. The diff already shows what
 
 1. **Open an issue first** for new features or behaviour changes, so the approach can be discussed
    before you invest time in an implementation. Small fixes can go straight to a pull request.
-2. **Fork and branch.** Branch off `previous` with a lowercase, descriptive name — for example,
+2. **Fork and branch.** Branch off `prev` with a lowercase, descriptive name — for example,
    `fix-null-round-trip`, not `patch-2`.
 3. **Make the change.** Keep pull requests focused on a single concern. Do not add runtime
    dependencies — the package deliberately has exactly one (`@plq/is`) and is chosen for being
@@ -117,18 +117,18 @@ Use the body to explain **why** the change was made. The diff already shows what
    `npm run build` followed by `npm run check:package` in clean checkouts of both the base and changed
    revisions; `tsc` does not remove stale ignored `lib/` files. Add an explicit
    `scripts/smoke-consumer.mjs` case for every compatibility or deep-import specifier affected.
-5. **Open the pull request** against `previous` and fill in the template. Keep the title in the
+5. **Open the pull request** against `prev` and fill in the template. Keep the title in the
    Conventional Commits format, since it determines the released version once merged.
 6. **Update documentation** (README, `docs/`) when the public API or observable behaviour changes.
 
 ## Releases
 
-The branch `previous` holds version 2, which gets security fixes. Its versions go to npm under the
-dist-tag `previous`, so `latest` stays on the version from `main`.
+The branch `prev` holds version 2, which gets fixes. Its versions go to npm under the
+dist-tag `prev`, so `latest` stays on the version from `main`.
 
-Releases are cut automatically. Every push to `previous` runs the GitHub Actions **Release** workflow,
+Releases are cut automatically. Every push to `prev` runs the GitHub Actions **Release** workflow,
 which runs `release-it`: the version and changelog are derived from the conventional commit history.
-It bumps the version in `package.json`, writes `CHANGELOG.md`, commits both back to `previous`, tags
+It bumps the version in `package.json`, writes `CHANGELOG.md`, commits both back to `prev`, tags
 them, publishes to npm and opens a GitHub release. Merging a pull request is therefore what
 publishes it, which is why the table above matters. Contributors never need to publish anything —
 and should never edit the version or the changelog by hand, since the release owns both.
@@ -143,8 +143,8 @@ The workflow can also be started by hand from the Actions tab. With `dry-run` it
 would do and runs none of the checks. With `retry-current` it finishes a release whose tag was pushed but
 whose npm version or GitHub release is missing. A retry builds the current head of the branch, so run it
 before other changes land. When a newer version is out already, leave the failed one unpublished, because
-publishing it would move the dist-tag `previous` back to it. Start either on `previous`. The `npm`
-environment refuses any ref but `previous` and `main`.
+publishing it would move the dist-tag `prev` back to it. Start either on `prev`. The `npm`
+environment refuses any ref but `prev`, `main` and `next`.
 
 ## Reporting bugs and security issues
 

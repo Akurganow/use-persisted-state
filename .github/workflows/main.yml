@@ -2,9 +2,9 @@ name: Tests
 
 on:
   push:
-    branches: [ previous ]
+    branches: [ prev ]
   pull_request:
-    branches: [ previous ]
+    branches: [ prev ]
 
 # Every job only reads the repository. The `setup-node` npm cache and the artifact upload use the job's
 # runtime token, which this block does not govern.
@@ -64,7 +64,7 @@ jobs:
         run: npm ci --ignore-scripts
 
       # ts-jest transpiles per file without type-checking, so a type error in a
-      # test would otherwise reach previous unnoticed.
+      # test would otherwise reach prev unnoticed.
       - name: Type check
         run: npm run typecheck
 

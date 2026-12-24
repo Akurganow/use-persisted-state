@@ -60,7 +60,9 @@ export default function App() {
 
 This example uses the bundled `localStorage` adapter; [Storage adapters](#storage-adapters) lists the rest and what each one is for.
 
-To try it locally, run the demo app from a repository checkout: `npm ci && npm run demo`.
+[Try the demo in StackBlitz](https://stackblitz.com/github/Akurganow/use-persisted-state/tree/prev?startScript=demo&file=demo%2Fsrc%2Fexamples%2FLocalStorageExample.jsx), or run it from a repository checkout: `npm ci && npm run demo`.
+
+This is version 2. [Versions](https://github.com/Akurganow/use-persisted-state#versions) lists the newer ones.
 
 ## API
 
