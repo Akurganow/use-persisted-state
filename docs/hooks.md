@@ -80,7 +80,7 @@ value it starts from has changed.
 ## Loading
 
 This section concerns `useAsyncPersistedState`. `isLoading` is `true` until the first read of the entry has
-ended. It tells "still loading" from "nothing stored":
+ended:
 
 ```jsx
 const [theme, setTheme, { isLoading }] = useAsyncPersistedState(settings, 'theme', 'light')
@@ -88,8 +88,8 @@ const [theme, setTheme, { isLoading }] = useAsyncPersistedState(settings, 'theme
 if (isLoading) return <Spinner />
 ```
 
-A read that fails also ends the loading. The hook logs the error with `console.error` and shows
-`initialValue`.
+A first read that fails also ends the loading, and the hook shows `initialValue`. A later read that fails
+changes nothing on the screen. The library logs both errors with `console.error`.
 
 You can set a value while the hook loads:
 
@@ -106,7 +106,7 @@ the page knows, with `isLoading` at `false`. It then reads the entry again and s
 
 A set fails when the entry cannot be read, parsed or written, when the value cannot be turned into JSON, or
 when the updater throws. The synchronous setter then throws, and the asynchronous setter rejects. The hooks
-show what storage holds.
+show what storage holds. If the library cannot read it then, they keep the last known value.
 
 ```jsx
 const handleSave = () => {
@@ -136,8 +136,8 @@ from it.
 
 Two pages can write one entry at the same moment. The later write then replaces the whole entry, because web
 storage and extension storage have no lock. While a hook of the definition is mounted, an asynchronous set
-reads the entry again when a change is reported during its read. A change that is reported later can still be
-lost.
+reads the entry again when a change is reported during its read, at most five times in all. A change that is
+reported after the last read can still be lost.
 
 ## Changing the key or the definition
 

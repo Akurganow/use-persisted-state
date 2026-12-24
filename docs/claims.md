@@ -16,8 +16,8 @@ defect. A change to an owner that changes a claim updates this list in the same 
   browser versions: it expects a modern browser and uses current built-ins such as `Object.hasOwn`
   without polyfills. CI runs the unit and integration suites in jsdom, the functional suite in Node, and
   the end-to-end suite in Chromium, Firefox and WebKit.
-- **Server-side rendering.** A server renders the initial value, and the page hydrates without a mismatch —
-  see [rendering on a server](hooks.md#rendering-on-a-server).
+- **Server-side rendering.** A server renders the initial value, and the page hydrates without a mismatch when
+  the initial value is the same on both sides — see [rendering on a server](hooks.md#rendering-on-a-server).
 
 ## Supported entry points
 
@@ -42,8 +42,8 @@ adapter authors.
 - **Nothing is sent** — see [PRIVACY.md](../PRIVACY.md).
 - **Components stay in sync.** Hooks with the same storage, name and key show one value. The
   `local-storage` adapter also follows other browser tabs.
-- **Synchronous and asynchronous backends.** On an asynchronous one a hook renders its initial value
-  first, says that it loads, and takes the stored value once it has arrived.
+- **Synchronous and asynchronous backends.** On an asynchronous one, the hooks show the initial value
+  and say that they load, until the first read of the entry has ended.
 - **An entry the library cannot read is not replaced.** The one exception is a non-string value in extension
   storage: the bundled adapters treat it as absent, and the next set replaces it. See
   [An entry the library cannot read](storage-format.md#an-entry-the-library-cannot-read).

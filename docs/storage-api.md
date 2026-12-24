@@ -81,8 +81,9 @@ your backend can hold other data, leave it out of what `get` returns.
 | `remove(keys)` | Takes a key or an array of keys, and removes them. |
 
 - **`get` right after `set` returns the new value.** The hooks take what `get` returns, not what a report says.
-- **Throw or reject when a write fails.** The setter passes the error to its caller. The library then calls
-  `get` to learn what the storage holds.
+- **Throw or reject when a write fails.** The setter passes the error to its caller, and the library calls
+  `get` to learn what the storage holds. After an asynchronous `remove` that rejects, it does not. So such a
+  `remove` has to leave the data in place, or report the change.
 - **A synchronous `get` should not throw.** The error reaches the component that renders the hook, or the
   caller of the setter. When an asynchronous `get` rejects, the setter that needed it rejects too. For a hook
   that only reads, the library logs the error with `console.error`.

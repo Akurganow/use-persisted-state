@@ -22,8 +22,9 @@ TypeScript build finds most of the places to change.
 
 You can then remove code that version 3 needed:
 
-- a wrapper that shows a component only after hydration, such as `dynamic(…, { ssr: false })`. See [rendering
-  on a server](hooks.md#rendering-on-a-server);
+- a wrapper that shows a component only after hydration, such as `dynamic(…, { ssr: false })`. Keep it if the
+  component or its `initialValue` function cannot run on a server. See [rendering on a
+  server](hooks.md#rendering-on-a-server);
 - your own flag that says whether an asynchronous value has loaded.
 
 ### What behaves differently

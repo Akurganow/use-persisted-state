@@ -36,11 +36,11 @@ stored](docs/storage-format.md) gives its shape. The entry is a plain, unencrypt
 
 ## What it logs
 
-The library writes to the console when it cannot parse an entry, and when an asynchronous backend
-rejects a `get` for a hook that only reads. Each report is one `console.error` call that carries the
-error as it was raised. A JSON parser's message can quote part of the text it rejected, or all of a
-short one. So a fragment of a stored entry can appear in the console. The library logs nothing for a
-failed write.
+The library writes to the console when it cannot parse an entry, also during a set, and when an
+asynchronous backend rejects a `get` that a hook makes to show its value. Each report is one
+`console.error` call that carries the error as it was raised. A JSON parser's message can quote part
+of the text it rejected, or all of a short one. So a fragment of a stored entry can appear in the
+console. The library logs nothing when the storage rejects a write.
 
 A failed write reaches the application. A setter called on an entry that will not parse throws or
 rejects with the parser's error, which can quote the entry in the same way. The application decides
