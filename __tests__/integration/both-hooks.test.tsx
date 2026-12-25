@@ -106,16 +106,22 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
       },
     )
 
-    test('undefined is shown until a removal, and leaves the entry without the key', async () => {
+    const callback = () => 'called'
+
+    test.each([
+      ['undefined', undefined, undefined],
+      // Set through an updater, because a setter calls a function it is given.
+      ['a function', () => callback, callback],
+    ])('%s is shown until the entry is removed, and leaves the entry without the key', async (_kind, update, value) => {
       const { subject, text, changeElsewhere } = setup('{"a":1,"b":2}')
       const hook = await mount(subject)
 
-      await hook.set(undefined)
-      expect(hook.value()).toBeUndefined()
+      await hook.set(update)
+      expect(hook.value()).toBe(value)
       expect(text()).toBe('{"b":2}')
 
       await changeElsewhere('{"b":3}')
-      expect(hook.value()).toBeUndefined()
+      expect(hook.value()).toBe(value)
 
       await changeElsewhere(undefined)
       expect(hook.value()).toBe(0)
@@ -281,9 +287,12 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
       expect(shown('button')).toBe('2')
     })
 
-    test('show the change of another tab, and the initial value after a removal', async () => {
+    test('show the change of another tab, and the initial value after a removal of the key or the entry', async () => {
       const { subject, changeElsewhere } = setup('{"a":1}')
       const hook = await mount(subject)
+
+      await changeElsewhere('{"b":1}')
+      expect(hook.value()).toBe(0)
 
       await changeElsewhere('{"a":2}')
       expect(hook.value()).toBe(2)

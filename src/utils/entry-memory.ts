@@ -45,9 +45,12 @@ export function withText(memory: EntryMemory, text: string | undefined): EntryMe
       items.set(key, held && JSON.stringify(held.value) === JSON.stringify(value) ? held : { value })
     }
 
-    // JSON has no `undefined`, so an entry without the key still agrees with a hook that set `undefined`.
+    // `JSON.stringify` returns `undefined` for a value that an entry leaves out, such as `undefined` or a function. An
+    // entry without the key still agrees with a hook that set such a value.
     if (text !== undefined) {
-      for (const [key, held] of memory.items) if (held.value === undefined && !items.has(key)) items.set(key, held)
+      for (const [key, held] of memory.items) {
+        if (!items.has(key) && JSON.stringify(held.value) === undefined) items.set(key, held)
+      }
     }
   } catch (error) {
     // The entry can be foreign or cut short. The hooks then show their initial values, and a set fails.
