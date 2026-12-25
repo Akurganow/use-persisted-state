@@ -119,7 +119,7 @@ jobs:
       - name: Verify package exports
         run: npm run check:package
 
-  # Playwright runs the built package in real browsers: what jsdom cannot show, such as storage events between
+  # Playwright runs the built package for what needs a real browser, such as storage events between
   # tabs. One matrix entry per browser keeps each download small and each failure attributable.
   e2e:
     needs: [lint-ubuntu]

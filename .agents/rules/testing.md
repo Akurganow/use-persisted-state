@@ -22,7 +22,7 @@ Each kind has its own directory and environment. The first three are Vitest proj
 | `__tests__/unit/` | No React rendering; fakes allowed | jsdom | `npm run test:unit` |
 | `__tests__/integration/` | A hook rendered by React Testing Library with a storage adapter or fake | jsdom | `npm run test:integration` |
 | `__tests__/functional/` | The package in a runtime without a DOM, such as a server render or an import | Node | `npm run test:functional` |
-| `__tests__/e2e/` | The built package in real browsers, for what jsdom cannot show | Chromium, Firefox and WebKit (Playwright) | `npm run test:e2e` |
+| `__tests__/e2e/` | The built package, for what needs a real browser | Chromium, Firefox and WebKit (Playwright) | `npm run test:e2e` |
 
 A test goes by its kind.
 
@@ -40,7 +40,7 @@ four kind directories does not run.
 
 The app in `__tests__/e2e/app/` is the e2e kind's own fixture, not a helper.
 
-- An e2e test covers only what jsdom cannot show: a storage event between real tabs, per-tab `sessionStorage`, and extension storage.
+- An e2e test covers only what needs a real browser: a storage event between tabs, per-tab `sessionStorage`, a full or denied `localStorage`, and extension storage.
 - The app serves `/?storage=local`, `/?storage=session` and `extension/page.html`.
 - Each run builds the package and the app, then serves them on port 4173, so run one at a time per machine.
 - Test files end in `.test.ts`. The extension project runs no other name. Web tests live in `__tests__/e2e/`, outside `extension/`. Extension tests live in `__tests__/e2e/extension/` and run on Chromium only, because Playwright loads extensions only there ([Playwright docs](https://playwright.dev/docs/chrome-extensions)).
