@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.0.0-next.1](https://github.com/Akurganow/use-persisted-state/compare/v4.0.0-next.0...v4.0.0-next.1) (2026-12-25)
+
+### Bug Fixes
+
+* keep function state when another key changes ([#1137](https://github.com/Akurganow/use-persisted-state/issues/1137)) ([ce928dc](https://github.com/Akurganow/use-persisted-state/commit/ce928dc9548bf8ac783d39aa288f201245d6a1e5))
+
 ## [4.0.0-next.0](https://github.com/Akurganow/use-persisted-state/compare/v3.0.4...v4.0.0-next.0) (2026-12-24)
 
 ### ⚠ BREAKING CHANGES
