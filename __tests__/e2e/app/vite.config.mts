@@ -13,6 +13,9 @@ export default defineConfig({
   // Relative asset URLs keep the same build valid under `http://` and under `chrome-extension://`
   // (https://vite.dev/guide/build#relative-base).
   base: './',
+  // The denied-storage test loads the app in a sandboxed frame. That frame has the origin `null`, and Vite's default
+  // CORS policy refuses it the page's script (https://vite.dev/config/preview-options#preview-cors).
+  preview: { cors: true },
   build: {
     emptyOutDir: true,
     rollupOptions: {
