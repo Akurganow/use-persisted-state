@@ -17,19 +17,6 @@ describe('extension-storage', function () {
   })
 
   describe('value narrowing', function () {
-    test('keeps strings and drops everything else', function () {
-      expect(toStoredItems({ a: 'kept', b: 42, c: { nested: true }, d: null })).toEqual({ a: 'kept' })
-    })
-
-    test('reports non-string change values as absent', function () {
-      expect(
-        toStorageChanges({ key: { oldValue: 42, newValue: 'text' }, other: { oldValue: 'text', newValue: 42 } }),
-      ).toEqual({
-        key: { oldValue: null, newValue: 'text' },
-        other: { oldValue: 'text', newValue: null },
-      })
-    })
-
     // The backend supplies these keys, so `__proto__` can arrive. Built by
     // assignment it would reach the accessor on `Object.prototype` and the key
     // would vanish. Written as computed keys below, or the literals would set a

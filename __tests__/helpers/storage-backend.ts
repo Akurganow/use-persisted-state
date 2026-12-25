@@ -12,6 +12,8 @@ import { createChangeListeners } from './create-change-listeners'
 
 const ENTRY_KEY = 'persisted_state_hook:app'
 
+const hasEntryKey = (keys: string | string[]): boolean => [keys].flat().includes(ENTRY_KEY)
+
 const nextTask = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))
 
 /** Waits for a load and up to nine queued sets of the asynchronous storage. */
@@ -27,7 +29,8 @@ function createBackend(text: string | undefined, isReporting: boolean) {
   let nextWriteFailure: { readonly error: Error; readonly hasLanded: boolean } | undefined
   const { listeners, onChanged } = createChangeListeners()
   const report = (): void => {
-    for (const listener of [...listeners]) listener({ [ENTRY_KEY]: { newValue: held ?? null } })
+    // Reports no values, because a hook has to show what the storage holds and not what a report says.
+    for (const listener of [...listeners]) listener({ [ENTRY_KEY]: {} })
   }
   const changeAndReport = (next: string | undefined): void => {
     held = next
@@ -46,22 +49,26 @@ function createBackend(text: string | undefined, isReporting: boolean) {
 
     if (failure) throw failure.error
   }
-  const read = (): { [key: string]: string } => {
+  const read = (keys: string | string[]): { [key: string]: string } => {
     const failure = nextReadFailure
 
     nextReadFailure = undefined
 
     if (failure) throw failure
 
-    return held === undefined ? {} : { [ENTRY_KEY]: held }
+    return held !== undefined && hasEntryKey(keys) ? { [ENTRY_KEY]: held } : {}
   }
 
   return {
     listeners,
     onChanged,
     read,
-    set: (items: { [key: string]: string }): void => write(items[ENTRY_KEY]),
-    remove: (): void => write(undefined),
+    set: (items: { [key: string]: string }): void => {
+      if (ENTRY_KEY in items) write(items[ENTRY_KEY])
+    },
+    remove: (keys: string | string[]): void => {
+      if (hasEntryKey(keys)) write(undefined)
+    },
     text: () => held,
     entry: (): unknown => JSON.parse(held ?? 'null'),
     failNextRead: (error: Error): void => {
@@ -102,8 +109,8 @@ const toSyncStorage = ({ read, set, remove, onChanged }: Backend): Storage => ({
 
 /** Every call takes a task. A read answers with what the entry held at the call. */
 const toAsyncStorage = ({ read, set, remove, onChanged }: Backend): AsyncStorage => ({
-  async get() {
-    const items = read()
+  async get(keys) {
+    const items = read(keys)
 
     await nextTask()
 
@@ -113,9 +120,9 @@ const toAsyncStorage = ({ read, set, remove, onChanged }: Backend): AsyncStorage
     await nextTask()
     set(items)
   },
-  async remove() {
+  async remove(keys) {
     await nextTask()
-    remove()
+    remove(keys)
   },
   onChanged,
 })

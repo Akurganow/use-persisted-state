@@ -14,7 +14,7 @@ import { errorOf, setupAsync, setupSync } from '../helpers/storage-backend'
 
 const mount = (definition: PersistedStateDefinition) => {
   const values: number[] = []
-  const { result, unmount } = renderHook(() => {
+  const { result, rerender, unmount } = renderHook(() => {
     const state = usePersistedState<number>(definition, 'a', 0)
 
     values.push(state[0])
@@ -22,7 +22,7 @@ const mount = (definition: PersistedStateDefinition) => {
     return state
   })
 
-  return { result, unmount, values }
+  return { result, rerender, unmount, values }
 }
 
 const increment = (value: number): number => value + 1
@@ -36,6 +36,16 @@ const failNextGet = (storage: Storage): void => {
 describe('usePersistedState', () => {
   test('shows the stored value in every render, from the first', () => {
     expect(mount(setupSync('{"a":1}').definition).values).toEqual([1])
+  })
+
+  test('reads no storage when its component renders again', () => {
+    const { definition, storage } = setupSync('{"a":1}')
+    const { rerender } = mount(definition)
+    const get = vi.spyOn(storage, 'get')
+
+    rerender()
+
+    expect(get).not.toHaveBeenCalled()
   })
 
   test('has written the value when its setter returns', () => {

@@ -126,7 +126,8 @@ storage that counted as synchronous later returns a promise from `get`, the hook
 
 **Reads.** The library reads the entry when a hook mounts, before each set, and after each report. On an
 asynchronous storage, it combines the reads of hooks that have not started yet into one `get` call. When a
-change is reported while a set reads, the set reads again, at most five times in all.
+change is reported while a set reads, the set reads again, at most five times in all. It does so only while a
+hook of the entry is mounted, because only then does the library listen to the storage.
 
 **Writes.** Each set writes the whole entry with one changed key. On an asynchronous storage, the sets and
 clears of an entry run one after another. Other pages and other writers are not coordinated, because a storage

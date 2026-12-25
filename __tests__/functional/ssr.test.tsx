@@ -19,9 +19,11 @@ const Counter = ({ definition }: { definition: Package.PersistedStateDefinition 
   <span>{usePersistedState(definition, 'count', 7)[0]}</span>
 )
 
-const AsyncCounter = ({ definition }: { definition: Package.AsyncPersistedStateDefinition }) => (
-  <span>{useAsyncPersistedState(definition, 'count', 7)[0]}</span>
-)
+const AsyncCounter = ({ definition }: { definition: Package.AsyncPersistedStateDefinition }) => {
+  const [count, , { isLoading }] = useAsyncPersistedState(definition, 'count', 7)
+
+  return <span aria-busy={isLoading}>{count}</span>
+}
 
 describe('a hook rendered on the server', () => {
   test('renders the initial value without a DOM and without logging an error', async () => {
@@ -39,7 +41,7 @@ describe('a hook rendered on the server', () => {
     expect(consoleError).not.toHaveBeenCalled()
   })
 
-  test('renders the initial value of an asynchronous storage without reading it', async () => {
+  test('renders the initial value of an asynchronous storage as loading, without reading it', async () => {
     let getCalls = 0
     const { listeners, onChanged } = createChangeListeners()
     const storage: Package.AsyncStorage = {
@@ -59,7 +61,7 @@ describe('a hook rendered on the server', () => {
     const definition = pkg.definePersistedState('ssr-async', storage)
 
     expect(typeof globalThis.window).toBe('undefined')
-    expect(renderToString(<AsyncCounter definition={definition} />)).toBe('<span>7</span>')
+    expect(renderToString(<AsyncCounter definition={definition} />)).toBe('<span aria-busy="true">7</span>')
     // A read waits behind the queued writes, so one begun during render reaches `get` after this render returned.
     await new Promise(resolve => setTimeout(resolve, 0))
 

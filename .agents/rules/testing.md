@@ -10,7 +10,7 @@ tags:
 ## Testing
 
 Vitest and React Testing Library, plus Playwright for the end-to-end kind. In the jsdom kinds, web storage is
-jsdom's own `localStorage` and `sessionStorage`, and extension storage is the fake in
+jsdom's own `localStorage` and `sessionStorage`. In the unit kind, extension storage is the fake in
 `__tests__/helpers/webextension-storage-fake.ts`.
 
 ### Where a test goes
@@ -78,7 +78,7 @@ A suite run against the wrong branch, environment, or build proves nothing. In p
   one case can silently pass because another ran first.
 - Cover both the sync and the async storage paths — they are separate implementations with separate
   failure modes.
-- Every unit and integration test starts with empty `localStorage`, `sessionStorage` and extension storage,
-  because `__tests__/helpers/reset-storage.ts` clears them before each test.
+- Every unit and integration test starts with empty `localStorage` and `sessionStorage`, because
+  `__tests__/helpers/reset-storage.ts` clears them before each test. The extension storage fake stores nothing.
 - Verify that listeners are removed and effects cleaned up. Leaked subscriptions are a real failure
   mode for this library, not a hypothetical one.
