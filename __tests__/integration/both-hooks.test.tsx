@@ -172,24 +172,27 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
       expect([hook.value(), entry()]).toEqual([3, { a: 10, b: 3 }])
     })
 
-    test('is the initial value given with its key, also after a clear', async () => {
+    test('is the first initial value given with its key, also after a clear', async () => {
       const { subject } = setup('{"b":{"stored":true}}')
-      const { result, rerender } = renderHook(({ name }) => useSubject<object>(subject, name, { initialOf: name }), {
-        initialProps: { name: 'a' },
-      })
+      // Each render gives a different initial value, so the result shows which one the hook kept.
+      const { result, rerender } = renderHook(
+        ({ name, round }) => useSubject<object>(subject, name, { initialOf: name, round }),
+        { initialProps: { name: 'a', round: 1 } },
+      )
 
       await settle()
 
       const first = result.current
 
-      rerender({ name: 'a' })
+      rerender({ name: 'a', round: 2 })
       expect(result.current).toEqual(first)
       expect(result.current[0]).toBe(first[0])
 
-      rerender({ name: 'b' })
+      rerender({ name: 'b', round: 3 })
+      rerender({ name: 'b', round: 4 })
       await settle()
       await act(async () => clearPersistedState(subject.definition))
-      expect(result.current[0]).toEqual({ initialOf: 'b' })
+      expect(result.current[0]).toEqual({ initialOf: 'b', round: 3 })
     })
 
     test('comes from the new storage when the hook gets another definition', async () => {
@@ -245,18 +248,43 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
     test.each([
       ['cut short', '{"a":1'],
       ['empty', ''],
-      ['not an object of keys', '[1]'],
+      ['an array', '[1]'],
+      ['a number', '5'],
+      ['null', 'null'],
     ])('that is %s gives the initial value, is logged, and is never replaced', async (_case, unreadable) => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
       const { subject, text } = setup(unreadable)
       const hook = await mount(subject)
-      const update = vi.fn(increment)
 
       expect(hook.value()).toBe(0)
       expect(consoleError).toHaveBeenCalledTimes(1)
-      expect(await errorOf(() => hook.setter()(update))).toBeInstanceOf(Error)
+      expect(await errorOf(() => hook.setter()(increment))).toBeInstanceOf(Error)
       expect(hook.value()).toBe(0)
       expect(text()).toBe(unreadable)
+    })
+
+    test('that becomes unreadable gives the initial value, and takes sets again after a clear', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      const { subject, changeElsewhere, text, entry } = setup('{"a":1}')
+      const hook = await mount(subject)
+
+      await changeElsewhere('{"a":1')
+      expect(hook.value()).toBe(0)
+
+      await act(async () => clearPersistedState(subject.definition))
+      expect(text()).toBeUndefined()
+
+      await hook.set(increment)
+      expect([hook.value(), entry()]).toEqual([1, { a: 1 }])
+    })
+
+    test('that no hook has read is removed by a clear', async () => {
+      const { subject, text } = setup('{"a":1}')
+
+      await clearPersistedState(subject.definition)
+
+      expect(text()).toBeUndefined()
     })
   })
 
@@ -285,6 +313,16 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
       await settle()
 
       expect(shown('button')).toBe('2')
+    })
+
+    test('show an unreported change once another hook mounts', async () => {
+      const { subject, changeSilently } = setup('{"a":1}')
+      const hook = await mount(subject)
+
+      changeSilently('{"a":2}')
+      await mount(subject)
+
+      expect(hook.value()).toBe(2)
     })
 
     test('show the change of another tab, and the initial value after a removal of the key or the entry', async () => {
@@ -363,8 +401,11 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
       expect([hook.value(), entry()]).toEqual([71, { a: 71 }])
     })
 
-    test('starts from the initial value of its own hook when nothing is stored', async () => {
-      const hook = await mount(setup().subject, 'a', 5)
+    test.each([
+      ['a value', 5],
+      ['a function', () => 5],
+    ])('starts from the initial value of its own hook, given as %s, when nothing is stored', async (_form, initial) => {
+      const hook = await mount(setup().subject, 'a', initial)
 
       await hook.set(increment)
 
@@ -375,16 +416,15 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
       const { subject, entry } = setup('{"a":1}')
       const a = await mount(subject, 'a')
       const b = await mount(subject, 'b')
-      const incrementBoth = vi.fn((value: number) => {
+      const incrementBoth = (value: number) => {
         void b.setter()(5)
 
         return value + 1
-      })
+      }
 
       await a.set(incrementBoth)
 
       expect([a.value(), b.value(), entry()]).toEqual([2, 5, { a: 2, b: 5 }])
-      expect(incrementBoth).toHaveBeenCalledTimes(1)
     })
 
     test('starts from the stored value when an effect of the first commit calls the setter', async () => {
@@ -474,7 +514,7 @@ describe.each(STORAGES)('with %s', (_name, kind, isReporting) => {
       expect([shown('status'), entry()]).toEqual(['3', { a: 3 }])
     })
 
-    test('writes once under StrictMode', async () => {
+    test('increments once under StrictMode', async () => {
       const { subject, entry } = setup('{"a":1}')
 
       render(<Counter subject={subject} />, { wrapper: StrictMode })

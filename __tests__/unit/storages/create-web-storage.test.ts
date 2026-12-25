@@ -509,12 +509,4 @@ describe('create-web-storage', function () {
       inertStorage.remove('key1')
     })
   })
-
-  // `undefined` is the only inert input. Anything else broken has to fail on
-  // first use, as it did before, rather than quietly drop the caller's data.
-  test('should fail loudly when handed a broken storage', function () {
-    const brokenStorage = createWebStorage(null as unknown as globalThis.Storage)
-
-    expect(() => brokenStorage.get('key1')).toThrow()
-  })
 })

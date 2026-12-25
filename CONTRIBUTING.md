@@ -150,7 +150,7 @@ rules above pick a new unmarked copy among the rest. Move the markers off that c
 Tests live in `__tests__/`. Vitest with React Testing Library runs the kinds in
 `unit/`, `integration/` and `functional/`. The Playwright tests in `e2e/` run the built package in real browsers.
 [The testing rule](.agents/rules/testing.md#where-a-test-goes) says where a new test goes.
-In the unit and integration kinds, web storage is jsdom's own, and extension storage is the fake in
+In the unit and integration kinds, web storage is jsdom's own. In the unit kind, extension storage is the fake in
 `__tests__/helpers/webextension-storage-fake.ts`.
 
 Guidelines:

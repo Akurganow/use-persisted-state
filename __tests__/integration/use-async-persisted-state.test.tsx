@@ -6,7 +6,7 @@ import {
   type PersistedStateDefinition,
   useAsyncPersistedState,
 } from '../../src'
-import { settle, setupAsync, setupSync } from '../helpers/storage-backend'
+import { errorOf, settle, setupAsync, setupSync } from '../helpers/storage-backend'
 
 const mount = (definition: AsyncPersistedStateDefinition) =>
   renderHook(() => useAsyncPersistedState<number>(definition, 'a', 0))
@@ -20,6 +20,18 @@ describe('useAsyncPersistedState', () => {
     expect([result.current[0], result.current[2]]).toEqual([0, { isLoading: true }])
 
     await settle()
+    expect([result.current[0], result.current[2]]).toEqual([1, { isLoading: false }])
+  })
+
+  test('shows the last known value without loading when it mounts later', async () => {
+    const { definition } = setupAsync('{"a":1}')
+    const first = mount(definition)
+
+    await settle()
+    first.unmount()
+
+    const { result } = mount(definition)
+
     expect([result.current[0], result.current[2]]).toEqual([1, { isLoading: false }])
   })
 
@@ -100,6 +112,22 @@ describe('useAsyncPersistedState', () => {
     expect(shown).toEqual({ n: 2 })
     await settle()
     expect(result.current[0]).toBe(shown)
+  })
+
+  test('rejects with the error of the write and keeps the value when the read after it fails too', async () => {
+    const { definition, storage, failNextRead } = setupAsync('{"a":1}')
+    const { result } = mount(definition)
+    const denied = new Error('denied')
+
+    await settle()
+    // The failure is armed inside the write, because otherwise the read before the write would take it.
+    vi.spyOn(storage, 'set').mockImplementationOnce(async () => {
+      failNextRead(new Error('gone'))
+      throw denied
+    })
+
+    expect(await errorOf(() => result.current[1](2))).toBe(denied)
+    expect(result.current[0]).toBe(1)
   })
 
   test('starts the updater behind a failed set from what storage holds', async () => {

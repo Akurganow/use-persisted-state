@@ -170,9 +170,14 @@ describe('browser-storage', function () {
         for (const other of areas) browserStorage[other].onChanged.addListener(listeners[other])
 
         try {
-          extensionListener({ key: { oldValue: 42, newValue: 'text' } }, area)
+          extensionListener(
+            { becameText: { oldValue: 42, newValue: 'text' }, becameNumber: { oldValue: 'text', newValue: 42 } },
+            area,
+          )
 
-          expect(listeners[area].mock.calls).toEqual([[{ key: { oldValue: null, newValue: 'text' } }]])
+          expect(listeners[area].mock.calls).toEqual([
+            [{ becameText: { oldValue: null, newValue: 'text' }, becameNumber: { oldValue: 'text', newValue: null } }],
+          ])
           for (const other of areas.filter(candidate => candidate !== area))
             expect(listeners[other]).not.toHaveBeenCalled()
         } finally {
